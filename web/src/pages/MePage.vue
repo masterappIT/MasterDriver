@@ -92,10 +92,7 @@ onMounted(async () => {
           <NotificationBell />
         </span>
       </div>
-      <!-- 用戶編號 (2026-11-28): what the driver tells 客服, who see it as MasterBox's 客戶編號. -->
-      <span class="me__phone">
-        {{ session.user?.countryCode }} {{ session.user?.phone }}<template v-if="session.user?.code"> · {{ t('用戶編號') }} {{ session.user.code }}</template>
-      </span>
+      <span class="me__phone">{{ session.user?.countryCode }} {{ session.user?.phone }}</span>
       <div v-if="session.profile" class="me__car">
         <PlateTag :hk="session.profile.hkPlate" :macau="session.profile.macauPlate" :mainland="session.profile.mainlandPlate" />
         <span v-if="vehicle">{{ t(vehicle) }}</span>
