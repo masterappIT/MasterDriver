@@ -79,8 +79,8 @@ const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
  * 客服 is MasterBox Chat Box (2026-11-18). Drivers are kept as MasterBox customers (2026-11-20), so staff there see
- * who they talk to and can find a driver who has never opened 客服: sent when a driver signs in, when they or the
- * platform's staff save their details, when their 名片頁 is published, unpublished or taken down, and for everyone at once with `npm run masterbox -- --sync-all`. A deleted
+ * who they talk to and can find a driver who has never opened 客服: sent when a driver signs in, each time a signed-in
+ * driver opens the app (it asks for the 客服 credential then), when they or the platform's staff save their details, when their 名片頁 is published, unpublished or taken down, and for everyone at once with `npm run masterbox -- --sync-all`. A deleted
  * account's customer, conversations and files go too. Nothing is sent without MASTERBOX_API_KEY. A failure is
  * logged and never fails what the driver or staff did.
  */

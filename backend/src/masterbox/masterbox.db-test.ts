@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, test } from 'node:test';
 import { loadConfig } from '../config';
+import { MasterBoxController } from '../support/masterbox.controller';
 import { createDriver, setupDatabase, type TestContext } from '../test/database';
 import { MasterBoxCustomers } from './masterbox-customers';
 import type { MasterBoxEvent } from './masterbox-webhook';
@@ -99,4 +100,26 @@ test('a published 名片頁 goes to MasterBox as the 名片連結; unpublished o
   await ctx.profilePages.staffBlock(driver, 'complaint');
   await masterbox.syncNow(driver);
   assert.equal(sent.at(-1)?.attributes.card_url, null, 'taken down');
+});
+
+test('opening the app (asking for the 客服 credential) sends the driver to MasterBox again, key to sign with or not', async () => {
+  const driver = await createDriver(ctx, '陳師傅');
+  const user = { id: driver, countryCode: '+852', phone: '91000000', locale: 'zh-Hant', sessionId: 'session_1' };
+  for (const signingSecret of ['mbs_test', undefined]) {
+    const config = loadConfig({ MASTERBOX_APP_ID: 'app_1', MASTERBOX_API_KEY: 'key_1', ...(signingSecret ? { MASTERBOX_SIGNING_SECRET: signingSecret } : {}) });
+    const masterbox = new MasterBoxCustomers(ctx.prisma, config);
+    const sent = new Promise<{ url: string; method?: string; body: { name?: string; type?: string } }>((resolve) => {
+      masterbox.fetcher = async (input, init) => {
+        resolve({ url: String(input), method: init?.method, body: JSON.parse(String(init?.body)) });
+        return new Response(null, { status: 200 });
+      };
+    });
+    const answer = await new MasterBoxController(config, ctx.prisma, masterbox).credential(user);
+    assert.equal(Boolean(answer.token), Boolean(signingSecret));
+    const request = await sent;
+    assert.equal(request.method, 'PUT');
+    assert.ok(request.url.endsWith(`/customers/${driver}`));
+    assert.equal(request.body.name, '陳師傅');
+    assert.equal(request.body.type, '司機');
+  }
 });
