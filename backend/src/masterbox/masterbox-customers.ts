@@ -1,4 +1,5 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
+import { PLATE_TYPE_NAMES, type PlateType } from '@masterdriver/shared';
 import { APP_CONFIG, type AppConfig } from '../config';
 import { PrismaService } from '../prisma.service';
 
@@ -17,6 +18,7 @@ export const MASTERBOX_CUSTOMER_FIELDS = {
   macau_plate: '澳門車牌',
   mainland_plate: '內地車牌',
   vehicle_type: '車型',
+  plate_type: '車牌類型',
   hk_macau_phone: '港澳電話',
   mainland_phone: '內地電話',
   card_url: '名片連結',
@@ -37,6 +39,8 @@ export interface DriverForMasterBox {
     macauPlate: string | null;
     mainlandPlate: string | null;
     vehicleType: string | null;
+    /** 車牌類型: sent as its name (單牌, 兩地牌, 三地牌), as staff read it. */
+    plateType: PlateType | null;
     hkMacauPhone: string | null;
     mainlandPhone: string | null;
   } | null;
@@ -61,6 +65,7 @@ export function customerBody(user: DriverForMasterBox, publicBaseUrl: string) {
     macau_plate: orNull(profile?.macauPlate),
     mainland_plate: orNull(profile?.mainlandPlate),
     vehicle_type: orNull(profile?.vehicleType),
+    plate_type: profile?.plateType ? PLATE_TYPE_NAMES[profile.plateType] : null,
     hk_macau_phone: orNull(profile?.hkMacauPhone),
     mainland_phone: orNull(profile?.mainlandPhone),
     card_url: page?.published && !page.blockedAt ? `${publicBaseUrl}/p/${page.code}` : null,
@@ -118,7 +123,7 @@ export class MasterBoxCustomers {
           countryCode: true,
           phone: true,
           locale: true,
-          profile: { select: { name: true, hkPlate: true, macauPlate: true, mainlandPlate: true, vehicleType: true, hkMacauPhone: true, mainlandPhone: true } },
+          profile: { select: { name: true, hkPlate: true, macauPlate: true, mainlandPlate: true, vehicleType: true, plateType: true, hkMacauPhone: true, mainlandPhone: true } },
           profilePage: { select: { code: true, published: true, blockedAt: true } },
         },
       });

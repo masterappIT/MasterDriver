@@ -16,6 +16,7 @@ const driver: DriverForMasterBox = {
     macauPlate: '',
     mainlandPlate: '粵Z1234港',
     vehicleType: '埃爾法',
+    plateType: 'DUAL',
     hkMacauPhone: '+852 91234567',
     mainlandPhone: null,
   },
@@ -34,6 +35,7 @@ test('a driver is sent with their name, sign-in number, 司機, language and the
       macau_plate: null,
       mainland_plate: '粵Z1234港',
       vehicle_type: '埃爾法',
+      plate_type: '兩地牌',
       hk_macau_phone: '+852 91234567',
       mainland_phone: null,
       card_url: 'https://web.test/p/abcd1234',
@@ -51,6 +53,7 @@ test('before the profile is filled there is no name, and no 名片連結 without
   assert.equal('locale' in body, false);
   assert.equal(body.attributes.card_url, null);
   assert.equal(body.attributes.hk_plate, null);
+  assert.equal(body.attributes.plate_type, null);
 });
 
 test('the 名片連結 is sent only while passengers can open the page: not unpublished, not taken down', () => {
