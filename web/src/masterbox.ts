@@ -4,21 +4,21 @@ import { language } from './i18n';
 import { unread } from './unread';
 
 /**
- * 客服 is MasterBox Chat Box (2026-11-18): its website widget in 嵌入模式 (data-container, 2026-11-19). The chat sits in
- * #support-chat, a block index.html keeps outside the app so it is never taken away: off screen, except while the
- * 客服 page (SupportChatPage.vue) shows it below its own header. The widget only finds its block when it loads and
- * counts messages as read while half the block is on screen, so the block is always there and the widget is told
- * (a resize) whenever it comes or goes.
+ * 客服 is MasterBox Chat Box (2026-11-18): its website widget, opened by the 客服 page (SupportChatPage.vue). Since
+ * 2026-11-28 not in a block of our page (嵌入模式, 2026-11-19 to 11-28) but the widget's own chat with no button of
+ * ours (data-button="none"): on a phone it covers the screen, with MasterBox's title bar and its close button, which
+ * takes the driver back to where they were; on a computer it sits in the corner above the 客服 page. The page has no
+ * block for it: MasterBox's settings for our entry link still say 頁面區塊 (support-chat), which only a page with that
+ * block would use.
  *
- * The widget is loaded when it is needed, not with every page: a signed-in driver's at once (their red dot, on any
- * phone), with the credential our API signs; a visitor's only on opening 客服, as in 嵌入模式 the chat is made as
- * soon as the widget loads.
+ * The widget is loaded when it is needed, not with every page: a signed-in driver's at once, with the credential our
+ * API signs (the widget then loads their chat hidden when there is something for them, for the red dot); a
+ * visitor's only on opening 客服.
  *
  * window.MasterBoxChat is a list of commands until widget.js has loaded and its API after; push works on both.
  */
 const SCRIPT = 'https://masterboxapp.masterappinc.com/c/widget.js';
 const LINK = 'tSUBL-vltmvYVArtvkzXCZxd';
-const BLOCK_ID = 'support-chat';
 
 type Command = [string, ...unknown[]];
 interface Widget {
@@ -32,7 +32,7 @@ function widget(): Widget {
 }
 const send = (...command: Command) => widget().push(command);
 
-/** What the 客服 page shows: 'loading' until the widget is in its block, 'failed' when it could not be loaded. */
+/** What the 客服 page shows: 'loading' until the widget is ready, 'failed' when it could not be loaded. */
 export const supportChat = reactive({ state: 'idle' as 'idle' | 'loading' | 'ready' | 'failed' });
 
 /** How long to wait for widget.js on a slow network before saying 客服 cannot open. */
@@ -56,7 +56,6 @@ function load(token: string | null) {
   script.src = SCRIPT;
   script.async = true;
   script.dataset.link = LINK;
-  script.dataset.container = `#${BLOCK_ID}`;
   script.dataset.button = 'none';
   script.dataset.src = 'masterdriver';
   script.dataset.locale = language.value;
@@ -104,16 +103,14 @@ async function follow(userId: string | null): Promise<'ok' | 'none' | 'failed'> 
   }
 }
 
+/** What the 客服 page does when the driver closes the chat (MasterBox's close button): go back. */
+let onClosed: (() => void) | null = null;
+
 /**
- * Called by the 客服 page: loads the widget if it is not yet, and puts the chat on screen below `header`, the page's
- * own header, down to the bottom of the screen; the page stays still meanwhile (base.css). Returns what takes it off.
+ * Called by the 客服 page: loads the widget if it is not yet and opens the chat; `closed` runs when the driver closes
+ * it. Returns what closes it when the page is left another way (the phone's back gesture, a link).
  */
-export function showSupportChat(header: HTMLElement): () => void {
-  const block = document.getElementById(BLOCK_ID);
-  if (!block) {
-    supportChat.state = 'failed';
-    return () => undefined;
-  }
+export function openSupportChat(closed: () => void): () => void {
   if (!loaded) {
     supportChat.state = 'loading';
     // A signed-in driver opens their own conversation, never a visitor's in their place.
@@ -122,30 +119,14 @@ export function showSupportChat(header: HTMLElement): () => void {
       else if (!loaded) load(null);
     });
   }
-  window.scrollTo(0, 0);
-  document.documentElement.classList.add('support-chat-open');
-  // However tall the header gets (a notice coming or going), the chat starts right below it.
-  const below = () => block.style.setProperty('--support-chat-top', `${Math.round(header.getBoundingClientRect().bottom)}px`);
-  const watcher = new ResizeObserver(below);
-  watcher.observe(header);
-  window.addEventListener('resize', below);
-  below();
-  block.classList.add('is-shown');
-  block.removeAttribute('aria-hidden');
-  tellWidget();
+  onClosed = closed;
+  // Queued until widget.js has loaded, then run.
+  send('open');
   return () => {
-    watcher.disconnect();
-    window.removeEventListener('resize', below);
-    document.documentElement.classList.remove('support-chat-open');
-    block.classList.remove('is-shown');
-    block.setAttribute('aria-hidden', 'true');
-    tellWidget();
+    // Taken off first, so closing it here is not read as the driver closing it.
+    if (onClosed === closed) onClosed = null;
+    send('close');
   };
-}
-
-/** The widget looks again at whether its block is on screen, and at its size, when the window is resized. */
-function tellWidget() {
-  requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
 }
 
 /** Wires the widget to the app: who is signed in and the red dot. */
@@ -153,9 +134,12 @@ export function startSupportChat() {
   send('on', 'ready', () => {
     ready = true;
     clearTimeout(readyTimer);
-    // Not in our block (嵌入模式 off for us, or the block not found): it fell back to the corner chat.
-    supportChat.state = document.querySelector(`#${BLOCK_ID} iframe`) ? 'ready' : 'failed';
-    tellWidget();
+    supportChat.state = 'ready';
+  });
+  send('on', 'close', () => {
+    const closed = onClosed;
+    onClosed = null;
+    closed?.();
   });
   send('on', 'unread', (count: number) => (unread.support = count));
   watch(

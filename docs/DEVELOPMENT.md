@@ -152,8 +152,8 @@ npm run dev:admin
 
 **2026-11-18 起，用戶端的客服對話改由 MasterBox Chat Box 處理；2026-11-20 起客服全部用 MasterBox**（見 `docs/DECISIONS.md` 這兩天的列）：
 
-- 畫面：MasterBox 網站小視窗的嵌入模式。`web/index.html` 有一個區塊 `#support-chat`（`web/src/styles/base.css`），平時在畫面外；「客服」頁（`/support`，`web/src/pages/SupportChatPage.vue`）打開時把它放到頁首下面。`web/src/masterbox.ts` 動態載入 `widget.js`（`data-container="#support-chat"`、`data-button="none"`），並在區塊出現和移走時觸發一次 resize，讓小視窗重新判斷看不看得到（已讀和換對話都靠這個）。所有「聯絡客服」「檢舉」連結照舊連到 `/support`。
-- 何時載入：登入的司機一登入就帶憑證載入（`data-token`，對話直接以司機身分建立）；訪客進「客服」頁才載入。登出時 `setToken(null)`。語言在載入時決定，切換繁簡要重新整理才會換。
+- 畫面（2026-11-28 起，原本是嵌入模式）：MasterBox 網站小視窗自己的對話，沒有我們的按鈕（`data-button="none"`）。「客服」頁（`/support`，`web/src/pages/SupportChatPage.vue`）打開時呼叫 `open()`：手機上對話蓋滿畫面，用 MasterBox 的標題列和關閉鍵；按關閉（`close` 事件）時客服頁照「返回」的規則回上一頁（`PageBack` 的 `back`）；用手機返回手勢或連結離開客服頁時呼叫 `close()`。電腦上對話在右下角，背後是有「返回」的客服頁。頁面上沒有 `#support-chat` 區塊：MasterBox 那邊我們入口連結的設定仍是「頁面區塊」，只有頁面上有這個區塊才會放進去。所有「聯絡客服」「檢舉」連結照舊連到 `/support`。
+- 何時載入：登入的司機一登入就帶憑證載入（`data-token`，對話直接以司機身分建立）；小視窗在司機有對話時（留過言，或同事、API 開了對話給他）先隱藏載入，紅點才有數字。訪客進「客服」頁才載入。登出時 `setToken(null)`。語言在載入時決定，切換繁簡要重新整理才會換。
 - 客服紅點（底部導航、首頁、「我的」）用小視窗的 `unread` 事件，不再讀 `GET /api/support/unread`。
 - 憑證：`GET /api/support/masterbox-credential`（要登入）回傳後端用 `MASTERBOX_APP_ID`、`MASTERBOX_SIGNING_SECRET` 簽的憑證（HS256，`kid` 為 App ID，`sub` 為用戶編號（2026-11-28 前是用戶 id），帶司機資料的姓名，1 小時到期），只在本機計算。沒有設定時回 `{ "token": null }`（不是錯誤，前端不重試），司機以匿名訪客身分聊天。
 - 司機同步（`backend/src/masterbox/masterbox-customers.ts`）：設了 `MASTERBOX_API_KEY` 時，登入、登入的司機每次打開 App（前端拿客服憑證 `GET /api/support/masterbox-credential` 時；之前送失敗或被小視窗建成只有名字的客戶，這時補回）、司機存資料、後台改司機資料、名片頁公開／取消公開／被下架後，在背景 `PUT https://api.masterbox.masterappinc.com/api/v1/customers/{用戶編號}`（2026-11-28 起是 6 位的 `User.code`，MasterBox 顯示成客戶編號；之前是長的用戶 id）：姓名、登入手機、類型「司機」、語言，自訂欄位 `hk_plate`、`macau_plate`、`mainland_plate`、`vehicle_type`、`hk_macau_phone`、`mainland_phone`、`card_url`（名片連結：`PUBLIC_BASE_URL` 加 `/p/<名片頁代碼>`，只在名片頁已公開且沒被下架時送，否則送 null 拿掉；2026-11-20 取代原本的 `admin_url` 後台資料）。這 7 個鍵要先在 MasterBox「API 與 Webhook」→ 客戶欄位定義，否則 MasterBox 會拒收。失敗只記在日誌。遇到 429 照 `Retry-After` 再送一次。後台刪除用戶時 `DELETE /customers/{id}`（金鑰的代表同事要是 MasterBox 管理員），失敗時後台提示到 MasterBox 刪。

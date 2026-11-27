@@ -39,6 +39,8 @@ function back() {
   if (hasPrevious && !bounces && (props.history || goesUp)) router.back();
   else void router.replace(props.fallback);
 }
+// The 客服 page goes back the same way when MasterBox's chat is closed.
+defineExpose({ back });
 </script>
 
 <template>
