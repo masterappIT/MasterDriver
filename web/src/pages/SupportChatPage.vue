@@ -25,9 +25,6 @@ onBeforeUnmount(() => {
   <div class="page support-chat">
     <div ref="header" class="support-chat__top">
       <PageBack :title="t('客服')" :fallback="session.user ? '/app/me' : '/'" history />
-      <p v-if="!session.user" class="notice">
-        {{ t('你尚未登入。訪客對話只保存在這個瀏覽器，清除瀏覽資料後無法找回；請在訊息裡留下電話或微信，方便我們回覆。') }}
-      </p>
       <p v-if="supportChat.state === 'failed'" class="notice error">{{ t('客服暫時打不開，請檢查網路後再試') }}</p>
       <p v-else-if="supportChat.state !== 'ready'" class="muted">{{ t('客服載入中…') }}</p>
     </div>
