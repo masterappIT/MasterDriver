@@ -26,6 +26,8 @@ type FieldKey = keyof typeof MASTERBOX_CUSTOMER_FIELDS;
 
 export interface DriverForMasterBox {
   id: string;
+  /** 用戶編號 (2026-11-28): MasterBox's id for them, the 客戶編號 its staff see. */
+  code: string;
   countryCode: string;
   phone: string;
   locale: string;
@@ -78,7 +80,8 @@ export type RemoveResult = 'removed' | 'skipped' | 'failed';
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
- * 客服 is MasterBox Chat Box (2026-11-18). Drivers are kept as MasterBox customers (2026-11-20), so staff there see
+ * 客服 is MasterBox Chat Box (2026-11-18). Drivers are kept as MasterBox customers (2026-11-20), under their 用戶編號
+ * (2026-11-28; the long user id before, which `npm run masterbox -- --rekey` moves off), so staff there see
  * who they talk to and can find a driver who has never opened 客服: sent when a driver signs in, each time a signed-in
  * driver opens the app (it asks for the 客服 credential then), when they or the platform's staff save their details, when their 名片頁 is published, unpublished or taken down, and for everyone at once with `npm run masterbox -- --sync-all`. A deleted
  * account's customer, conversations and files go too. Nothing is sent without MASTERBOX_API_KEY. A failure is
@@ -111,6 +114,7 @@ export class MasterBoxCustomers {
         where: { id: userId },
         select: {
           id: true,
+          code: true,
           countryCode: true,
           phone: true,
           locale: true,
@@ -119,35 +123,38 @@ export class MasterBoxCustomers {
         },
       });
       if (!user) return 'skipped';
-      const response = await this.call('PUT', userId, customerBody(user, this.config.publicBaseUrl));
+      const response = await this.call('PUT', user.code, customerBody(user, this.config.publicBaseUrl));
       if (response.ok) return 'ok';
-      this.logger.warn(`MasterBox customer ${userId} not updated: ${await describe(response)}`);
+      this.logger.warn(`MasterBox customer ${user.code} (user ${userId}) not updated: ${await describe(response)}`);
       return 'failed';
     } catch (error) {
-      this.logger.warn(`MasterBox customer ${userId} not updated: ${(error as Error).message}`);
+      this.logger.warn(`MasterBox customer of user ${userId} not updated: ${(error as Error).message}`);
       return 'failed';
     }
   }
 
-  /** The account is deleted here: its MasterBox customer too, with their conversations and files. Not undone. */
-  async remove(userId: string): Promise<RemoveResult> {
+  /**
+   * A MasterBox customer goes, with their conversations and files. Not undone. customerId is MasterBox's id: the
+   * user's 用戶編號 when their account is deleted here; the long user id for one made before 2026-11-28 (--rekey).
+   */
+  async remove(customerId: string): Promise<RemoveResult> {
     if (!this.enabled) return 'skipped';
     try {
-      const response = await this.call('DELETE', userId);
+      const response = await this.call('DELETE', customerId);
       // Never there (never signed in since, or removed already): nothing is left in MasterBox.
       if (response.ok || response.status === 404) return 'removed';
-      this.logger.warn(`MasterBox customer ${userId} not deleted: ${await describe(response)}`);
+      this.logger.warn(`MasterBox customer ${customerId} not deleted: ${await describe(response)}`);
       return 'failed';
     } catch (error) {
-      this.logger.warn(`MasterBox customer ${userId} not deleted: ${(error as Error).message}`);
+      this.logger.warn(`MasterBox customer ${customerId} not deleted: ${(error as Error).message}`);
       return 'failed';
     }
   }
 
   /** One request, once more after the wait MasterBox asks for when the company's requests per minute ran out. */
-  private async call(method: 'PUT' | 'DELETE', userId: string, body?: object): Promise<Response> {
+  private async call(method: 'PUT' | 'DELETE', customerId: string, body?: object): Promise<Response> {
     const send = () =>
-      this.fetcher(`${MASTERBOX_API}/customers/${encodeURIComponent(userId)}`, {
+      this.fetcher(`${MASTERBOX_API}/customers/${encodeURIComponent(customerId)}`, {
         method,
         headers: {
           'X-App-Id': this.config.masterboxAppId ?? '',

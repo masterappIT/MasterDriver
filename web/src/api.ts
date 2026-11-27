@@ -5,6 +5,8 @@ const TOKEN_KEY = 'md-token';
 
 export interface User {
   id: string;
+  /** 用戶編號 (2026-11-28): six characters, what the driver tells 客服 (MasterBox's 客戶編號). */
+  code: string;
   countryCode: string;
   phone: string;
   locale: string;

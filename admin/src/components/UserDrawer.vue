@@ -22,6 +22,8 @@ interface Grant {
 
 interface UserDetail {
   id: string;
+  /** 用戶編號: the six characters MasterBox shows as 客戶編號. */
+  code: string;
   phone: string;
   locale: string;
   createdAt: string;
@@ -529,7 +531,7 @@ onBeforeUnmount(() => {
   <aside class="mt-drawer" role="dialog" aria-modal="true" aria-labelledby="user-drawer-title">
     <header class="mt-drawer-head">
       <h2 id="user-drawer-title">{{ user ? (user.profile?.name ?? '未填姓名') : '載入中…' }}</h2>
-      <span v-if="user" class="mt-muted">{{ user.phone }} · {{ user.id }}</span>
+      <span v-if="user" class="mt-muted">{{ user.phone }} · 用戶編號 {{ user.code }} · {{ user.id }}</span>
       <button type="button" class="mt-close" aria-label="關閉" @click="emit('close')">×</button>
       <template v-if="user">
         <div class="mt-drawer-meta">

@@ -15,6 +15,10 @@ datasource db {
 /// A verified phone number. Every user can both dispatch and claim orders.
 model User {
   id                   String              @id @default(cuid())
+  /// 用戶編號 (2026-11-28): six characters of Crockford's Base32, random, made by the database
+  /// (md_user_code, migration 20261128120000_user_code). MasterBox's customer id (客戶編號), shown in
+  /// 我的 and the admin; the long id stays the key everywhere else.
+  code                 String              @unique @default(dbgenerated("md_user_code()"))
   countryCode          String
   phone                String
   locale               String              @default("zh-Hant")

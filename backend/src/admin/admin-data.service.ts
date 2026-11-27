@@ -22,6 +22,7 @@ import { OrdersService } from '../orders/orders.service';
 import { DealsService } from '../deals/deals.service';
 import { ProfilePagesService } from '../profile-pages/profile-pages.service';
 import { MasterBoxCustomers } from '../masterbox/masterbox-customers';
+import { userCodeOf } from '../common/user-code';
 import { PrismaService } from '../prisma.service';
 import { MEDIA_STORAGE, type MediaStorage } from '../storage/media-storage';
 import type { AdminUser } from './admin-auth.service';
@@ -137,6 +138,8 @@ export class AdminDataService {
               { profilePage: { code: pageCode } },
               // The 帳戶 ID that 客服 and the audit log show.
               { id: query.q },
+              // 用戶編號 (2026-11-28): what the driver tells staff and MasterBox shows as 客戶編號.
+              { code: userCodeOf(query.q) },
             ],
           }
         : {}),
@@ -168,6 +171,7 @@ export class AdminDataService {
       pageSize: PAGE_SIZE,
       items: users.map((user) => ({
         id: user.id,
+        code: user.code,
         phone: `${user.countryCode} ${user.phone}`,
         name: user.profile?.name ?? null,
         plates: [user.profile?.hkPlate, user.profile?.macauPlate, user.profile?.mainlandPlate].filter(Boolean),
@@ -209,6 +213,7 @@ export class AdminDataService {
     const iso = (date: Date | null) => date?.toISOString() ?? null;
     return {
       id: user.id,
+      code: user.code,
       phone: `${user.countryCode} ${user.phone}`,
       locale: user.locale,
       createdAt: user.createdAt.toISOString(),
@@ -400,6 +405,7 @@ export class AdminDataService {
     const user = await this.prisma.user.findUnique({
       where: { id },
       select: {
+        code: true,
         countryCode: true,
         phone: true,
         profile: { select: { name: true } },
@@ -443,7 +449,7 @@ export class AdminDataService {
     }, { timeout: 30_000 });
     // 客服: their MasterBox customer, conversations and files go too (2026-11-20). Gone here whatever MasterBox
     // answers; a failure is logged (MasterBoxCustomers) and said in the answer, for staff to delete it there.
-    const masterbox = await this.masterbox.remove(id);
+    const masterbox = await this.masterbox.remove(user.code);
     return { deleted: true, ...counts, masterbox };
   }
 

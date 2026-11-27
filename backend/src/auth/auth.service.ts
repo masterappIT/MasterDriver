@@ -18,6 +18,8 @@ const LAST_SEEN_REFRESH_MS = 60 * 60 * 1000;
 
 export interface SessionUser {
   id: string;
+  /** 用戶編號 (2026-11-28): the six characters the driver and staff tell each other; MasterBox's customer id. */
+  code: string;
   countryCode: string;
   phone: string;
   locale: string;
@@ -164,7 +166,7 @@ export class AuthService {
         expiresAt: new Date(now.getTime() + SESSION_TTL_MS),
       },
     });
-    return { token, user: { id: user.id, countryCode: user.countryCode, phone: user.phone, locale: user.locale } };
+    return { token, user: { id: user.id, code: user.code, countryCode: user.countryCode, phone: user.phone, locale: user.locale } };
   }
 
   async resolveSession(token: string, now = new Date()): Promise<SessionUser | null> {
@@ -177,7 +179,7 @@ export class AuthService {
       await this.prisma.session.update({ where: { id: session.id }, data: { lastSeenAt: now } });
     }
     const { user } = session;
-    return { id: user.id, countryCode: user.countryCode, phone: user.phone, locale: user.locale, sessionId: session.id };
+    return { id: user.id, code: user.code, countryCode: user.countryCode, phone: user.phone, locale: user.locale, sessionId: session.id };
   }
 
   async revokeSession(sessionId: string, now = new Date()) {

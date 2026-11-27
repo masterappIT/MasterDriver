@@ -14,6 +14,8 @@ import PagerBar from '../components/PagerBar.vue';
  */
 interface UserRow {
   id: string;
+  /** 用戶編號: the six characters MasterBox shows as 客戶編號. */
+  code: string;
   phone: string;
   name: string | null;
   plates: string[];
@@ -129,7 +131,7 @@ async function act(action: () => Promise<unknown>, done: string) {
         <form class="mt-filters" @submit.prevent="list.apply()">
           <label class="mt-search">
             <span aria-hidden="true">⌕</span>
-            <input v-model="filters.q" type="search" placeholder="手機號碼、姓名、名片頁連結或 ID" aria-label="搜尋用戶" />
+            <input v-model="filters.q" type="search" placeholder="手機號碼、姓名、用戶編號、名片頁連結或 ID" aria-label="搜尋用戶" />
           </label>
           <select v-model="filters.status" aria-label="用戶狀態" @change="list.apply()">
             <option value="">全部狀態</option>
@@ -171,7 +173,7 @@ async function act(action: () => Promise<unknown>, done: string) {
                   <span class="mt-avatar" aria-hidden="true">{{ initial(user) }}</span>
                   <div>
                     <strong>{{ user.name ?? '未填姓名' }}</strong>
-                    <small :title="user.id">{{ user.id }}</small>
+                    <small :title="user.id">{{ user.code }}</small>
                   </div>
                 </div>
               </td>

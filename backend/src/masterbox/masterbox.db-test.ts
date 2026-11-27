@@ -104,7 +104,8 @@ test('a published 名片頁 goes to MasterBox as the 名片連結; unpublished o
 
 test('opening the app (asking for the 客服 credential) sends the driver to MasterBox again, key to sign with or not', async () => {
   const driver = await createDriver(ctx, '陳師傅');
-  const user = { id: driver, countryCode: '+852', phone: '91000000', locale: 'zh-Hant', sessionId: 'session_1' };
+  const { code } = await ctx.prisma.user.findUniqueOrThrow({ where: { id: driver }, select: { code: true } });
+  const user = { id: driver, code, countryCode: '+852', phone: '91000000', locale: 'zh-Hant', sessionId: 'session_1' };
   for (const signingSecret of ['mbs_test', undefined]) {
     const config = loadConfig({ MASTERBOX_APP_ID: 'app_1', MASTERBOX_API_KEY: 'key_1', ...(signingSecret ? { MASTERBOX_SIGNING_SECRET: signingSecret } : {}) });
     const masterbox = new MasterBoxCustomers(ctx.prisma, config);
@@ -118,8 +119,41 @@ test('opening the app (asking for the 客服 credential) sends the driver to Mas
     assert.equal(Boolean(answer.token), Boolean(signingSecret));
     const request = await sent;
     assert.equal(request.method, 'PUT');
-    assert.ok(request.url.endsWith(`/customers/${driver}`));
+    assert.ok(request.url.endsWith(`/customers/${code}`), 'under their 用戶編號');
+    if (answer.token) {
+      const claims = JSON.parse(Buffer.from(answer.token.split('.')[1], 'base64url').toString('utf8')) as { sub: string };
+      assert.equal(claims.sub, code, 'the credential is about the same customer');
+    }
     assert.equal(request.body.name, '陳師傅');
     assert.equal(request.body.type, '司機');
   }
+});
+
+test('every user gets a 用戶編號 of six Crockford characters, different for each', async () => {
+  for (let i = 0; i < 20; i += 1) await createDriver(ctx);
+  const codes = (await ctx.prisma.user.findMany({ select: { code: true } })).map((user) => user.code);
+  assert.ok(codes.every((code) => /^[0-9ABCDEFGHJKMNPQRSTVWXYZ]{6}$/.test(code)), codes.join(','));
+  assert.equal(new Set(codes).size, codes.length);
+});
+
+test('MasterBox events name the driver by their 用戶編號; the long id of a customer not yet moved still works', async () => {
+  const driver = await createDriver(ctx);
+  const { code } = await ctx.prisma.user.findUniqueOrThrow({ where: { id: driver }, select: { code: true } });
+  const start = new Date('2026-11-28T08:00:00Z');
+  await ctx.masterboxWebhook.handle(reply(code, start), start);
+  assert.equal((await lines(driver)).length, 1);
+  await ctx.masterboxWebhook.handle(read(code), minutes(start, 1));
+  assert.notEqual((await lines(driver))[0].readAt, null);
+
+  await ctx.masterboxWebhook.handle(reply(driver, minutes(start, 2)), minutes(start, 2));
+  assert.equal((await lines(driver)).filter((row) => row.readAt === null).length, 1, 'by the long id');
+});
+
+test('staff find a driver by the 用戶編號 they read out, in any case', async () => {
+  const driver = await createDriver(ctx);
+  await createDriver(ctx);
+  const { code } = await ctx.prisma.user.findUniqueOrThrow({ where: { id: driver }, select: { code: true } });
+  const found = await ctx.adminData.listUsers({ page: 1, q: code.toLowerCase() });
+  assert.deepEqual(found.items.map((item) => item.id), [driver]);
+  assert.equal(found.items[0].code, code);
 });

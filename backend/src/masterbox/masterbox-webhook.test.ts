@@ -31,7 +31,7 @@ const created = (sender: string, direction = 'outbound', customer: string | null
 });
 
 test('staff, the API (which sends as staff) and system messages to a driver are replies', () => {
-  assert.deepEqual(supportEventOf(created('agent')), { kind: 'reply', userId: 'user1', at: new Date('2026-11-20T07:59:00Z') });
+  assert.deepEqual(supportEventOf(created('agent')), { kind: 'reply', customerId: 'user1', at: new Date('2026-11-20T07:59:00Z') });
   assert.equal(supportEventOf(created('system'))?.kind, 'reply');
 });
 
@@ -43,5 +43,5 @@ test('what the driver sends, and conversations with no customer of ours, are not
 });
 
 test('the driver reading staff messages is a read', () => {
-  assert.deepEqual(supportEventOf({ id: 'evt_3', type: 'message.read', data: { customer_id: 'user1' } }), { kind: 'read', userId: 'user1' });
+  assert.deepEqual(supportEventOf({ id: 'evt_3', type: 'message.read', data: { customer_id: 'user1' } }), { kind: 'read', customerId: 'user1' });
 });

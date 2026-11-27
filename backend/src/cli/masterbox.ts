@@ -6,6 +6,10 @@
  *
  *   npm run masterbox -- --sync-all
  *   docker exec masterdriver-api-<slot> node dist/cli/masterbox.js --sync-all   (on the server)
+ *
+ * --rekey (2026-11-28, once, after the 用戶編號 is deployed): customers were made under the long user id before;
+ * each driver is sent under their 用戶編號, and only once that worked is the customer under the long id deleted,
+ * with its conversations and files (not undone). It can be run again: those done are only sent again.
  */
 import 'reflect-metadata';
 import { existsSync } from 'node:fs';
@@ -18,10 +22,13 @@ const PER_MINUTE = 200;
 const PAGE = 100;
 
 async function main() {
-  if (!process.argv.includes('--sync-all')) {
-    console.log('Usage: npm run masterbox -- --sync-all');
+  const rekey = process.argv.includes('--rekey');
+  if (!rekey && !process.argv.includes('--sync-all')) {
+    console.log('Usage: npm run masterbox -- --sync-all | --rekey');
     return;
   }
+  // --rekey sends two requests a driver.
+  const requests = rekey ? 2 : 1;
   const { NestFactory } = await import('@nestjs/core');
   const { AppModule } = await import('../app.module');
   const { PrismaService } = await import('../prisma.service');
@@ -37,6 +44,7 @@ async function main() {
     const prisma = app.get(PrismaService);
     const total = await prisma.user.count();
     const counts = { ok: 0, failed: 0, skipped: 0 };
+    const old = { removed: 0, failed: 0 };
     let cursor: string | undefined;
     for (;;) {
       const page = await prisma.user.findMany({
@@ -48,15 +56,22 @@ async function main() {
       if (page.length === 0) break;
       for (const { id } of page) {
         const started = Date.now();
-        counts[await masterbox.syncNow(id)] += 1;
+        const result = await masterbox.syncNow(id);
+        counts[result] += 1;
+        if (rekey && result === 'ok') {
+          const removed = await masterbox.remove(id);
+          if (removed === 'removed') old.removed += 1;
+          else old.failed += 1;
+        }
         const done = counts.ok + counts.failed + counts.skipped;
         if (done % 50 === 0) console.log(`${done}/${total}`);
-        await new Promise((next) => setTimeout(next, Math.max(0, 60_000 / PER_MINUTE - (Date.now() - started))));
+        await new Promise((next) => setTimeout(next, Math.max(0, (60_000 / PER_MINUTE) * requests - (Date.now() - started))));
       }
       cursor = page[page.length - 1].id;
     }
     console.log(`Sent ${counts.ok}, failed ${counts.failed} (see the warnings above), gone meanwhile ${counts.skipped}.`);
-    if (counts.failed > 0) process.exitCode = 1;
+    if (rekey) console.log(`Customers under the long id: deleted (or never there) ${old.removed}, not deleted ${old.failed}.`);
+    if (counts.failed > 0 || old.failed > 0) process.exitCode = 1;
   } finally {
     await app.close();
   }

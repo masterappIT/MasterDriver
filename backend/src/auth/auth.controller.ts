@@ -58,7 +58,7 @@ export class AuthController {
   async me(@CurrentUser() user: SessionUser) {
     const profile = await this.prisma.driverProfile.findUnique({ where: { userId: user.id } });
     return {
-      user: { id: user.id, countryCode: user.countryCode, phone: user.phone, locale: user.locale },
+      user: { id: user.id, code: user.code, countryCode: user.countryCode, phone: user.phone, locale: user.locale },
       profile,
     };
   }

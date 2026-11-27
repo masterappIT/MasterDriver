@@ -25,6 +25,7 @@ export class MasterBoxController {
     // No key on this server: the driver chats as a visitor. Not an error, so the app does not retry it.
     if (!appId || !signingSecret) return { token: null, expiresInSeconds: 0 };
     const profile = await this.prisma.driverProfile.findUnique({ where: { userId: user.id }, select: { name: true } });
-    return { token: signMasterBoxCredential({ id: user.id, name: profile?.name }, { appId, signingSecret }), expiresInSeconds: MASTERBOX_CREDENTIAL_SECONDS };
+    // The customer MasterBox knows them as: their 用戶編號 (2026-11-28), as the sync sends it.
+    return { token: signMasterBoxCredential({ id: user.code, name: profile?.name }, { appId, signingSecret }), expiresInSeconds: MASTERBOX_CREDENTIAL_SECONDS };
   }
 }

@@ -26,22 +26,23 @@ export function verifyMasterBoxSignature(rawBody: Buffer, header: string | undef
   return verifyStripeWebhookSignature(rawBody, header, secret, nowMs);
 }
 
-export type SupportEvent = { kind: 'reply'; userId: string; at: Date } | { kind: 'read'; userId: string } | null;
+/** customerId: MasterBox's id for the driver, their 用戶編號 (2026-11-28; the long user id before). */
+export type SupportEvent = { kind: 'reply'; customerId: string; at: Date } | { kind: 'read'; customerId: string } | null;
 
 /**
  * What an event means for a driver's notifications: staff (or our API, which sends as staff, or a system message)
  * wrote to them; or they read what was written. Anything else, or a conversation with no customer of ours, is nothing.
  */
 export function supportEventOf(event: MasterBoxEvent): SupportEvent {
-  const userId = event.data?.customer_id;
-  if (!userId) return null;
-  if (event.type === 'message.read') return { kind: 'read', userId };
+  const customerId = event.data?.customer_id;
+  if (!customerId) return null;
+  if (event.type === 'message.read') return { kind: 'read', customerId };
   if (event.type !== 'message.created') return null;
   const message = event.data?.message;
   if (message?.direction !== 'outbound') return null;
   if (message.sender?.type !== 'agent' && message.sender?.type !== 'system') return null;
   const at = new Date(message.created_at ?? '');
-  return { kind: 'reply', userId, at: Number.isNaN(at.getTime()) ? new Date() : at };
+  return { kind: 'reply', customerId, at: Number.isNaN(at.getTime()) ? new Date() : at };
 }
 
 /**
@@ -60,14 +61,17 @@ export class MasterBoxWebhook {
   async handle(event: MasterBoxEvent, now = new Date()) {
     const meant = supportEventOf(event);
     if (!meant) return;
-    if (meant.kind === 'read') return this.notifications.supportRead(meant.userId, now);
+    // Their 用戶編號; the long user id for a customer made before 2026-11-28 that --rekey has not moved yet.
+    const user = await this.prisma.user.findFirst({ where: { OR: [{ code: meant.customerId }, { id: meant.customerId }] }, select: { id: true } });
+    if (!user) return;
+    if (meant.kind === 'read') return this.notifications.supportRead(user.id, now);
     const readSince = await this.prisma.notification.findFirst({
-      where: { userId: meant.userId, kind: 'SUPPORT_REPLY', readAt: { gte: meant.at } },
+      where: { userId: user.id, kind: 'SUPPORT_REPLY', readAt: { gte: meant.at } },
       select: { id: true },
     });
     if (readSince) return;
     await this.notifications.send(
-      { userId: meant.userId, kind: 'SUPPORT_REPLY', group: 'SUPPORT', dedupeKey: event.id ? `masterbox:${event.id}` : undefined },
+      { userId: user.id, kind: 'SUPPORT_REPLY', group: 'SUPPORT', dedupeKey: event.id ? `masterbox:${event.id}` : undefined },
       now,
     );
   }

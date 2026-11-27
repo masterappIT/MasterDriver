@@ -6,6 +6,7 @@ import { MASTERBOX_API, MASTERBOX_CUSTOMER_FIELDS, MasterBoxCustomers, customerB
 
 const driver: DriverForMasterBox = {
   id: 'user1',
+  code: 'S9WVNK',
   countryCode: '+852',
   phone: '91234567',
   locale: 'zh-Hant',
@@ -93,11 +94,11 @@ test('nothing is sent without the App ID and API key', async () => {
   assert.equal(sent.length, 0);
 });
 
-test('a driver is put to /customers/{id} with the key', async () => {
+test('a driver is put to /customers/{their 用戶編號} with the key', async () => {
   const { masterbox, sent } = setup(keys, [{ status: 201 }]);
   assert.equal(await masterbox.syncNow(driver.id), 'ok');
   assert.equal(sent.length, 1);
-  assert.equal(sent[0].url, `${MASTERBOX_API}/customers/user1`);
+  assert.equal(sent[0].url, `${MASTERBOX_API}/customers/S9WVNK`);
   assert.equal(sent[0].method, 'PUT');
   assert.equal(sent[0].headers['X-App-Id'], 'app_1');
   assert.equal(sent[0].headers['X-Api-Key'], 'key_1');
