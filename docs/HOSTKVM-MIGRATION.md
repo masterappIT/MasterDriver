@@ -169,6 +169,12 @@ workflow 在切換時才改，因為改了之後推送 `main` 就不再部署 Cl
 7. 任何一步檢查失敗，就停掉新槽，舊版不受影響。
 8. 每個被停掉的容器先把日誌存到 `/srv/apps/masterdriver/logs/`（保留 30 天）再刪除。否則每次發布都會失去 `client-load` 等日誌（現在 Cloud Logging 保留 30 天）。
 9. **回滾**：用部署腳本重新部署上一版的三個摘要，同樣先檢查再切換。
+10. 發布成功、寫好 `release.env` 後，刪除 Artifact Registry `masterdriver` 倉庫沒在用的映像檔（2026-11-30 起；之前不刪，每次發布多留約 1.2 GB）。保留 `release.env`、`release.env.prev` 列出的映像，以及所有 `masterdriver-*` 容器（兩個槽，不論運行或停止）用的映像；以映像 ID 比對。刪除失敗只記日誌，不影響這次發布。更早的版本要回滾時，部署腳本會重新拉映像。
+
+伺服器清理紀錄（MasterApp-infra 經用戶批准執行）：
+
+- 2026-11-29 約 22:45 UTC：刪除 28 個舊映像（api 10、admin 9、web 9），騰出約 8.7 GB；保留的 8 個正是上一點的規則會保留的。之後 masterdriverapp、masterdriveradmin 回 200，容器健康。
+- 2026-11-29：刪除 `/srv/apps/masterdriver/app.env.bak-20261119T171222Z`（11-19 改 `app.env` 前的備份）。刪前只比對 key 名稱：備份的 8 個 key 現行 `app.env` 都有，現行另有 `ADMIN_BASE_URL` 和 4 個 `MASTERBOX_*`。
 
 ## 6. 搬遷步驟
 

@@ -107,6 +107,34 @@ api_switch_wait() {
   fi
 }
 
+# Removes this registry's images that nothing may still need: kept are the images release.env and
+# release.env.prev name and those of every masterdriver-* container (both slots, running or stopped).
+# Each release pulls about 1.2 GB. Images are compared by ID, so a digest reference and the ID agree
+# whichever image store Docker uses. A failure here is only logged: the release itself has succeeded.
+prune_images() {
+  local -A keep=()
+  local ref id file container svc removed=0
+  for file in "$RELEASE" "$RELEASE.prev"; do
+    [[ -f "$file" ]] || continue
+    while IFS= read -r ref; do
+      id="$(docker image inspect -f '{{.Id}}' "$ref" 2>/dev/null)" && keep[$id]=1
+    done < <(grep -E '^[A-Z]+_[AB]_IMAGE=.' "$file" | cut -d= -f2-)
+  done
+  while IFS= read -r container; do
+    id="$(docker inspect -f '{{.Image}}' "$container" 2>/dev/null)" && keep[$id]=1
+  done < <(docker ps --all --filter name=masterdriver- --format '{{.Names}}')
+  # Nothing is known to be in use: something is wrong, so remove nothing.
+  [[ ${#keep[@]} -gt 0 ]] || { log 'Image cleanup skipped: no image in use found'; return 0; }
+
+  for svc in api web admin; do
+    while read -r id ref; do
+      [[ "$ref" == *@sha256:* && -z "${keep[$id]:-}" ]] || continue
+      if docker rmi "$ref" >/dev/null 2>&1; then removed=$((removed + 1)); else log "Image not removed: $ref"; fi
+    done < <(docker image ls --no-trunc --digests --format '{{.ID}} {{.Repository}}@{{.Digest}}' "$REGISTRY/$svc")
+  done
+  log "Old images removed: $removed"
+}
+
 cmd_backup() {
   local sha="$1" dump
   install -d -m 700 "$APP/predeploy"
@@ -169,6 +197,7 @@ cmd_api() {
   rm -f "$file"
   commit_release "$(write_release)"
   log "API released: commit=$sha slot=$new image=$image"
+  prune_images || log 'Image cleanup failed'
 }
 
 cmd_frontends() {
@@ -225,6 +254,7 @@ cmd_frontends() {
   rm -f "$file"
   commit_release "$(write_release)"
   log "Front ends released: commit=$sha slot=$new web=$web_image admin=$admin_image"
+  prune_images || log 'Image cleanup failed'
 }
 
 cmd_status() {

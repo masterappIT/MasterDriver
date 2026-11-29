@@ -155,7 +155,7 @@ masterdriver-deploy api <commit> sha256:<上一版 api 摘要>
 masterdriver-deploy frontends <commit> sha256:<上一版 web 摘要> sha256:<上一版 admin 摘要>
 ```
 
-`<commit>` 只寫進日誌和 `release.env`，填上一版完整的 40 位 commit（上一版的 `release.env` 存在 `release.env.prev`）。`api` 同樣會先用該映像執行 `prisma migrate deploy`。這個回滾方法還沒實際執行過。之後再推送 `main` 會照常部署新版本，所以回滾後要盡快修正 `main`。
+`<commit>` 只寫進日誌和 `release.env`，填上一版完整的 40 位 commit（上一版的 `release.env` 存在 `release.env.prev`）。`api` 同樣會先用該映像執行 `prisma migrate deploy`。伺服器只保留兩個槽和 `release.env.prev` 用到的映像，更早的版本會從 Artifact Registry 重新拉。這個回滾方法還沒實際執行過。之後再推送 `main` 會照常部署新版本，所以回滾後要盡快修正 `main`。
 
 `deploy/cloud-run/rollback.sh` 是 Cloud Run 時期的回滾腳本，服務已刪除，不能再用。
 
