@@ -48,11 +48,6 @@ const ERROR_TEXT: Record<string, string> = {
   SPUG_TEMPLATE_REQUIRED: '請先填寫接口網址，並貼上 Spug「短信驗證碼」範本的調用網址',
   SMS_TEST_PHONE_REQUIRED: '請先填寫測試號碼',
   LOGO_IMAGE_INVALID: 'Logo 必須是 400 KB 以內的 PNG、JPG 或 WebP 圖片',
-  SUPPORT_CONVERSATION_NOT_FOUND: '找不到這個對話',
-  SUPPORT_MEDIA_TYPE: '只能傳送圖片（PNG、JPG、WebP）或影片（MP4、MOV、WebM）',
-  SUPPORT_MEDIA_TOO_LARGE: '檔案太大：圖片上限 5 MB，影片上限 25 MB',
-  SUPPORT_MEDIA_UNAVAILABLE: '尚未設定媒體儲存空間，暫時只能傳送文字',
-  SUPPORT_MEDIA_NOT_FOUND: '檔案已過期或不存在',
 };
 
 /** Field-level reasons the API gives for VALIDATION_FAILED. */

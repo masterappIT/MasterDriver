@@ -1,21 +1,19 @@
 import { reactive, watch } from 'vue';
 import { api, session } from './api';
-import { language } from './i18n';
+import { language, t } from './i18n';
+import { isNativeApp, nativePlatform } from './native';
+import { toast } from './toast';
 import { unread } from './unread';
 
 /**
- * 客服 is MasterBox Chat Box (2026-11-18): its website widget, opened by the 客服 page (SupportChatPage.vue). Since
- * 2026-11-28 not in a block of our page (嵌入模式, 2026-11-19 to 11-28) but the widget's own chat with no button of
- * ours (data-button="none"): on a phone it covers the screen, with MasterBox's title bar and its close button, which
- * takes the driver back to where they were; on a computer it sits in the corner above the 客服 page. The page has no
- * block for it: MasterBox's settings for our entry link still say 頁面區塊 (support-chat), which only a page with that
- * block would use.
+ * 客服 is MasterBox Chat Box (2026-11-18).
  *
- * The widget is loaded when it is needed, not with every page: a signed-in driver's at once, with the credential our
- * API signs (the widget then loads their chat hidden when there is something for them, for the red dot); a
- * visitor's only on opening 客服.
- *
- * window.MasterBoxChat is a list of commands until widget.js has loaded and its API after; push works on both.
+ * - On Web and Android (`https://` document origin): `widget.js` runs directly inside the page (`data-button="none"`),
+ *   covering the screen on mobile with MasterBox's own header and close button.
+ * - On iOS native (`capacitor://localhost`): WebKit's W3C CSP3 `frame-ancestors *` check blocks `https://` iframes
+ *   inside custom `capacitor://` schemes, and MasterBox's widget handshake requires an `http(s)://` parent origin.
+ *   Therefore iOS opens MasterBox via `MasterBoxSupportPlugin` (a full-screen native `WKWebView` modal rooted at
+ *   `https://masterdriverapp.masterappinc.com/support`), keeping full widget handshake, close button, and storage sync.
  */
 const SCRIPT = 'https://masterboxapp.masterappinc.com/c/widget.js';
 const LINK = 'tSUBL-vltmvYVArtvkzXCZxd';
@@ -23,6 +21,29 @@ const LINK = 'tSUBL-vltmvYVArtvkzXCZxd';
 type Command = [string, ...unknown[]];
 interface Widget {
   push(...commands: Command[]): unknown;
+}
+
+interface NativeMasterBoxPlugin {
+  open(options: {
+    link: string;
+    locale: string;
+    token?: string | null;
+    src?: string;
+  }): Promise<void>;
+  close(): Promise<void>;
+  addListener?(eventName: 'unread', listener: (data: { count?: number }) => void): unknown;
+  addListener?(eventName: 'closed', listener: () => void): unknown;
+}
+
+function nativeMasterBoxPlugin(): NativeMasterBoxPlugin | null {
+  if (!isNativeApp || nativePlatform() !== 'ios' || typeof window === 'undefined') return null;
+  const cap = (window as unknown as { Capacitor?: { Plugins?: Record<string, unknown> } }).Capacitor;
+  const plugin = cap?.Plugins?.MasterBoxSupport as NativeMasterBoxPlugin | undefined;
+  return plugin && typeof plugin.open === 'function' ? plugin : null;
+}
+
+export function hasNativeSupportModal(): boolean {
+  return nativeMasterBoxPlugin() !== null;
 }
 
 function widget(): Widget {
@@ -40,8 +61,11 @@ const READY_WAIT_MS = 10000;
 let loaded = false;
 let ready = false;
 let readyTimer: ReturnType<typeof setTimeout> | undefined;
+let scriptTag: HTMLScriptElement | null = null;
 /** Whose chat the widget has: a driver's id, or null for a visitor. */
 let loadedFor: string | null = null;
+/** Cached native credential so opening the native iOS sheet is instant while staying fresh (< 15 min). */
+let cachedNativeCredential: { userId: string; token: string | null; expiresAt: number } | null = null;
 /** True once this server said it has no MasterBox key: drivers chat as visitors and it is not asked again. */
 let notConfigured = false;
 
@@ -49,6 +73,7 @@ function load(token: string | null) {
   if (loaded) return;
   loaded = true;
   supportChat.state = 'loading';
+  clearTimeout(readyTimer);
   readyTimer = setTimeout(() => {
     if (!ready) supportChat.state = 'failed';
   }, READY_WAIT_MS);
@@ -65,14 +90,26 @@ function load(token: string | null) {
     clearTimeout(readyTimer);
     supportChat.state = 'failed';
   };
+  scriptTag = script;
   document.body.appendChild(script);
 }
 
 /** The credential for the signed-in driver; null when this server has no MasterBox key; throws when it cannot be had. */
 async function credential(): Promise<string | null> {
   if (notConfigured) return null;
-  const { token } = await api<{ token: string | null }>('GET', '/support/masterbox-credential');
-  if (!token) notConfigured = true;
+  const { token, expiresInSeconds } = await api<{ token: string | null; expiresInSeconds?: number }>(
+    'GET',
+    '/support/masterbox-credential',
+  );
+  if (!token) {
+    notConfigured = true;
+    return null;
+  }
+  const userId = session.user?.id;
+  if (userId) {
+    const ttlMs = Math.max(60, (expiresInSeconds ?? 3600) - 120) * 1000;
+    cachedNativeCredential = { userId, token, expiresAt: Date.now() + ttlMs };
+  }
   return token;
 }
 
@@ -82,13 +119,27 @@ async function credential(): Promise<string | null> {
  */
 async function follow(userId: string | null): Promise<'ok' | 'none' | 'failed'> {
   if (!userId) {
-    // Signed out: their conversation must not stay on this browser for the next person.
+    cachedNativeCredential = null;
     if (loaded && loadedFor !== null) {
       loadedFor = null;
       send('setToken', null);
     }
     return 'none';
   }
+
+  // On iOS native, still fetch /support/masterbox-credential on sign-in so the server syncs driver details to MasterBox
+  // (docs/DECISIONS.md 2026-11-28), without injecting widget.js into the capacitor://localhost document.
+  if (hasNativeSupportModal()) {
+    if (cachedNativeCredential?.userId === userId && cachedNativeCredential.expiresAt > Date.now()) return 'ok';
+    try {
+      const token = await credential();
+      if (session.user?.id !== userId) return 'failed';
+      return token ? 'ok' : 'none';
+    } catch {
+      return 'failed';
+    }
+  }
+
   if (loadedFor === userId) return 'ok';
   try {
     const token = await credential();
@@ -103,12 +154,47 @@ async function follow(userId: string | null): Promise<'ok' | 'none' | 'failed'> 
   }
 }
 
+/** Opens the full-screen native MasterBox modal on iOS without navigating away from the current page. */
+export async function openNativeSupportModal(): Promise<boolean> {
+  const plugin = nativeMasterBoxPlugin();
+  if (!plugin) return false;
+
+  let token: string | null = null;
+  const userId = session.user?.id ?? null;
+  if (userId) {
+    if (cachedNativeCredential?.userId === userId && cachedNativeCredential.expiresAt > Date.now()) {
+      token = cachedNativeCredential.token;
+    } else {
+      try {
+        token = await credential();
+        if (session.user?.id !== userId) return true;
+      } catch {
+        toast(t('客服暫時打不開，請檢查網路後再試'));
+        return true;
+      }
+    }
+  }
+
+  try {
+    await plugin.open({
+      link: LINK,
+      locale: language.value,
+      token,
+      src: 'masterdriver',
+    });
+    return true;
+  } catch {
+    toast(t('客服暫時打不開，請檢查網路後再試'));
+    return true;
+  }
+}
+
 /** What the 客服 page does when the driver closes the chat (MasterBox's close button): go back. */
 let onClosed: (() => void) | null = null;
 
 /**
- * Called by the 客服 page: loads the widget if it is not yet and opens the chat; `closed` runs when the driver closes
- * it. Returns what closes it when the page is left another way (the phone's back gesture, a link).
+ * Called by the 客服 page on Web / Android: loads the widget if it is not yet and opens the chat; `closed` runs when
+ * the driver closes it. Returns what closes it when the page is left another way (the phone's back gesture, a link).
  */
 export function openSupportChat(closed: () => void): () => void {
   if (!loaded) {
@@ -129,22 +215,45 @@ export function openSupportChat(closed: () => void): () => void {
   };
 }
 
+/** Retries loading MasterBox when widget.js or the credential request failed on a flaky connection. */
+export function retrySupportChat(closed: () => void): () => void {
+  if (!ready) {
+    clearTimeout(readyTimer);
+    scriptTag?.remove();
+    scriptTag = null;
+    loaded = false;
+    loadedFor = null;
+  }
+  return openSupportChat(closed);
+}
+
 /** Wires the widget to the app: who is signed in and the red dot. */
 export function startSupportChat() {
-  send('on', 'ready', () => {
-    ready = true;
-    clearTimeout(readyTimer);
-    supportChat.state = 'ready';
-  });
-  send('on', 'close', () => {
-    const closed = onClosed;
-    onClosed = null;
-    closed?.();
-  });
-  send('on', 'unread', (count: number) => (unread.support = count));
+  const plugin = nativeMasterBoxPlugin();
+  if (plugin) {
+    plugin.addListener?.('unread', (data) => {
+      if (typeof data?.count === 'number') unread.support = Math.max(0, data.count);
+    });
+  } else {
+    send('on', 'ready', () => {
+      ready = true;
+      clearTimeout(readyTimer);
+      supportChat.state = 'ready';
+    });
+    send('on', 'close', () => {
+      const closed = onClosed;
+      onClosed = null;
+      closed?.();
+    });
+    send('on', 'unread', (count: number) => (unread.support = count));
+  }
+
   watch(
     () => session.user?.id ?? null,
     (id) => void follow(id),
     { immediate: true },
   );
+  watch(language, (lang) => {
+    if (loaded) send('setLocale', lang);
+  });
 }

@@ -1,6 +1,7 @@
 import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router';
 import { GUIDE_SLUGS } from '@masterdriver/shared/guides';
 import { ensureSession, session } from './api';
+import { hasNativeSupportModal, openNativeSupportModal } from './masterbox';
 import { isNativeApp } from './native';
 
 declare module 'vue-router' {
@@ -74,7 +75,15 @@ export const router = createRouter({
   scrollBehavior: () => ({ top: 0 }),
 });
 
-router.beforeEach(async (to) => {
+router.beforeEach(async (to, from) => {
+  // On iOS native, open MasterBox in a dedicated https:// WebView modal in-place so WebKit CSP frame-ancestors
+  // allows the chat iframe and no intermediate page frame flashes behind it.
+  if (to.path === '/support' && hasNativeSupportModal()) {
+    await ensureSession();
+    void openNativeSupportModal();
+    if (from.matched.length > 0) return false;
+    return session.user ? '/app' : '/login';
+  }
   // The passenger page never needs the driver's session.
   if (to.path.startsWith('/c/') || to.path.startsWith('/b/') || to.path.startsWith('/s/')) return true;
   // The pages opened from a group or by passengers show at once, even while the server wakes up.

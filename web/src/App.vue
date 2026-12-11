@@ -137,9 +137,12 @@ async function openBanner() {
 .announcement {
   background: var(--color-gold-tint);
   color: var(--color-gold-ink);
-  padding: var(--space-sm) var(--space-lg);
+  padding: calc(var(--space-sm) + env(safe-area-inset-top, 0px)) var(--space-lg) var(--space-sm);
   font-size: var(--font-label);
   text-align: center;
+}
+.announcement + :deep(.page) {
+  padding-top: var(--space-lg);
 }
 .toast {
   position: fixed;
