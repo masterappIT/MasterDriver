@@ -36,7 +36,7 @@ const routes: RouteRecordRaw[] = [
     meta: { copyright: true, sessionLater: true },
     beforeEnter: (to) => (GUIDE_SLUGS.includes(String(to.params.slug)) ? true : '/guide'),
   },
-  { path: '/login', component: () => import('./pages/LoginPage.vue'), meta: { copyright: true } },
+  { path: '/login', component: () => import('./pages/LoginPage.vue') },
   // 客服: for signed-in users and for guests, so it sits outside the signed-in app. The chat is MasterBox's (masterbox.ts).
   { path: '/support', component: () => import('./pages/SupportChatPage.vue') },
   { path: '/app', component: () => import('./pages/HomePage.vue'), meta: { app: true } },
