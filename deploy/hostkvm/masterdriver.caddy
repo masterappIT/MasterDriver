@@ -6,27 +6,13 @@
 # the caddy-data volume's /data/access.log, 50 MB a file, 5 files kept.
 
 (masterdriver_proxy) {
-	# From the Google load balancer (during the move): keep the user's address it passes on, as on
-	# Cloud Run. Otherwise Caddy sets X-Forwarded-For to the connecting address, which cannot be forged.
-	@masterdriver_google_lb remote_ip 35.191.0.0/16 130.211.0.0/22
-	handle @masterdriver_google_lb {
-		reverse_proxy {args[0]} {args[1]} {
-			lb_policy first
-			lb_try_duration 10s
-			fail_duration 10s
-			health_uri /healthz
-			health_interval 10s
-			header_up X-Forwarded-For {header.X-Forwarded-For}
-		}
-	}
-	handle {
-		reverse_proxy {args[0]} {args[1]} {
-			lb_policy first
-			lb_try_duration 10s
-			fail_duration 10s
-			health_uri /healthz
-			health_interval 10s
-		}
+	# Caddy sets X-Forwarded-For to the connecting address, which cannot be forged.
+	reverse_proxy {args[0]} {args[1]} {
+		lb_policy first
+		lb_try_duration 10s
+		fail_duration 10s
+		health_uri /healthz
+		health_interval 10s
 	}
 }
 

@@ -1,6 +1,8 @@
 # 方案：映像倉庫由 Artifact Registry 改為 GHCR
 
-> 狀態：**草稿，待你批准**（2026-10-19）。只寫了方案，程式、workflow、伺服器、Google Cloud 都還沒有改。
+> 狀態：**不採用**（2026-12-12 決定：維持使用 GCP Artifact Registry，見 `docs/DECISIONS.md`）。
+> - 原因：①伺服器舊映像累積問題已由 `deploy/hostkvm/deploy.sh` 的 `prune_images()`（2026-11-30，`d6b6848`）解決；②每日唯一一套異地備份（`deploy/hostkvm/backup.sh`）仍上傳至 `gs://master-driver-511510-backups/`，GCP 專案 `master-driver-511510` 本來就需保留；③香港 HostKVM 直接拉同區 `asia-east2` Artifact Registry 最穩定，且支援 root 手動從遠端拉任意舊版回滾，免去 GitHub 個人帳號私人 GHCR package 的額度限制與誤設公開風險。
+> - 替代做法：在 GCP Artifact Registry `masterdriver` 倉庫設定 Cleanup Policy（每個 image 保留最近 10 版），並清理 GCP 上已廢棄的 Cloud Run 舊服務帳號。以下保留 2026-10-19 原草稿備查。
 > 做法參考 Master Travel 已完成的做法（`master-travel-project` 的 `deploy-hostkvm.yml`、`ghcr-retention.yml`，和 `MasterApp-infra` 的 `apps/mastertravel/deploy.sh`）。按 MasterDriver 自己的部署流程調整，不照搬。
 > 本倉庫公開：本文件不寫任何密碼、金鑰或 token 的值。
 
