@@ -136,6 +136,7 @@ const ERROR_TEXT: Record<string, string> = {
   CARPOOL_NOT_ENOUGH_SEATS: '剩下的座位不夠',
   CARPOOL_SEAT_LIMIT: '今天報位的次數太多了，請直接聯絡司機',
   CARPOOL_TRIP_FIXED: '拼車單的行程由乘客報位決定，不能修改；要改請取消後重開拼車',
+  CARPOOL_PASSENGERS_BY_PARTY: '拼車單每組乘客由各自報位管理，不能整單修改',
   CARPOOL_PROGRESS_BY_PARTY: '拼車單請在每組乘客那裡分別回報',
   CARPOOL_WAIT_FIRST: '到了上車點之後，等過等候時間才可以按乘客沒出現',
   CARPOOL_PARTY_NO_SHOW: '這組已標記為沒出現',

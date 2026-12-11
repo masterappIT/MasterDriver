@@ -319,6 +319,18 @@ export type OrderSettlementUpdate = z.infer<typeof orderSettlementUpdateSchema>;
 export const passengerConfirmUpdateSchema = z.object({ confirmed: z.boolean() });
 export type PassengerConfirmUpdate = z.infer<typeof passengerConfirmUpdateSchema>;
 
+/**
+ * 修改乘客: the dispatcher corrects or replaces the passenger's name or phone after putting the
+ * order out. For a 往返 or 接駁 order both legs share one passenger and change together.
+ */
+export const updateOrderPassengerSchema = z
+  .object({
+    passengerName: text(40).optional(),
+    passengerContact: passengerPhoneSchema.optional(),
+  })
+  .refine((value) => value.passengerName !== undefined || value.passengerContact !== undefined, { message: 'NOTHING_TO_UPDATE' });
+export type UpdateOrderPassengerInput = z.infer<typeof updateOrderPassengerSchema>;
+
 /** Admin update of development-mode sign-in. A missing code keeps the stored one. */
 export const developmentLoginUpdateSchema = z
   .object({

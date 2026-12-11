@@ -146,6 +146,70 @@ test('修改行程 on a 接駁 order: the trip\'s ends, its 接駁位置 and eac
   assert.deepEqual(after.map((leg) => leg.changeSummary), ['時間', '接駁位置、行李']);
 });
 
+test('修改乘客: updates every live leg, updates 客人通訊錄, and tells a driver only when they can already see what changed', async () => {
+  const dispatcher = await createDriver(ctx);
+  const driver = await createDriver(ctx);
+  const second = await createDriver(ctx);
+  const order = await ctx.orders.create(dispatcher, {
+    ...sampleOrder,
+    pickupAt: '2026-10-15T14:30:00+08:00',
+    vehicleType: '7座',
+    passengerName: '王小錯',
+    passengerContact: '+852 91112222',
+    contactRevealMinutes: 60,
+  });
+
+  // Open order: corrected without notifying anyone, and 客人通訊錄 shows only the corrected number.
+  const corrected = await ctx.orders.updatePassenger(dispatcher, order.id, {
+    passengerName: '王小姐',
+    passengerContact: '+852 93334444',
+  });
+  assert.deepEqual([corrected.passengerName, corrected.passengerContact, corrected.change], ['王小姐', '+852 93334444', null]);
+  assert.deepEqual(
+    (await ctx.orders.passengers(dispatcher)).map((p) => [p.name, p.contact]),
+    [['王小姐', '+852 93334444']],
+  );
+  await rejectsWith(ctx.orders.updatePassenger(dispatcher, order.id, { passengerName: '王小姐' }), 'NOTHING_CHANGED');
+  await rejectsWith(ctx.orders.updatePassenger(driver, order.id, { passengerName: '陳生' }), 'ORDER_NOT_FOUND');
+
+  // Claimed, 2 hours before pickup (phone reveals 60 min before): a phone fix stays silent; a name change tells the driver.
+  const twoHoursBefore = new Date('2026-10-15T12:30:00+08:00');
+  await ctx.orders.claim(order.code, driver, twoHoursBefore);
+  const silentPhone = await ctx.orders.updatePassenger(dispatcher, order.id, { passengerContact: '+86 13800138000' }, twoHoursBefore);
+  assert.equal(silentPhone.change, null, 'the driver could not see the old phone yet');
+  assert.equal(await ctx.prisma.notification.count({ where: { userId: driver, kind: 'ORDER_CHANGED' } }), 0);
+
+  const nameTold = await ctx.orders.updatePassenger(dispatcher, order.id, { passengerName: '王太太' }, twoHoursBefore);
+  assert.equal(nameTold.change?.summary, '乘客稱呼');
+  assert.equal(await ctx.prisma.notification.count({ where: { userId: driver, kind: 'ORDER_CHANGED' } }), 1);
+
+  // Within the 60-minute reveal window: changing the phone now tells the driver too, adding to pending changes.
+  const thirtyMinBefore = new Date('2026-10-15T14:00:00+08:00');
+  const phoneTold = await ctx.orders.updatePassenger(dispatcher, order.id, { passengerContact: '+86 13900139000' }, thirtyMinBefore);
+  assert.equal(phoneTold.change?.summary, '乘客稱呼、乘客電話');
+  assert.equal(await ctx.prisma.notification.count({ where: { userId: driver, kind: 'ORDER_CHANGED' } }), 2);
+  await ctx.orders.ackChange(driver, order.id);
+
+  // 接駁: both legs update together; at 14:00 leg 1 (14:30) already reveals the phone while leg 2 (16:00) does not.
+  const trip = await ctx.orders.create(dispatcher, {
+    ...transferOrder,
+    passengerName: '林先生',
+    passengerContact: '+852 61112222',
+    contactRevealMinutes: 60,
+  });
+  const [legOne, legTwo] = trip.journey!.legs;
+  await ctx.orders.claim(legOne.code, driver, twoHoursBefore);
+  await ctx.orders.claim(legTwo.code, second, twoHoursBefore);
+  await ctx.orders.updatePassenger(dispatcher, legTwo.id!, { passengerContact: '+86 13700137000' }, thirtyMinBefore);
+  const tripLegs = await ctx.prisma.order.findMany({ where: { journeyId: trip.id }, orderBy: { legIndex: 'asc' } });
+  assert.deepEqual(tripLegs.map((leg) => leg.passengerContact), ['+86 13700137000', '+86 13700137000']);
+  assert.deepEqual(tripLegs.map((leg) => leg.changeSummary), ['乘客電話', null], 'only leg 1 had revealed the phone at 14:00');
+
+  // Completed orders cannot change passenger details.
+  await ctx.orders.complete(driver, order.id);
+  await rejectsWith(ctx.orders.updatePassenger(dispatcher, order.id, { passengerName: '其他人' }), 'INVALID_ORDER_STATUS');
+});
+
 test('我的司機: who took the dispatcher\'s orders, how often, and the dispatcher\'s own marks', async () => {
   const dispatcher = await createDriver(ctx, '出單師傅');
   const steady = await createDriver(ctx, '穩陣');

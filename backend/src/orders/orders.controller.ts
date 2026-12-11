@@ -11,12 +11,14 @@ import {
   orderPaymentUpdateSchema,
   orderSettlementUpdateSchema,
   passengerConfirmUpdateSchema,
+  updateOrderPassengerSchema,
   tripGroupUpdateSchema,
   updateOrderPricesSchema,
   type ContactRevealUpdate,
   type OrderPaymentUpdate,
   type OrderSettlementUpdate,
   type PassengerConfirmUpdate,
+  type UpdateOrderPassengerInput,
   type TripGroupUpdate,
   type CreateOrderInput,
   type DriverNoteUpdate,
@@ -138,6 +140,16 @@ export class OrdersController {
     @Body(new ZodPipe(passengerConfirmUpdateSchema)) body: PassengerConfirmUpdate,
   ) {
     return this.orders.confirmForPassenger(user.id, id, body);
+  }
+
+  /** 修改乘客: the dispatcher corrects or replaces the passenger's name or phone while the order is live. */
+  @Patch(':id/passenger')
+  updatePassenger(
+    @CurrentUser() user: SessionUser,
+    @Param('id') id: string,
+    @Body(new ZodPipe(updateOrderPassengerSchema)) body: UpdateOrderPassengerInput,
+  ) {
+    return this.orders.updatePassenger(user.id, id, body);
   }
 
   @Patch(':id/pool')

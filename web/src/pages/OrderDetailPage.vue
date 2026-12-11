@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { api, errorText } from '../api';
+import { COUNTRY_CODES, formatPassengerPhone, isValidPassengerPhone, splitPassengerPhone, type CountryCode } from '@masterdriver/shared/phone';
+import { api, errorText, session } from '../api';
 import BottomSheet from '../components/BottomSheet.vue';
 import ContactLines from '../components/ContactLines.vue';
 import JourneyLegs from '../components/JourneyLegs.vue';
 import CarpoolParties, { type CarpoolOnOrder } from '../components/CarpoolParties.vue';
 import OrderMoneyMarks from '../components/OrderMoneyMarks.vue';
+import PhoneField from '../components/PhoneField.vue';
 import PlateTag from '../components/PlateTag.vue';
 import RevealSelect, { revealLabel } from '../components/RevealSelect.vue';
 import RoutePoints from '../components/RoutePoints.vue';
@@ -23,6 +25,7 @@ import { PROGRESS_STEPS, legLabel, legName, plateRequirement, progressLine, type
 import { charterHours } from '@masterdriver/shared/charter';
 import CharterRules from '../components/CharterRules.vue';
 import type { OrderCharter } from '../charter';
+import type { BookPassenger } from '../passenger-pick';
 import { toast } from '../toast';
 import type { PlateType } from '@masterdriver/shared/vehicle-plate';
 
@@ -238,7 +241,7 @@ let promptOnLoad = true;
 function checkProgressPrompt() {
   const step = nextProgress.value;
   const o = order.value;
-  if (!step || !o || pending.value || editingTrip.value) return;
+  if (!step || !o || pending.value || editingTrip.value || editingPassenger.value) return;
   const left = new Date(o.pickupAt).getTime() - Date.now();
   const departed = o.progress?.departedAt ? Date.now() - new Date(o.progress.departedAt).getTime() : 0;
   const arrivalDue = o.immediate ? departed >= 15 * 60_000 : left <= 0;
@@ -432,6 +435,92 @@ async function saveTrip() {
     order.value = updated;
     editingTrip.value = false;
     toast(updated.change || updated.journey?.legs.some((leg) => leg.changePending) ? '已修改，已通知接單司機確認' : '已修改');
+  } catch (e) {
+    toast(errorText(e));
+  } finally {
+    busy.value = false;
+  }
+}
+
+function defaultCountry(): CountryCode {
+  const own = session.user?.countryCode;
+  return (COUNTRY_CODES as readonly string[]).includes(own ?? '') ? (own as CountryCode) : '+852';
+}
+
+/** 修改乘客: correct or replace the passenger's name or phone right inside the 乘客 card. */
+const editingPassenger = ref(false);
+const passengerForm = reactive({ name: '', country: defaultCountry(), phone: '' });
+const book = ref<BookPassenger[] | null>(null);
+const pickingPassenger = ref(false);
+
+function fillPassengerPhone(raw: string | null | undefined) {
+  const parts = raw ? splitPassengerPhone(raw) : null;
+  if (parts) {
+    passengerForm.country = parts.countryCode;
+    passengerForm.phone = parts.phone;
+  } else {
+    passengerForm.country = defaultCountry();
+    passengerForm.phone = '';
+  }
+}
+
+function editPassenger() {
+  const o = order.value;
+  if (!o) return;
+  passengerForm.name = o.passengerName ?? '';
+  fillPassengerPhone(o.passengerContact);
+  editingPassenger.value = true;
+}
+
+async function openBook() {
+  pickingPassenger.value = true;
+  if (!book.value) book.value = await api<BookPassenger[]>('GET', '/orders/passengers').catch(() => []);
+}
+
+function usePassenger(passenger: BookPassenger) {
+  if (passenger.name) passengerForm.name = passenger.name;
+  fillPassengerPhone(passenger.contact);
+  pickingPassenger.value = false;
+}
+
+async function savePassenger() {
+  const o = order.value;
+  if (!o) return;
+  const nextName = passengerForm.name.trim();
+  if (!nextName) {
+    toast('請填乘客稱呼，例如 王小姐');
+    return;
+  }
+  if (!isValidPassengerPhone(passengerForm.country, passengerForm.phone)) {
+    toast(passengerForm.country === '+86' ? '乘客電話請填 11 位內地手機號碼' : '乘客電話請填 8 位數字');
+    document.getElementById('detail-passenger-phone')?.focus();
+    return;
+  }
+  const nextContact = formatPassengerPhone(passengerForm.country, passengerForm.phone);
+  const body: Record<string, unknown> = {};
+  if (nextName !== (o.passengerName ?? '')) body.passengerName = nextName;
+  if (nextContact !== (o.passengerContact ?? '')) body.passengerContact = nextContact;
+  if (Object.keys(body).length === 0) {
+    editingPassenger.value = false;
+    return;
+  }
+  const beforeChangeAt = o.change?.at ?? null;
+  busy.value = true;
+  try {
+    const updated = await api<Detail>('PATCH', `/orders/${id.value}/passenger`, body);
+    order.value = updated;
+    editingPassenger.value = false;
+    const notified = updated.journey
+      ? updated.journey.legs.some(
+          (leg) =>
+            leg.status === 'ASSIGNED' &&
+            !leg.selfDrive &&
+            (body.passengerName !== undefined ||
+              updated.contactRevealMinutes == null ||
+              new Date(leg.pickupAt).getTime() - updated.contactRevealMinutes * 60_000 <= Date.now()),
+        )
+      : Boolean(updated.change && updated.change.at !== beforeChangeAt);
+    toast(notified ? '已更新乘客資料，已通知接單司機確認' : '已更新乘客資料');
   } catch (e) {
     toast(errorText(e));
   } finally {
@@ -711,7 +800,17 @@ const REFRESH_MS = 10_000;
 let timer: ReturnType<typeof setInterval> | undefined;
 
 function refresh() {
-  if (document.visibilityState !== 'visible' || busy.value || pending.value || editingTrip.value || progressPrompt.value || !live.value) return;
+  if (
+    document.visibilityState !== 'visible' ||
+    busy.value ||
+    pending.value ||
+    editingTrip.value ||
+    editingPassenger.value ||
+    pickingPassenger.value ||
+    progressPrompt.value ||
+    !live.value
+  )
+    return;
   void load();
 }
 
@@ -734,6 +833,8 @@ watch(id, () => {
   order.value = null;
   editingPrices.value = false;
   editingReveal.value = false;
+  editingPassenger.value = false;
+  pickingPassenger.value = false;
   void load();
 });
 </script>
@@ -914,6 +1015,7 @@ watch(id, () => {
         class="card"
         :class="{ detail__fold: foldDetails }"
         :style="{ order: isDispatcher ? 10 : 4 }"
+        :open="foldDetails && editingPassenger ? true : undefined"
       >
         <summary v-if="foldDetails">
           <span class="detail__fold-text">
@@ -932,14 +1034,44 @@ watch(id, () => {
           @progress="reportParty"
           @paid="setPartyPaid"
         />
+        <form v-else-if="isDispatcher && editingPassenger" class="detail__passenger-form" @submit.prevent="savePassenger">
+          <div class="detail__passenger-head">
+            <span class="section-label">{{ t('修改乘客資料') }}</span>
+            <button class="detail__book" type="button" @click="openBook">{{ t('從通訊錄選') }}</button>
+          </div>
+          <label class="line-field">
+            <span>{{ t('乘客稱呼') }}</span>
+            <input v-model.trim="passengerForm.name" class="line-input" maxlength="40" :placeholder="t('稱呼，例如：王小姐')" required />
+          </label>
+          <div class="line-field">
+            <label for="detail-passenger-phone">{{ t('電話') }}</label>
+            <PhoneField id="detail-passenger-phone" v-model:country="passengerForm.country" v-model:phone="passengerForm.phone" />
+          </div>
+          <p v-if="order.journey" class="hint detail__passenger-note">
+            {{ t(roundTrip ? '去程和回程共用同一位乘客，會一起更新。' : '整張接駁單共用同一位乘客，兩段會一起更新。') }}
+          </p>
+          <div class="detail__pair">
+            <button class="button secondary" type="button" @click="editingPassenger = false">{{ t('取消') }}</button>
+            <button class="button" type="submit" :disabled="busy">{{ t('儲存') }}</button>
+          </div>
+        </form>
         <template v-else>
-        <span :class="isDispatcher ? 'section-label' : 'role-tag role-tag--teal'">{{ isDispatcher && order.passengerName ? t(order.passengerName) : t('乘客') }}</span>
-        <div v-if="!isDispatcher" class="detail__person">
-          <strong>{{ order.passengerName ? t(order.passengerName) : t('沒有留名') }}</strong>
+        <div v-if="isDispatcher" class="detail__passenger-head">
+          <div>
+            <span class="section-label">{{ order.passengerName ? t(order.passengerName) : t('乘客') }}</span>
+            <strong v-if="order.passengerContact" class="detail__phone">{{ order.passengerContact }}</strong>
+          </div>
+          <button v-if="live" class="chip" type="button" :disabled="busy" @click="editPassenger">{{ t('修改') }}</button>
         </div>
-        <strong v-if="order.passengerContact" class="detail__phone">{{ order.passengerContact }}</strong>
-        <p v-else-if="order.contactEnded" class="detail__waiting">{{ t('行程已結束，乘客電話不再顯示。有需要請聯絡出單者。') }}</p>
-        <p v-else class="detail__waiting">{{ t(`乘客電話 ${shortTime(order.contactRevealAt)} 顯示。之前如需安排，請聯絡出單者。`) }}</p>
+        <template v-else>
+          <span class="role-tag role-tag--teal">{{ t('乘客') }}</span>
+          <div class="detail__person">
+            <strong>{{ order.passengerName ? t(order.passengerName) : t('沒有留名') }}</strong>
+          </div>
+          <strong v-if="order.passengerContact" class="detail__phone">{{ order.passengerContact }}</strong>
+          <p v-else-if="order.contactEnded" class="detail__waiting">{{ t('行程已結束，乘客電話不再顯示。有需要請聯絡出單者。') }}</p>
+          <p v-else class="detail__waiting">{{ t(`乘客電話 ${shortTime(order.contactRevealAt)} 顯示。之前如需安排，請聯絡出單者。`) }}</p>
+        </template>
         <p class="detail__confirmed" :class="{ 'detail__confirmed--yes': order.passengerConfirmedAt }">
           {{ t(confirmedText) }}
           <button v-if="canConfirmForPassenger" class="chip" type="button" :disabled="busy" @click="askConfirmForPassenger">{{ t('代乘客確認') }}</button>
@@ -1417,6 +1549,18 @@ watch(id, () => {
         </form>
       </BottomSheet>
 
+      <BottomSheet v-if="pickingPassenger" :title="t('從通訊錄選乘客')" @close="pickingPassenger = false">
+        <p v-if="!book" class="muted">{{ t('載入中…') }}</p>
+        <p v-else-if="book.length === 0" class="muted">{{ t('還沒有客人。') }}</p>
+        <div v-else class="detail__book-list">
+          <button v-for="passenger in book" :key="passenger.contact" class="detail__book-item" type="button" @click="usePassenger(passenger)">
+            <strong>{{ passenger.name ? t(passenger.name) : t('沒有稱呼') }}</strong>
+            <span>{{ passenger.contact }}</span>
+            <small>{{ t(passenger.lastRoute) }}</small>
+          </button>
+        </div>
+      </BottomSheet>
+
       <BottomSheet v-if="pending" :title="t(pending.label)" @close="pending = null">
         <p class="detail__question">{{ t(pending.question) }}</p>
         <p v-if="pending.note" class="hint">{{ t(pending.note) }}</p>
@@ -1746,6 +1890,59 @@ watch(id, () => {
   display: block;
   font-size: 22px;
   font-variant-numeric: tabular-nums;
+}
+.detail__passenger-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-md);
+}
+.detail__passenger-head .section-label {
+  margin-bottom: 0;
+}
+.detail__passenger-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+}
+.detail__passenger-note {
+  margin: 0;
+}
+.detail__book {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--color-primary);
+  font: inherit;
+  font-size: var(--font-label);
+  font-weight: 600;
+  cursor: pointer;
+}
+.detail__book-list {
+  display: flex;
+  flex-direction: column;
+  max-height: 60vh;
+  overflow-y: auto;
+}
+.detail__book-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: var(--space-md) 0;
+  border: none;
+  border-top: 1px solid var(--color-divider);
+  background: none;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.detail__book-item:first-child {
+  border-top: none;
+}
+.detail__book-item small {
+  color: var(--color-text-secondary);
+  font-size: var(--font-caption);
 }
 .detail__waiting {
   margin: 0;

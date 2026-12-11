@@ -212,6 +212,7 @@ npm run billing -- --top-up --phone=+852:91234567 --amount=100 --note="轉數快
 | `POST /api/o/:code/claim` | 要 | 搶單，先到先得；回傳 `WON` 或 `LOST` |
 | `GET/PUT /api/me/preferences` | 要 | 發單預設：接單司機何時看到乘客電話（`contactRevealMinutes`，null 為搶到即顯示）、新發的單是否預設放到接單池（`poolByDefault`）；`PUT` 可以只傳其中一項 |
 | `PATCH /api/orders/:id/contact-reveal` | 要 | 逐張調整乘客電話顯示時間（發單者） |
+| `PATCH /api/orders/:id/passenger` | 要 | 修改進行中訂單的乘客稱呼與電話（發單者；往返、接駁兩段同步更新；已接單司機可看到變更內容時發 `ORDER_CHANGED` 請司機確認） |
 | `GET/POST /api/me/group-invites`、`PATCH/DELETE /api/me/group-invites/:id` | 要 | 我的派單群（微信群二維碼、個人微信二維碼、WhatsApp 連結；最多 5 個） |
 | `GET /api/public/group-invites/:id/qr` | — | 二維碼圖片（微信群二維碼過期後不再提供） |
 | `GET /api/me/credits` | 要 | 點數餘額、最近紀錄、目前每單服務費（是否免收） |

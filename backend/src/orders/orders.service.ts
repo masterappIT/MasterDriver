@@ -11,6 +11,7 @@ import {
   type OrderPaymentUpdate,
   type OrderSettlementUpdate,
   type PassengerConfirmUpdate,
+  type UpdateOrderPassengerInput,
   type TripGroupUpdate,
   type OrderListQuery,
   type PoolQuery,
@@ -703,6 +704,65 @@ export class OrdersService {
       }
       if ([...changes.values()].every((change) => change.what.length === 0)) {
         throw apiError(HttpStatus.BAD_REQUEST, 'NOTHING_CHANGED', 'Nothing in the trip changed');
+      }
+      return toTell;
+    });
+    for (const legId of told) await this.tell(legId, 'ORDER_CHANGED', 'driver');
+    telemetry.domain('order.change');
+    return this.getForParticipant(userId, id);
+  }
+
+  /**
+   * 修改乘客: the dispatcher corrects or replaces the passenger's name or phone while the order is
+   * live. Every live leg of a 往返 or 接駁 order shares one passenger and updates together. A driver
+   * who already took a leg is told when they can already see what changed (the passenger's name
+   * always, the phone only once contactRevealAt has passed); changing a phone still hidden updates
+   * it silently so the driver sees the right number when its reveal time comes.
+   */
+  async updatePassenger(userId: string, id: string, input: UpdateOrderPassengerInput, now = new Date()) {
+    const order = await this.prisma.order.findFirst({
+      where: { id, dispatcherId: userId },
+      select: { status: true, journeyId: true },
+    });
+    if (!order) throw this.notFound();
+    if (order.status !== 'OPEN' && order.status !== 'ASSIGNED') throw this.invalidStatus();
+    if ((await this.prisma.carpool.count({ where: { orderId: id } })) > 0) {
+      throw apiError(HttpStatus.CONFLICT, 'CARPOOL_PASSENGERS_BY_PARTY', 'A carpool order keeps each party on its own seat');
+    }
+    const told = await this.prisma.$transaction(async (tx) => {
+      if (order.journeyId) await this.lockJourney(tx, order.journeyId);
+      const legs = order.journeyId
+        ? await tx.order.findMany({ where: { journeyId: order.journeyId }, orderBy: { legIndex: 'asc' } })
+        : [await tx.order.findUniqueOrThrow({ where: { id } })];
+      const toTell: string[] = [];
+      let updatedAny = false;
+      for (const leg of legs) {
+        if (leg.status !== 'OPEN' && leg.status !== 'ASSIGNED') continue;
+        const nameChanged = input.passengerName !== undefined && input.passengerName !== leg.passengerName;
+        const contactChanged = input.passengerContact !== undefined && input.passengerContact !== leg.passengerContact;
+        if (!nameChanged && !contactChanged) continue;
+        updatedAny = true;
+        const data: Prisma.OrderUncheckedUpdateInput = {};
+        if (nameChanged) data.passengerName = input.passengerName;
+        if (contactChanged) data.passengerContact = input.passengerContact;
+        const driverHasIt = leg.status === 'ASSIGNED' && leg.claimedById && leg.claimedById !== userId;
+        if (driverHasIt) {
+          const revealAt = contactRevealAt(leg);
+          const phoneVisible = !revealAt || now >= revealAt;
+          const what: string[] = [];
+          if (nameChanged) what.push('乘客稱呼');
+          if (contactChanged && phoneVisible) what.push('乘客電話');
+          if (what.length > 0) {
+            const pending = leg.changePendingAt && leg.changeSummary ? leg.changeSummary.split('、') : [];
+            data.changeSummary = [...new Set([...pending, ...what])].join('、');
+            data.changePendingAt = now;
+            toTell.push(leg.id);
+          }
+        }
+        await tx.order.update({ where: { id: leg.id }, data });
+      }
+      if (!updatedAny) {
+        throw apiError(HttpStatus.BAD_REQUEST, 'NOTHING_CHANGED', 'Nothing in the passenger details changed');
       }
       return toTell;
     });

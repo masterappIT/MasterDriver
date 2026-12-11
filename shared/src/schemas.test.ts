@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createOrderSchema, driverProfileSchema, groupInviteCreateSchema, otpRequestSchema } from './schemas';
+import { createOrderSchema, driverProfileSchema, groupInviteCreateSchema, otpRequestSchema, updateOrderPassengerSchema } from './schemas';
 import { defaultLocaleFor, isValidMobile } from './phone';
 import { bookingCreateSchema } from './profile-page';
 
@@ -228,4 +228,16 @@ test('a 包鐘 order holds its hours and prices an hour, never with 接駁 or �
   assert.equal(issue({ ...order, charter: { minutes: 480, overtimeDriverHourly: 300 } }), 'OVERTIME_WITHOUT_HOURLY');
   assert.equal(issue({ ...order, charter, driverPrice: { amount: 2000, currency: 'HKD' } }), 'CHARTER_PRICE_HOURLY');
   assert.equal(issue({ ...order, charter, roundTrip: { pickupAt: '2026-10-25T18:00:00+08:00' } }), 'ONE_JOURNEY_KIND');
+});
+
+test('updateOrderPassengerSchema takes a trimmed name, a formatted phone, or both', () => {
+  assert.deepEqual(updateOrderPassengerSchema.parse({ passengerName: '  陳小姐  ' }), { passengerName: '陳小姐' });
+  assert.deepEqual(updateOrderPassengerSchema.parse({ passengerContact: '+86 138 0013 8000' }), { passengerContact: '+86 13800138000' });
+  assert.deepEqual(updateOrderPassengerSchema.parse({ passengerName: '李生', passengerContact: '+852 9123-4567' }), {
+    passengerName: '李生',
+    passengerContact: '+852 91234567',
+  });
+  assert.equal(updateOrderPassengerSchema.safeParse({}).success, false, 'at least one field is required');
+  assert.equal(updateOrderPassengerSchema.safeParse({ passengerName: '   ' }).success, false, 'blank name is rejected');
+  assert.equal(updateOrderPassengerSchema.safeParse({ passengerContact: 'wechat_id' }).success, false, 'non-phone is rejected');
 });
