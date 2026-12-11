@@ -62,10 +62,27 @@ export class LivePushSender implements PushSender {
     return token;
   }
 
-  private sendApns(apns: ApnsConfig, deviceToken: string, content: PushContent): Promise<PushDeliveryOutcome> {
+  private async sendApns(apns: ApnsConfig, deviceToken: string, content: PushContent): Promise<PushDeliveryOutcome> {
+    const first = await this.sendApnsToAuthority(apns, apns.sandbox, deviceToken, content);
+    // A single .p8 key serves both production (TestFlight / App Store) and sandbox (Xcode USB debug).
+    // When a USB debug token hits production APNs (or vice versa), Apple returns 400 BadDeviceToken;
+    // try the opposite environment once before treating the token as invalid.
+    if (first === 'bad_env_or_token') {
+      const second = await this.sendApnsToAuthority(apns, !apns.sandbox, deviceToken, content);
+      return second === 'bad_env_or_token' ? 'unregistered' : second;
+    }
+    return first;
+  }
+
+  private sendApnsToAuthority(
+    apns: ApnsConfig,
+    sandbox: boolean,
+    deviceToken: string,
+    content: PushContent,
+  ): Promise<PushDeliveryOutcome | 'bad_env_or_token'> {
     return new Promise((resolve) => {
       let settled = false;
-      const done = (outcome: PushDeliveryOutcome, client?: http2.ClientHttp2Session) => {
+      const done = (outcome: PushDeliveryOutcome | 'bad_env_or_token', client?: http2.ClientHttp2Session) => {
         if (settled) return;
         settled = true;
         try {
@@ -84,7 +101,7 @@ export class LivePushSender implements PushSender {
         return done('failed');
       }
 
-      const authority = apns.sandbox ? 'https://api.sandbox.push.apple.com' : 'https://api.push.apple.com';
+      const authority = sandbox ? 'https://api.sandbox.push.apple.com' : 'https://api.push.apple.com';
       const client = http2.connect(authority);
       client.setTimeout(REQUEST_TIMEOUT_MS, () => done('failed', client));
       client.on('error', (error) => {
@@ -135,6 +152,9 @@ export class LivePushSender implements PushSender {
           reason = (JSON.parse(responseText) as { reason?: string }).reason ?? '';
         } catch {
           /* ignore */
+        }
+        if (status === 400 && reason === 'BadDeviceToken') {
+          return done('bad_env_or_token', client);
         }
         if (status === 410 || reason === 'Unregistered' || reason === 'BadDeviceToken' || reason === 'DeviceTokenNotForTopic') {
           return done('unregistered', client);

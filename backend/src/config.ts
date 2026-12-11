@@ -52,7 +52,21 @@ export interface AppConfig {
   fcm: FcmConfig | null;
 }
 
-const normalizePem = (raw: string | undefined) => raw?.trim().replace(/\\n/g, '\n') || null;
+function normalizePem(raw: string | undefined): string | null {
+  const trimmed = raw?.trim();
+  if (!trimmed) return null;
+  if (trimmed.includes('-----BEGIN ')) {
+    return trimmed.replace(/\\n/g, '\n');
+  }
+  // Also accept single-line base64 of the .p8 / PEM file (safe for Docker Compose env_file without quotes/escapes).
+  try {
+    const decoded = Buffer.from(trimmed, 'base64').toString('utf8').trim();
+    if (decoded.includes('-----BEGIN ')) return decoded;
+  } catch {
+    /* fall through */
+  }
+  return trimmed.replace(/\\n/g, '\n');
+}
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const isProduction = env.NODE_ENV === 'production';

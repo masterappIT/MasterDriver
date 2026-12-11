@@ -1,0 +1,20 @@
+{
+  "applinks": {
+    "apps": [],
+    "details": [
+      {
+        "appIDs": ["YU6GT6HQJ8.com.masterappinc.masterdriver"],
+        "appID": "YU6GT6HQJ8.com.masterappinc.masterdriver",
+        "paths": ["/o/*", "/app", "/app/*", "/p/*", "/d/*", "/r/*"],
+        "components": [
+          { "/": "/o/*" },
+          { "/": "/app" },
+          { "/": "/app/*" },
+          { "/": "/p/*" },
+          { "/": "/d/*" },
+          { "/": "/r/*" }
+        ]
+      }
+    ]
+  }
+}

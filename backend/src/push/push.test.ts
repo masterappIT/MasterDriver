@@ -29,6 +29,33 @@ test('loadConfig keeps production CORS allowlist strictly limited to Capacitor n
   assert.ok(dev.corsOrigins.includes('http://localhost:5180'));
 });
 
+test('loadConfig parses APNs .p8 private keys from both escaped PEM and single-line base64', () => {
+  const samplePem = '-----BEGIN PRIVATE KEY-----\nMIGTAgEAMBMGByqGSM49AgEGCCqGSM49AwBH\n-----END PRIVATE KEY-----';
+  const fromEscaped = loadConfig({
+    NODE_ENV: 'production',
+    OTP_PEPPER: '12345678901234567890123456789012',
+    DATA_ENCRYPTION_KEY: Buffer.alloc(32, 7).toString('base64'),
+    APNS_KEY_ID: 'ABC1234567',
+    APNS_TEAM_ID: 'YU6GT6HQJ8',
+    APNS_PRIVATE_KEY: samplePem.replace(/\n/g, '\\n'),
+  });
+  assert.equal(fromEscaped.apns?.keyId, 'ABC1234567');
+  assert.equal(fromEscaped.apns?.teamId, 'YU6GT6HQJ8');
+  assert.equal(fromEscaped.apns?.bundleId, 'com.masterappinc.masterdriver');
+  assert.equal(fromEscaped.apns?.sandbox, false);
+  assert.equal(fromEscaped.apns?.privateKey, samplePem);
+
+  const fromBase64 = loadConfig({
+    NODE_ENV: 'production',
+    OTP_PEPPER: '12345678901234567890123456789012',
+    DATA_ENCRYPTION_KEY: Buffer.alloc(32, 7).toString('base64'),
+    APNS_KEY_ID: 'ABC1234567',
+    APNS_TEAM_ID: 'YU6GT6HQJ8',
+    APNS_PRIVATE_KEY: Buffer.from(`${samplePem}\n`, 'utf8').toString('base64'),
+  });
+  assert.equal(fromBase64.apns?.privateKey, samplePem);
+});
+
 test('buildNotificationPush and buildPoolOrderPush localize Traditional/Simplified Chinese and compute deep-link paths without leaking phones', () => {
   const pickupAt = new Date('2026-10-15T06:30:00.000Z'); // 14:30 HK time
   const claimedHant = buildNotificationPush(
