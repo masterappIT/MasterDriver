@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
-import { api, errorText, session } from '../api';
+import { api, ApiError, errorText, session } from '../api';
 import AdBanner from '../components/AdBanner.vue';
 import NotificationBell from '../components/NotificationBell.vue';
 import { type OrderSummary } from '../components/OrderCard.vue';
 import { money, pickup, shortTime } from '../format';
 import { t } from '../i18n';
+import { APP_RESUME_EVENT, isNativeApp, readOfflineHomeTrips, saveOfflineHomeTrips } from '../native';
 import { timeUntil } from '../relative-time';
 import { refreshUnread, unread } from '../unread';
 
@@ -26,6 +27,7 @@ const pool = ref<OrderSummary[] | null>(null);
 const fee = ref<{ enabled: boolean; feePerOrder: { amount: number; currency: string }; exempt: boolean } | null>(null);
 const balance = ref<{ amount: number; currency: string } | null>(null);
 const error = ref('');
+const offlineAt = ref<string | null>(null);
 const loaded = ref(false);
 const now = ref(new Date());
 let clock: ReturnType<typeof setInterval> | undefined;
@@ -86,8 +88,7 @@ const waiting = computed(() => unread.bookings + unread.deals + unread.support +
 /** "今天 10/14（二）" under the greeting. */
 const today = computed(() => pickup(now.value.toISOString()).replace(/\s?\d{2}:\d{2}$/, ''));
 
-onMounted(async () => {
-  clock = setInterval(() => (now.value = new Date()), 30_000);
+async function loadHome() {
   void refreshUnread();
   if (session.profile) {
     void api<OrderSummary[]>('GET', '/orders/pool')
@@ -99,19 +100,47 @@ onMounted(async () => {
     const [sentOrders, takenOrders, credits] = await Promise.all([
       api<Listed[]>('GET', '/orders?role=dispatched'),
       api<Listed[]>('GET', '/orders?role=claimed'),
-      api<{ balance: { amount: number; currency: string }; serviceFee: NonNullable<typeof fee.value> }>('GET', '/me/credits'),
+      isNativeApp
+        ? Promise.resolve(null)
+        : api<{ balance: { amount: number; currency: string }; serviceFee: NonNullable<typeof fee.value> }>('GET', '/me/credits'),
     ]);
     dispatched.value = sentOrders;
     claimed.value = takenOrders;
-    fee.value = credits.serviceFee;
-    balance.value = credits.balance;
+    fee.value = credits?.serviceFee ?? null;
+    balance.value = credits?.balance ?? null;
+    error.value = '';
+    offlineAt.value = null;
+    if (session.user) void saveOfflineHomeTrips(session.user.id, sentOrders, takenOrders);
   } catch (e) {
+    if (session.user && e instanceof ApiError && e.code === 'NETWORK_UNSTABLE') {
+      const cached = await readOfflineHomeTrips<Listed>(session.user.id);
+      if (cached) {
+        dispatched.value = cached.dispatched;
+        claimed.value = cached.claimed;
+        offlineAt.value = cached.updatedAt;
+        error.value = '';
+        return;
+      }
+    }
     error.value = errorText(e);
   } finally {
     loaded.value = true;
   }
+}
+
+function onResume() {
+  void loadHome();
+}
+
+onMounted(async () => {
+  clock = setInterval(() => (now.value = new Date()), 30_000);
+  window.addEventListener(APP_RESUME_EVENT, onResume);
+  await loadHome();
 });
-onBeforeUnmount(() => clearInterval(clock));
+onBeforeUnmount(() => {
+  clearInterval(clock);
+  window.removeEventListener(APP_RESUME_EVENT, onResume);
+});
 </script>
 
 <template>
@@ -124,6 +153,9 @@ onBeforeUnmount(() => clearInterval(clock));
       <NotificationBell />
     </header>
     <div v-if="error" class="notice error">{{ error }}</div>
+    <div v-else-if="offlineAt" class="notice" role="status">
+      {{ t(`離線顯示（上次更新於 ${shortTime(offlineAt)}），連線後自動更新`) }}
+    </div>
 
     <!-- Only when something is waiting; each line goes where it is handled. -->
     <section v-if="waiting" class="card home__waiting">
@@ -156,7 +188,7 @@ onBeforeUnmount(() => clearInterval(clock));
       </div>
     </section>
 
-    <p v-if="fee?.enabled && !fee.exempt" class="hint home__fee">
+    <p v-if="!isNativeApp && fee?.enabled && !fee.exempt" class="hint home__fee">
       {{ t(`每出一張單扣 ${money(fee.feePerOrder)} 點數，取消會退回。目前餘額 ${money(balance)}。`) }}
     </p>
 

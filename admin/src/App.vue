@@ -110,7 +110,7 @@ async function logout() {
     <aside class="admin-shell__side" :class="{ 'admin-shell__side--open': mobileNavOpen }">
       <div class="admin-shell__brand">
         <strong>MasterDriver</strong>
-        <span>跨境師傅幫｜平台後台</span>
+        <span>司機幫｜平台後台</span>
       </div>
       <button
         type="button"

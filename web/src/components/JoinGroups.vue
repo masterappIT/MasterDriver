@@ -2,6 +2,7 @@
 import { ref } from 'vue';
 import { copyText, inWeChat } from '../device';
 import { t } from '../i18n';
+import { mediaUrl } from '../native';
 import { toast } from '../toast';
 
 export interface OfferedGroup {
@@ -41,7 +42,7 @@ async function copyLink(url: string) {
           <a v-else class="button block" :href="group.inviteUrl" target="_blank" rel="noopener">{{ t('用 WhatsApp 加入') }}</a>
         </template>
         <template v-else-if="group.qrUrl">
-          <img :src="group.qrUrl" :alt="t(title(group))" class="join-groups__qr" />
+          <img :src="mediaUrl(group.qrUrl)" :alt="t(title(group))" class="join-groups__qr" />
           <span class="hint">
             {{ group.platform === 'WECHAT_CONTACT' ? t('長按識別二維碼加好友，對方會拉你入群') : t('長按識別二維碼加入群聊') }}
           </span>

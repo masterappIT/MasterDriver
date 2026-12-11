@@ -5,6 +5,7 @@ import { shortTime } from '../format';
 import { imageForUpload } from '../image';
 import AppIcon from './AppIcon.vue';
 import { t } from '../i18n';
+import { mediaUrl } from '../native';
 import { toast } from '../toast';
 
 type Platform = 'WECHAT' | 'WHATSAPP' | 'WECHAT_CONTACT';
@@ -106,7 +107,7 @@ onMounted(async () => {
     <div v-if="error" class="notice error">{{ error }}</div>
 
     <div v-for="invite in invites" :key="invite.id" class="group-invite">
-      <img v-if="invite.qrUrl && !invite.expired" :src="invite.qrUrl" alt="" class="group-invite__qr" />
+      <img v-if="invite.qrUrl && !invite.expired" :src="mediaUrl(invite.qrUrl)" alt="" class="group-invite__qr" />
       <div class="group-invite__body">
         <strong>{{ t(titleOf(invite)) }}</strong>
         <span v-if="invite.name" class="hint">{{ t(KIND[invite.platform].label) }}</span>

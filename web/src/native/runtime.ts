@@ -1,0 +1,285 @@
+/**
+ * Thin runtime bridge over Capacitor 7's injected `window.Capacitor` object.
+ * Keeps `web/` completely free of native npm bundle bloat on WeChat/WhatsApp web,
+ * while calling real Swift/Kotlin plugins inside the iOS and Android App containers.
+ */
+
+export type NativePlatform = 'ios' | 'android';
+
+interface CapacitorBridge {
+  isNativePlatform?: () => boolean;
+  getPlatform?: () => string;
+  Plugins?: {
+    Preferences?: {
+      get(options: { key: string }): Promise<{ value: string | null }>;
+      set(options: { key: string; value: string }): Promise<void>;
+      remove(options: { key: string }): Promise<void>;
+    };
+    SplashScreen?: {
+      hide(options?: { fadeOutDuration?: number }): Promise<void>;
+    };
+    StatusBar?: {
+      setStyle(options: { style: 'DARK' | 'LIGHT' | 'DEFAULT' }): Promise<void>;
+    };
+    Haptics?: {
+      impact(options: { style: 'LIGHT' | 'MEDIUM' | 'HEAVY' }): Promise<void>;
+      notification(options: { type: 'SUCCESS' | 'WARNING' | 'ERROR' }): Promise<void>;
+    };
+    Filesystem?: {
+      writeFile(options: { path: string; data: string; directory: 'CACHE' }): Promise<{ uri: string }>;
+    };
+    Media?: {
+      savePhoto(options: { path: string }): Promise<unknown>;
+    };
+    Share?: {
+      share(options: { title?: string; text?: string; url?: string; files?: string[] }): Promise<unknown>;
+    };
+    App?: {
+      addListener(
+        eventName: 'backButton',
+        listenerFunc: (event: { canGoBack: boolean }) => void,
+      ): Promise<{ remove: () => Promise<void> }> | { remove: () => Promise<void> };
+      addListener(
+        eventName: 'appStateChange',
+        listenerFunc: (state: { isActive: boolean }) => void,
+      ): Promise<{ remove: () => Promise<void> }> | { remove: () => Promise<void> };
+      addListener(
+        eventName: 'appUrlOpen',
+        listenerFunc: (event: { url: string }) => void,
+      ): Promise<{ remove: () => Promise<void> }> | { remove: () => Promise<void> };
+      exitApp?: () => Promise<void>;
+    };
+    PushNotifications?: {
+      checkPermissions(): Promise<{ receive: string }>;
+      requestPermissions(): Promise<{ receive: string }>;
+      register(): Promise<void>;
+      addListener(
+        eventName: 'registration',
+        listenerFunc: (token: { value: string }) => void,
+      ): Promise<{ remove: () => Promise<void> }> | { remove: () => Promise<void> };
+      addListener(
+        eventName: 'registrationError',
+        listenerFunc: (error: unknown) => void,
+      ): Promise<{ remove: () => Promise<void> }> | { remove: () => Promise<void> };
+      addListener(
+        eventName: 'pushNotificationActionPerformed',
+        listenerFunc: (action: { notification?: { data?: Record<string, unknown> } }) => void,
+      ): Promise<{ remove: () => Promise<void> }> | { remove: () => Promise<void> };
+    };
+  };
+}
+
+const DEFAULT_PROD_ORIGIN = 'https://masterdriverapp.masterappinc.com';
+
+export function capacitor(): CapacitorBridge | null {
+  if (typeof window === 'undefined') return null;
+  return ((window as unknown as { Capacitor?: CapacitorBridge }).Capacitor ?? null);
+}
+
+const envMeta = ((import.meta as unknown as { env?: Record<string, string | undefined> }).env ?? {});
+
+export const isNativeApp: boolean =
+  Boolean(capacitor()?.isNativePlatform?.()) || envMeta.VITE_APP_NATIVE === '1';
+
+export function nativePlatform(): NativePlatform | null {
+  const raw = capacitor()?.getPlatform?.();
+  if (raw === 'ios' || raw === 'android') return raw;
+  if (envMeta.VITE_APP_NATIVE === '1') {
+    return envMeta.VITE_APP_PLATFORM === 'android' ? 'android' : 'ios';
+  }
+  return null;
+}
+
+export const APP_VERSION: string = envMeta.VITE_APP_VERSION?.trim() || '1.0.0';
+
+const trimSlash = (url: string) => url.replace(/\/+$/, '');
+
+export const apiOrigin: string = isNativeApp
+  ? trimSlash(envMeta.VITE_API_ORIGIN?.trim() || DEFAULT_PROD_ORIGIN)
+  : '';
+
+export const publicOrigin: string = trimSlash(
+  envMeta.VITE_PUBLIC_ORIGIN?.trim() ||
+    (isNativeApp
+      ? envMeta.VITE_API_ORIGIN?.trim() || DEFAULT_PROD_ORIGIN
+      : typeof location !== 'undefined'
+        ? location.origin
+        : DEFAULT_PROD_ORIGIN),
+);
+
+/** Resolves an API path (`/orders` or `/api/orders`) against the API origin in Capacitor or same-origin on Web. */
+export function apiUrl(path: string): string {
+  const normalized = path.startsWith('/api/') || path === '/api' ? path : `/api${path.startsWith('/') ? path : `/${path}`}`;
+  return `${apiOrigin}${normalized}`;
+}
+
+/** Resolves a relative `/api/...` public media URL (`photoUrl`, `qrUrl`, `imageUrl`) for cross-origin Capacitor WebViews. */
+export function mediaUrl(url: string | null | undefined): string {
+  if (!url) return '';
+  if (url.startsWith('/api/')) return `${apiOrigin}${url}`;
+  return url;
+}
+
+/** Resolves a shareable public link (`/b/...`, `/s/...`, `/p/...`) so Capacitor never copies `capacitor://localhost/...`. */
+export function publicUrl(path: string): string {
+  const normalized = path.startsWith('/') ? path : `/${path}`;
+  return `${publicOrigin}${normalized}`;
+}
+
+/** `X-MD-Client: ios | android` header for backend observability when running inside the native App. */
+export function clientHeaders(): Record<string, string> {
+  const platform = nativePlatform();
+  return platform ? { 'x-md-client': platform } : {};
+}
+
+// ------------------------------------------------ Preferences (UserDefaults / SharedPreferences)
+
+export async function nativeGet(key: string): Promise<string | null> {
+  try {
+    const prefs = capacitor()?.Plugins?.Preferences;
+    if (prefs) {
+      const { value } = await prefs.get({ key });
+      if (value !== null && value !== undefined) return value;
+    }
+  } catch {
+    /* fall back to localStorage */
+  }
+  try {
+    return typeof localStorage !== 'undefined' ? localStorage.getItem(key) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function nativeSet(key: string, value: string): Promise<void> {
+  try {
+    await capacitor()?.Plugins?.Preferences?.set({ key, value });
+  } catch {
+    /* ignore */
+  }
+  try {
+    if (typeof localStorage !== 'undefined') localStorage.setItem(key, value);
+  } catch {
+    /* ignore */
+  }
+}
+
+export async function nativeRemove(key: string): Promise<void> {
+  try {
+    await capacitor()?.Plugins?.Preferences?.remove({ key });
+  } catch {
+    /* ignore */
+  }
+  try {
+    if (typeof localStorage !== 'undefined') localStorage.removeItem(key);
+  } catch {
+    /* ignore */
+  }
+}
+
+// ------------------------------------------------ Native UI, Haptics, Photos & Share
+
+export async function hideNativeSplash(): Promise<void> {
+  if (!isNativeApp) return;
+  try {
+    await capacitor()?.Plugins?.SplashScreen?.hide({ fadeOutDuration: 180 });
+  } catch {
+    /* ignore */
+  }
+}
+
+/** `'light-content'` = white status bar icons (for dark/blue header); `'dark-content'` = dark icons (for white/light pages). */
+export async function setNativeStatusBar(tone: 'light-content' | 'dark-content'): Promise<void> {
+  if (!isNativeApp) return;
+  try {
+    await capacitor()?.Plugins?.StatusBar?.setStyle({
+      style: tone === 'light-content' ? 'DARK' : 'LIGHT',
+    });
+  } catch {
+    /* ignore */
+  }
+}
+
+export function hapticSuccess(): void {
+  if (!isNativeApp) return;
+  void capacitor()?.Plugins?.Haptics?.notification({ type: 'SUCCESS' }).catch(() => undefined);
+}
+
+export function hapticLight(): void {
+  if (!isNativeApp) return;
+  void capacitor()?.Plugins?.Haptics?.impact({ style: 'LIGHT' }).catch(() => undefined);
+}
+
+async function writeDataUrlToCache(dataUrl: string, filename: string): Promise<string | null> {
+  const fs = capacitor()?.Plugins?.Filesystem;
+  if (!fs) return null;
+  const comma = dataUrl.indexOf(',');
+  const base64 = comma >= 0 ? dataUrl.slice(comma + 1) : dataUrl;
+  const safeName = `${Date.now()}-${filename.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
+  const written = await fs.writeFile({ path: safeName, data: base64, directory: 'CACHE' });
+  return written.uri;
+}
+
+/** Saves a generated PNG data URL directly to the phone's system photo library (falls back to native Share sheet if Media plugin is absent). */
+export async function saveDataUrlToPhotos(dataUrl: string, filename = 'masterdriver-card.png'): Promise<'saved' | 'shared' | 'failed'> {
+  try {
+    const uri = await writeDataUrlToCache(dataUrl, filename);
+    if (!uri) return 'failed';
+    const media = capacitor()?.Plugins?.Media;
+    if (media) {
+      await media.savePhoto({ path: uri });
+      hapticSuccess();
+      return 'saved';
+    }
+    const share = capacitor()?.Plugins?.Share;
+    if (share) {
+      await share.share({ files: [uri] });
+      return 'shared';
+    }
+    return 'failed';
+  } catch {
+    return 'failed';
+  }
+}
+
+/** Opens the system Share Sheet with a generated PNG image file so the driver can send it directly to WeChat / WhatsApp. */
+export async function shareDataUrlImage(dataUrl: string, filename = 'masterdriver-card.png', title?: string): Promise<boolean> {
+  try {
+    const share = capacitor()?.Plugins?.Share;
+    if (!share) return false;
+    const uri = await writeDataUrlToCache(dataUrl, filename);
+    if (!uri) return false;
+    await share.share({ ...(title ? { title } : {}), files: [uri] });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Loads an image safely for drawing onto `<canvas>` without cross-origin tainting:
+ * in cross-origin Capacitor WebViews, fetches the image bytes into a local `blob:` URL first.
+ */
+export async function loadCanvasImage(src: string): Promise<HTMLImageElement> {
+  const resolved = mediaUrl(src);
+  let objectUrl: string | null = null;
+  let target = resolved;
+  if (isNativeApp && /^https?:\/\//i.test(resolved)) {
+    const response = await fetch(resolved, { credentials: 'omit' });
+    if (!response.ok) throw new Error(`image ${response.status}`);
+    objectUrl = URL.createObjectURL(await response.blob());
+    target = objectUrl;
+  }
+  return new Promise<HTMLImageElement>((resolve, reject) => {
+    const image = new Image();
+    image.onload = () => {
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+      resolve(image);
+    };
+    image.onerror = (err) => {
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+      reject(err);
+    };
+    image.src = target;
+  });
+}

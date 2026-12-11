@@ -10,6 +10,7 @@ lerna-debug.log*
 node_modules
 .DS_Store
 dist
+web/dist-app
 backend/generated
 # Local 客服 media (development only)
 .data
@@ -17,6 +18,22 @@ backend/generated
 .env.*
 !.env.example
 *.local
+
+# Native App build artifacts & signing secrets (never commit keys/credentials)
+app/ios/App/Pods
+app/ios/DerivedData
+app/ios/build
+app/android/.gradle
+app/android/build
+app/android/app/build
+app/android/local.properties
+*.keystore
+*.jks
+*.p8
+*.p12
+*.mobileprovision
+google-services.json
+GoogleService-Info.plist
 
 # Agent coordination markers (same-worktree only, never committed)
 .agents/active-work/

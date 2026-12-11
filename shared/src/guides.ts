@@ -6,7 +6,7 @@
  * own words are in web/src/guides/content.ts, downloaded only when a guide is opened.
  */
 export const GUIDE_INDEX = {
-  title: '跨境師傅幫使用教學',
+  title: '司機幫使用教學',
   description: '每個功能怎樣用、幫你做多少生意：出單、搶單、包鐘、訂單收款、名片頁、特價車、拼車，一頁一個功能。',
 } as const;
 
@@ -76,5 +76,5 @@ export const findGuide = (slug: string) => GUIDES.find((guide) => guide.slug ===
 /** The title a guide's link preview and browser tab show: short enough for a WeChat card's two lines. */
 export const guidePageTitle = (slug?: GuideSlug) => {
   const guide = slug ? findGuide(slug) : null;
-  return guide ? `${guide.title}｜跨境師傅幫使用教學` : GUIDE_INDEX.title;
+  return guide ? `${guide.title}｜司機幫使用教學` : GUIDE_INDEX.title;
 };

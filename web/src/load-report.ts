@@ -6,6 +6,8 @@
  * Sending is best effort and never shows an error.
  */
 
+import { apiUrl, clientHeaders } from './native';
+
 export type LoadOutcome = 'ready' | 'stalled' | 'network-failed';
 
 export interface LoadReport {
@@ -62,11 +64,11 @@ function forgetStall() {
 export function reportLoad(outcome: LoadOutcome, matched: { path: string }[]) {
   const report = buildReport(outcome, pageOf(matched), performance.now(), connectionType(), outcome === 'ready' && stalledBefore());
   try {
-    void fetch('/api/public/load-report', {
+    void fetch(apiUrl('/public/load-report'), {
       method: 'POST',
       credentials: 'omit',
       keepalive: true,
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', ...clientHeaders() },
       body: JSON.stringify(report),
     })
       .then((response) => {

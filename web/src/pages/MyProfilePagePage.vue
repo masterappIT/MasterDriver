@@ -2,6 +2,7 @@
 import { computed, onMounted, reactive, ref } from 'vue';
 import { api, apiFetch, errorText } from '../api';
 import { copyText, inWeChat } from '../device';
+import { mediaUrl } from '../native';
 import PageBack from '../components/PageBack.vue';
 import AppIcon from '../components/AppIcon.vue';
 import GroupText from '../components/GroupText.vue';
@@ -309,7 +310,7 @@ onMounted(async () => {
         <p v-if="!page.photosAvailable" class="muted">{{ t('暫時無法上傳照片。') }}</p>
         <div class="my-page__photos">
           <div v-for="photo in page.photos" :key="photo.id" class="my-page__photo">
-            <img :src="photo.url" :alt="t('車輛照片')" />
+            <img :src="mediaUrl(photo.url)" :alt="t('車輛照片')" />
             <button class="my-page__remove" type="button" :aria-label="t('刪除這張照片')" @click="removePhoto(photo.id)">
               <AppIcon name="close" :size="16" />
             </button>

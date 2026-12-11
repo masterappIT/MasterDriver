@@ -125,7 +125,7 @@ function done() {
             <img :src="mark" alt="" />
           </div>
           <div class="login__title-block">
-            <strong>{{ t('跨境師傅幫') }}</strong>
+            <strong>{{ t('司機幫') }}</strong>
             <div class="login__meta-row">
               <span class="login__en">MasterDriver</span>
               <span class="login__plates" :aria-label="t('香港、內地、澳門跨境')">

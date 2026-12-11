@@ -5,6 +5,7 @@ import { api, errorText } from '../api';
 import { bookingOpen, bookingStatusText, returnRoute, passengerTone, type Booking } from '../booking';
 import PoolRadar from '../components/PoolRadar.vue';
 import { copyText } from '../device';
+import { publicUrl } from '../native';
 import { loadLine, money, pickup } from '../format';
 import { t } from '../i18n';
 import { toast } from '../toast';
@@ -58,7 +59,7 @@ async function act(action: 'accept' | 'cancel', question?: string) {
 }
 
 async function copyLink() {
-  toast((await copyText(location.origin + location.pathname)) ? '已複製連結' : '複製失敗，請長按網址自行複製');
+  toast((await copyText(publicUrl(location.pathname))) ? '已複製連結' : '複製失敗，請長按網址自行複製');
 }
 
 /** The driver answers later: keep the page current while the request is open, and when the passenger comes back to it. */

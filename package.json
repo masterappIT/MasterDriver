@@ -30,6 +30,7 @@
     "verify:admin": "npm run build:admin",
     "dev:web": "npm --workspace web run dev",
     "build:web": "npm --workspace web run build",
+    "build:web:app": "npm --workspace web run build:app",
     "verify:web": "npm --workspace web run test && npm run build:web"
   },
   "allowScripts": {

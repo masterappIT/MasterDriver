@@ -12,6 +12,8 @@ import { loadSite, site } from './site';
 import { toastState } from './toast';
 import { COPYRIGHT } from './copyright';
 import { reportLoad } from './load-report';
+import { APP_RESUME_EVENT, isNativeApp } from './native';
+import { refreshUnread } from './unread';
 
 const route = useRoute();
 const router = useRouter();
@@ -42,6 +44,12 @@ watch(
 );
 
 function reload() {
+  if (isNativeApp) {
+    network.unstable = false;
+    if (session.user) void refreshUnread();
+    window.dispatchEvent(new CustomEvent(APP_RESUME_EVENT));
+    return;
+  }
   window.location.reload();
 }
 
@@ -60,8 +68,8 @@ async function openBanner() {
 <template>
   <div v-if="announcement && route.meta.app" class="announcement">{{ t(announcement) }}</div>
   <RouterView :key="route.fullPath" />
-  <!-- Only where the route asks for it (see router.ts); the home page ends with its own line. -->
-  <footer v-if="route.meta.copyright" class="copyright" :class="{ 'copyright--app': route.meta.app }">{{ t(COPYRIGHT) }}</footer>
+  <!-- Only where the route asks for it (see router.ts); hidden inside the native App shell. -->
+  <footer v-if="route.meta.copyright && !isNativeApp" class="copyright" :class="{ 'copyright--app': route.meta.app }">{{ t(COPYRIGHT) }}</footer>
   <TabBar v-if="route.meta.app && route.path !== '/app/new'" />
   <div v-if="banner" class="notice-banner" role="status">
     <button type="button" class="notice-banner__body" @click="openBanner">
@@ -77,8 +85,8 @@ async function openBanner() {
   </div>
   <!-- 更新說明彈窗: once per account, over everything but the toast and new notifications. -->
   <UpdateNotice />
-  <!-- App 意向問卷: once per account, right after the 更新說明彈窗 when that shows (popups.ts). -->
-  <AppInterestSurvey />
+  <!-- App 意向問卷: web-only (drivers inside the native App are already using the App). -->
+  <AppInterestSurvey v-if="!isNativeApp" />
   <div v-if="toastState.visible" class="toast" role="status">{{ toastState.text }}</div>
 </template>
 

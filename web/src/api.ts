@@ -1,7 +1,15 @@
 import { reactive } from 'vue';
 import { adoptAccountLanguage, t } from './i18n';
+import { apiUrl, clearOfflineTrips, clientHeaders, isNativeApp, nativeGet, nativeRemove, nativeSet } from './native';
 
 const TOKEN_KEY = 'md-token';
+let memoryToken: string | null = null;
+let nativeTokenHydrated = false;
+const beforeSignOutHooks: (() => Promise<void>)[] = [];
+
+export function registerBeforeSignOut(hook: () => Promise<void>) {
+  beforeSignOutHooks.push(hook);
+}
 
 export interface User {
   id: string;
@@ -41,6 +49,7 @@ export const session = reactive<{ user: User | null; profile: Profile | null; ch
  * fallback, in localStorage: the WeChat browser sometimes clears one of them.
  */
 export function storedToken() {
+  if (memoryToken) return memoryToken;
   try {
     return localStorage.getItem(TOKEN_KEY);
   } catch {
@@ -49,11 +58,27 @@ export function storedToken() {
 }
 
 export function rememberToken(token: string | null) {
-  try {
-    if (token) localStorage.setItem(TOKEN_KEY, token);
-    else localStorage.removeItem(TOKEN_KEY);
-  } catch {
-    /* the cookie still signs this browser in */
+  memoryToken = token;
+  if (token) {
+    void nativeSet(TOKEN_KEY, token);
+  } else {
+    void nativeRemove(TOKEN_KEY);
+    void clearOfflineTrips();
+  }
+}
+
+async function hydrateTokenOnce() {
+  if (nativeTokenHydrated) return;
+  nativeTokenHydrated = true;
+  if (!isNativeApp) return;
+  const saved = await nativeGet(TOKEN_KEY);
+  if (saved) {
+    memoryToken = saved;
+    try {
+      localStorage.setItem(TOKEN_KEY, saved);
+    } catch {
+      /* ignore */
+    }
   }
 }
 
@@ -75,7 +100,8 @@ const ERROR_TEXT: Record<string, string> = {
   DRIVER_PRICE_LOCKED: '已有司機接單，出單價不能再改',
   QUOTA_EXCEEDED: '本月出單額度已用完',
   FEATURE_NOT_AVAILABLE: '你目前的方案沒有這個功能',
-  INSUFFICIENT_CREDITS: '點數不足，請先充值',
+  INSUFFICIENT_CREDITS: isNativeApp ? '目前無法出單，請聯絡客服了解帳號狀態' : '點數不足，請先充值',
+  USER_HAS_ACTIVE_ORDERS: '還有與其他人進行中的訂單或拼車，請先完成或取消後再刪除帳號',
   QR_IMAGE_INVALID: '請上傳 400 KB 以內的 PNG、JPG 或 WebP 圖片',
   GROUP_INVITE_LIMIT: '最多只能加入 5 個群',
   GROUP_INVITE_NOT_FOUND: '找不到這個群',
@@ -261,11 +287,12 @@ async function sendOnce(url: string, init: RequestInit): Promise<Answer> {
 
 export async function api<T>(method: string, path: string, body?: unknown): Promise<T> {
   const token = storedToken();
-  const url = `/api${path}`;
+  const url = apiUrl(path);
   const init: RequestInit = {
     method,
-    credentials: 'same-origin',
+    credentials: isNativeApp ? 'omit' : 'same-origin',
     headers: {
+      ...clientHeaders(),
       ...(token ? { authorization: `Bearer ${token}` } : {}),
       ...(body === undefined ? {} : { 'content-type': 'application/json' }),
     },
@@ -294,10 +321,10 @@ export async function api<T>(method: string, path: string, body?: unknown): Prom
  */
 export async function apiFetch(method: string, path: string, init: { headers?: Record<string, string>; body?: BodyInit } = {}) {
   const token = storedToken();
-  const response = await fetch(`/api${path}`, {
+  const response = await fetch(apiUrl(path), {
     method,
-    credentials: 'same-origin',
-    headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), ...init.headers },
+    credentials: isNativeApp ? 'omit' : 'same-origin',
+    headers: { ...clientHeaders(), ...(token ? { authorization: `Bearer ${token}` } : {}), ...init.headers },
     body: init.body,
   });
   if (!response.ok) {
@@ -322,6 +349,7 @@ export function ensureSession(): Promise<void> {
 }
 
 export async function loadSession() {
+  await hydrateTokenOnce();
   try {
     const me = await api<{ user: User; profile: Profile | null }>('GET', '/me');
     session.user = me.user;
@@ -335,7 +363,16 @@ export async function loadSession() {
 }
 
 export async function signOut() {
+  for (const hook of beforeSignOutHooks) {
+    await hook().catch(() => undefined);
+  }
   await api('POST', '/auth/logout').catch(() => undefined);
+  rememberToken(null);
+  session.user = null;
+  session.profile = null;
+}
+
+export function clearLocalSession() {
   rememberToken(null);
   session.user = null;
   session.profile = null;

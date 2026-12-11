@@ -4,15 +4,17 @@ import { api, errorText } from '../api';
 import { alertPreference, playTone, TONES, unlockSound, type AlertTone } from '../alert-sound';
 import PageBack from '../components/PageBack.vue';
 import { t } from '../i18n';
+import { isNativeApp } from '../native';
 import { toast } from '../toast';
 
-type Group = 'DISPATCHED' | 'CLAIMED' | 'BOOKINGS' | 'SUPPORT';
+type Group = 'DISPATCHED' | 'CLAIMED' | 'BOOKINGS' | 'SUPPORT' | 'POOL';
 
 /**
  * 通知設定: the sound is kept on this phone (like Master Travel); which notifications to receive
  * is kept with the account, and a group turned off is not recorded at all.
  */
 const GROUPS: { key: Group; title: string; detail: string }[] = [
+  { key: 'POOL', title: '接單池新單', detail: '有人把新單放到接單池時推播通知（App 鎖屏即時提醒）' },
   { key: 'DISPATCHED', title: '我出的單', detail: '有司機接單、乘客確認行程、行程完成' },
   { key: 'CLAIMED', title: '我接的單', detail: '被取消、被改派、已結清、可以看乘客電話了' },
   { key: 'BOOKINGS', title: '名片頁詢價與拼車', detail: '新詢價、乘客同意報價、乘客取消；拼車有人報位、取消、成行、截止' },
@@ -103,7 +105,11 @@ onMounted(async () => {
     </section>
 
     <p class="settings__note">
-      {{ t('通知只在 MasterDriver 開著時收到。關掉頁面、切到其他 App 或手機鎖屏後收不到，下次打開時在通知列表看得到。') }}
+      {{
+        isNativeApp
+          ? t('手機鎖屏或切到其他 App 時仍會收到系統推播；如未收到，請檢查手機系統設定是否允許通知。')
+          : t('通知只在 MasterDriver 開著時收到。關掉頁面、切到其他 App 或手機鎖屏後收不到，下次打開時在通知列表看得到。')
+      }}
     </p>
   </div>
 </template>

@@ -115,7 +115,7 @@ function replay() {
 // Used while SEO → 首頁 in the platform admin is left empty: the same words as the share card
 // (web/index.html and the API's link preview), so a share from the open page says the same.
 usePageSeo('HOME', {
-  title: 'MasterDriver 跨境師傅幫｜跨境司機派單、接單、獲客',
+  title: 'MasterDriver 司機幫｜跨境司機派單、接單、獲客',
   description: '一條連結派單到多個群，司機搶單；名片頁讓客人直接約你。免費。',
 });
 
@@ -334,7 +334,7 @@ onMounted(async () => {
           <span v-if="settings?.support.wechatId">{{ t('微信') }}：{{ settings.support.wechatId }}</span>
           <span v-if="settings?.support.whatsapp">WhatsApp：{{ settings.support.whatsapp }}</span>
         </div>
-        <p>MasterDriver {{ t('跨境師傅幫') }}・by MasterApp</p>
+        <p>MasterDriver {{ t('司機幫') }}・by MasterApp</p>
         <p>
           {{ t('本工具只協助司機之間派單和聯絡；車費、行程和服務由司機與乘客自行約定，平台不定價、不經手車費。') }}
         </p>

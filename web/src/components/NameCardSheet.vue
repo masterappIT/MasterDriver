@@ -3,6 +3,8 @@ import { onMounted, ref } from 'vue';
 import mark from '../assets/brand/masterapp-mark.svg';
 import { inWeChat } from '../device';
 import { t } from '../i18n';
+import { isNativeApp, loadCanvasImage, saveDataUrlToPhotos, shareDataUrlImage } from '../native';
+import { toast } from '../toast';
 import BottomSheet from './BottomSheet.vue';
 
 /**
@@ -37,14 +39,27 @@ const PHOTO_HEIGHT = FRAME_HEIGHT - BAND * 2;
 const FONT = "-apple-system, 'PingFang TC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft JhengHei', 'Noto Sans CJK TC', sans-serif";
 const picture = ref('');
 const failed = ref(false);
+const saving = ref(false);
 
-const load = (src: string) =>
-  new Promise<HTMLImageElement>((resolve, reject) => {
-    const image = new Image();
-    image.onload = () => resolve(image);
-    image.onerror = reject;
-    image.src = src;
-  });
+const load = loadCanvasImage;
+
+async function saveToAlbum() {
+  if (!picture.value || saving.value) return;
+  saving.value = true;
+  try {
+    const outcome = await saveDataUrlToPhotos(picture.value, 'name-card.png');
+    if (outcome === 'saved') toast('已儲存到手機相簿');
+    else if (outcome === 'failed') toast('儲存失敗，請檢查相簿權限或長按圖片儲存');
+  } finally {
+    saving.value = false;
+  }
+}
+
+async function sharePicture() {
+  if (!picture.value) return;
+  const ok = await shareDataUrlImage(picture.value, 'name-card.png', t('我的名片圖'));
+  if (!ok) toast('無法開啟分享選單');
+}
 
 /** A line cut to fit `max`, ending in an ellipsis. */
 function fit(context: CanvasRenderingContext2D, text: string, max: number) {
@@ -85,7 +100,7 @@ async function draw() {
   // The band above: the white cloud M and 跨境師傅幫, centred.
   const logo = await load(mark).catch(() => null);
   c.font = `800 34px ${FONT}`;
-  const markText = t('跨境師傅幫');
+  const markText = t('司機幫');
   const markWidth = 64 + c.measureText(markText).width;
   const markX = (SIZE - markWidth) / 2;
   if (logo) c.drawImage(logo, markX, BAND / 2 - 19, 50, 38);
@@ -187,7 +202,7 @@ async function draw() {
   }
   c.fillStyle = '#8f9db0';
   c.font = `600 24px ${FONT}`;
-  c.fillText(`${t('跨境師傅幫')}・MasterDriver`, left, 1024);
+  c.fillText(`${t('司機幫')}・MasterDriver`, left, 1024);
 
   // The bottom right: the QR code to the 名片頁, with what scanning it does.
   const { toCanvas } = await import('qrcode');
@@ -225,8 +240,16 @@ onMounted(async () => {
     <img v-if="picture" class="name-card__picture" :src="picture" :alt="t('名片圖')" />
     <p v-else-if="failed" class="notice error">{{ t('名片圖做不出來，請重新打開這一頁再試。') }}</p>
     <p v-else class="name-card__loading" role="status">{{ t('製作中…') }}</p>
-    <p v-if="picture && inWeChat" class="name-card__hint">{{ t('長按圖片 → 儲存圖片') }}</p>
-    <a v-if="picture && !inWeChat" class="button block name-card__save" :href="picture" :download="`${t('名片圖')}.png`">{{ t('下載圖片') }}</a>
+    <template v-if="picture && isNativeApp">
+      <div class="name-card__native-actions">
+        <button class="button block" type="button" :disabled="saving" @click="saveToAlbum">
+          {{ saving ? t('儲存中…') : t('儲存到相簿') }}
+        </button>
+        <button class="button secondary block" type="button" @click="sharePicture">{{ t('分享圖片') }}</button>
+      </div>
+    </template>
+    <p v-else-if="picture && inWeChat" class="name-card__hint">{{ t('長按圖片 → 儲存圖片') }}</p>
+    <a v-else-if="picture" class="button block name-card__save" :href="picture" :download="`${t('名片圖')}.png`">{{ t('下載圖片') }}</a>
   </BottomSheet>
 </template>
 
@@ -262,6 +285,12 @@ onMounted(async () => {
   text-align: center;
 }
 .name-card__save {
+  margin-top: var(--space-md);
+}
+.name-card__native-actions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
   margin-top: var(--space-md);
 }
 </style>

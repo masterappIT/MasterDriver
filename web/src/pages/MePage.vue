@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
-import { api, session, signOut } from '../api';
+import { api, clearLocalSession, errorText, session, signOut } from '../api';
 import AppIcon from '../components/AppIcon.vue';
 import BottomSheet from '../components/BottomSheet.vue';
 import GroupInvites from '../components/GroupInvites.vue';
@@ -9,8 +9,9 @@ import MenuRow from '../components/MenuRow.vue';
 import NotificationBell from '../components/NotificationBell.vue';
 import PlateTag from '../components/PlateTag.vue';
 import RevealSelect, { revealLabel } from '../components/RevealSelect.vue';
-import { money, plateKind } from '../format';
+import { money, pickup, plateKind } from '../format';
 import { language, setLanguage, t } from '../i18n';
+import { APP_VERSION, isNativeApp } from '../native';
 import { toast } from '../toast';
 import { refreshUnread, unread } from '../unread';
 
@@ -59,6 +60,65 @@ const supportContacts = computed(() =>
     .join('　'),
 );
 
+interface BlockingTrip {
+  id: string;
+  role: 'DISPATCHED' | 'CLAIMED' | 'CARPOOL';
+  pickupAt: string;
+  origin: string;
+  destination: string;
+  parties: number | null;
+}
+
+interface DeletionPreview {
+  dispatchedOrders: number;
+  claimedOrdersKept: number;
+  blocking: BlockingTrip[];
+}
+
+const deleteOpen = ref(false);
+const deleteLoading = ref(false);
+const deleteBusy = ref(false);
+const deleteConfirmed = ref(false);
+const deleteError = ref('');
+const deletePreview = ref<DeletionPreview | null>(null);
+
+async function openDeleteAccount() {
+  deleteOpen.value = true;
+  deleteConfirmed.value = false;
+  deleteError.value = '';
+  deletePreview.value = null;
+  deleteLoading.value = true;
+  try {
+    deletePreview.value = await api<DeletionPreview>('GET', '/me/deletion');
+  } catch (e) {
+    deleteError.value = errorText(e);
+  } finally {
+    deleteLoading.value = false;
+  }
+}
+
+async function confirmDeleteAccount() {
+  if (!deleteConfirmed.value || deleteBusy.value) return;
+  deleteBusy.value = true;
+  deleteError.value = '';
+  try {
+    await api('DELETE', '/me');
+    clearLocalSession();
+    deleteOpen.value = false;
+    toast('帳號已永久刪除');
+    await router.replace('/login');
+  } catch (e) {
+    deleteError.value = errorText(e);
+    try {
+      deletePreview.value = await api<DeletionPreview>('GET', '/me/deletion');
+    } catch {
+      /* keep existing preview */
+    }
+  } finally {
+    deleteBusy.value = false;
+  }
+}
+
 async function logout() {
   await signOut();
   await router.replace('/login');
@@ -76,7 +136,7 @@ onMounted(async () => {
     .catch(() => undefined);
   [settings.value, credits.value] = await Promise.all([
     api<Settings>('GET', '/public/settings').catch(() => null),
-    api<NonNullable<typeof credits.value>>('GET', '/me/credits').catch(() => null),
+    isNativeApp ? Promise.resolve(null) : api<NonNullable<typeof credits.value>>('GET', '/me/credits').catch(() => null),
   ]);
 });
 </script>
@@ -131,7 +191,7 @@ onMounted(async () => {
       <MenuRow to="/app/drivers" icon="taxi" :title="t('我的司機')" :detail="t('接過你的單的司機，設常用司機、寫備註，只有你看得到')" />
     </section>
 
-    <section v-if="credits" class="card me__credits">
+    <section v-if="credits && !isNativeApp" class="card me__credits">
       <span class="me__credits-text">
         <span class="section-label">{{ t('點數餘額') }}</span>
         <small>
@@ -176,6 +236,61 @@ onMounted(async () => {
     </a>
 
     <button class="me__logout" type="button" @click="logout">{{ t('登出') }}</button>
+    <div class="me__footer-actions">
+      <button class="me__delete-entry" type="button" @click="openDeleteAccount">{{ t('刪除帳號') }}</button>
+      <span v-if="isNativeApp" class="me__version">MasterDriver v{{ APP_VERSION }}</span>
+    </div>
+
+    <!-- Self-service account deletion (Apple Guideline 5.1.1(v) & Google Play Data Safety). -->
+    <BottomSheet v-if="deleteOpen" :title="t('刪除帳號')" @close="deleteOpen = false">
+      <p v-if="deleteLoading" class="hint">{{ t('正在檢查進行中的行程…') }}</p>
+      <div v-if="deleteError" class="notice error">{{ deleteError }}</div>
+      <template v-if="deletePreview">
+        <template v-if="deletePreview.blocking.length > 0">
+          <p class="notice error">{{ t('你還有與其他人進行中的訂單或拼車，請先完成或取消後再刪除帳號：') }}</p>
+          <div class="me__blocking-list">
+            <RouterLink
+              v-for="item in deletePreview.blocking"
+              :key="item.id"
+              class="me__blocking-item"
+              :to="item.role === 'CARPOOL' ? `/app/carpools/${item.id}` : `/app/orders/${item.id}`"
+              @click="deleteOpen = false"
+            >
+              <strong>{{ pickup(item.pickupAt) }} · {{ t(`${item.origin} 至 ${item.destination}`) }}</strong>
+              <small>
+                {{
+                  item.role === 'DISPATCHED'
+                    ? t('你出的單，已有其他司機接單')
+                    : item.role === 'CLAIMED'
+                      ? t('你接了其他出單者的單')
+                      : t('你開的拼車仍在收客或有乘客報位')
+                }}
+              </small>
+            </RouterLink>
+          </div>
+        </template>
+        <template v-else>
+          <p class="me__delete-lead">{{ t('刪除帳號後，以下資料會永久清除且無法復原：') }}</p>
+          <ul class="me__delete-list">
+            <li>{{ t('你的登入手機帳號、司機資料、車牌與收款方式') }}</li>
+            <li>{{ t('你的名片頁、車輛照片、特價車、派單群與站內通知') }}</li>
+            <li>{{ t('你發出的所有訂單紀錄，以及客服系統內的對話與檔案') }}</li>
+          </ul>
+          <label class="me__delete-confirm">
+            <input v-model="deleteConfirmed" type="checkbox" :disabled="deleteBusy" />
+            <span>{{ t('我明白刪除後所有資料永久清除且無法復原') }}</span>
+          </label>
+          <button
+            class="button block me__delete-submit"
+            type="button"
+            :disabled="!deleteConfirmed || deleteBusy"
+            @click="confirmDeleteAccount"
+          >
+            {{ deleteBusy ? t('正在刪除…') : t('永久刪除我的帳號') }}
+          </button>
+        </template>
+      </template>
+    </BottomSheet>
 
     <!-- Rarely changed, so they are kept off the page itself. -->
     <BottomSheet v-if="defaultsOpen" :title="t('出單預設')" @close="defaultsOpen = false">
@@ -369,5 +484,75 @@ onMounted(async () => {
   color: var(--color-text-secondary);
   font: inherit;
   cursor: pointer;
+}
+.me__footer-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-xs);
+  margin-top: var(--space-xs);
+}
+.me__delete-entry {
+  min-height: 36px;
+  padding: 0 var(--space-md);
+  border: none;
+  background: none;
+  color: var(--color-text-muted);
+  font: inherit;
+  font-size: var(--font-caption);
+  cursor: pointer;
+}
+.me__version {
+  color: var(--color-text-muted);
+  font-size: var(--font-caption);
+}
+.me__blocking-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+  margin-top: var(--space-md);
+}
+.me__blocking-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--space-md);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-input);
+  background: var(--color-surface);
+  color: var(--color-text);
+  text-decoration: none;
+}
+.me__blocking-item small {
+  color: var(--color-text-secondary);
+  font-size: var(--font-caption);
+}
+.me__delete-lead {
+  margin: 0 0 var(--space-sm);
+  color: var(--color-text);
+  font-weight: 600;
+}
+.me__delete-list {
+  margin: 0 0 var(--space-md);
+  padding-left: 20px;
+  color: var(--color-text-secondary);
+  font-size: var(--font-label);
+  line-height: 1.65;
+}
+.me__delete-confirm {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-sm);
+  margin-bottom: var(--space-md);
+  font-size: var(--font-label);
+  line-height: 1.5;
+}
+.me__delete-confirm input {
+  margin-top: 3px;
+  flex-shrink: 0;
+}
+.me__delete-submit {
+  background: var(--color-error);
+  color: var(--color-on-primary);
 }
 </style>

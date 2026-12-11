@@ -75,6 +75,12 @@
   --safe-bottom: env(safe-area-inset-bottom, 0px);
 }
 
+@media (max-width: 520px) {
+  :root {
+    --max-width: 100vw;
+  }
+}
+
 * {
   box-sizing: border-box;
   -webkit-tap-highlight-color: transparent;

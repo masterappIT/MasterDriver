@@ -6,7 +6,7 @@
     <!-- Trip pages and the driver app are never indexed (docs/PLAN.md, SEO). -->
     <meta name="robots" content="noindex, nofollow" />
     <meta name="theme-color" content="#1f5fd6" />
-    <title>MasterDriver 跨境師傅幫</title>
+    <title>MasterDriver 司機幫</title>
     <!--
       The preview a link gets when it is shared. The app sets its tags only after it runs, and a link
       preview never runs it. Every page carries the home page's tags below; on a 名片頁 (/p/), a
@@ -17,9 +17,9 @@
       because WeChat crops a picture's middle to a small square.
     -->
     <!--# block name="home_tags" -->
-    <meta property="og:site_name" content="跨境師傅幫 MasterDriver" />
+    <meta property="og:site_name" content="司機幫 MasterDriver" />
     <meta property="og:type" content="website" />
-    <meta property="og:title" content="MasterDriver 跨境師傅幫｜跨境司機派單、接單、獲客" />
+    <meta property="og:title" content="MasterDriver 司機幫｜跨境司機派單、接單、獲客" />
     <meta property="og:description" content="一條連結派單到多個群，司機搶單；名片頁讓客人直接約你。免費。" />
     <meta property="og:url" content="https://masterdriverapp.masterappinc.com/" />
     <meta property="og:image" content="https://masterdriverapp.masterappinc.com/share-square.jpg" />
@@ -100,7 +100,7 @@
   <body>
     <div id="app">
       <div class="boot" data-boot>
-        <p class="boot__brand">MasterDriver <span data-t="跨境師傅幫">跨境師傅幫</span></p>
+        <p class="boot__brand">MasterDriver <span data-t="司機幫">司機幫</span></p>
         <span class="boot__spinner" aria-hidden="true"></span>
         <p class="boot__text" role="status" data-t="載入中…">載入中…</p>
         <div class="boot__slow">
@@ -115,7 +115,7 @@
         try {
           if (localStorage.getItem('md-language') === 'zh-Hans') {
             var simplified = {
-              '跨境師傅幫': '跨境师傅帮',
+              '司機幫': '司机帮',
               '載入中…': '载入中…',
               '網路較慢，還沒載入完成。': '网络较慢，还没载入完成。',
               '重新載入': '重新载入',
@@ -136,6 +136,7 @@
             sessionStorage.setItem('md-load-stalled', '1');
           } catch (e) {}
           try {
+            if (window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform()) return;
             // Only the first part of the address (/o, /p, /app), never a code.
             var first = location.pathname.split('/')[1];
             fetch('/api/public/load-report', {

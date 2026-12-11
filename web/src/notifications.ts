@@ -2,6 +2,7 @@ import { reactive } from 'vue';
 import { api, session, storedToken } from './api';
 import { alertNow } from './alert-sound';
 import { pickup } from './format';
+import { apiUrl, clientHeaders, isNativeApp } from './native';
 
 export type NotificationKind =
   | 'ORDER_CLAIMED'
@@ -186,9 +187,9 @@ async function listen() {
   let opened = false;
   try {
     const bearer = storedToken();
-    const response = await fetch('/api/notifications/stream', {
-      credentials: 'same-origin',
-      headers: { accept: 'text/event-stream', ...(bearer ? { authorization: `Bearer ${bearer}` } : {}) },
+    const response = await fetch(apiUrl('/notifications/stream'), {
+      credentials: isNativeApp ? 'omit' : 'same-origin',
+      headers: { accept: 'text/event-stream', ...clientHeaders(), ...(bearer ? { authorization: `Bearer ${bearer}` } : {}) },
       signal,
     });
     if (!response.ok || !response.body) throw new Error(`stream ${response.status}`);

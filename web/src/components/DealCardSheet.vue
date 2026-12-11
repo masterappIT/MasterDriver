@@ -5,6 +5,8 @@ import { dealLimits, dealTime, type DriverDeal } from '../deal';
 import { inWeChat } from '../device';
 import { money } from '../format';
 import { t } from '../i18n';
+import { isNativeApp, loadCanvasImage, saveDataUrlToPhotos, shareDataUrlImage } from '../native';
+import { toast } from '../toast';
 import BottomSheet from './BottomSheet.vue';
 
 /**
@@ -36,14 +38,27 @@ const failed = ref(false);
 const shape = ref<Shape>('upright');
 /** 圖上顯示價錢: off, the price and 原價 give way to 「掃碼看特價」. */
 const showPrice = ref(true);
+const saving = ref(false);
 
-const load = (src: string) =>
-  new Promise<HTMLImageElement>((resolve, reject) => {
-    const image = new Image();
-    image.onload = () => resolve(image);
-    image.onerror = reject;
-    image.src = src;
-  });
+const load = loadCanvasImage;
+
+async function saveToAlbum() {
+  if (!picture.value || saving.value) return;
+  saving.value = true;
+  try {
+    const outcome = await saveDataUrlToPhotos(picture.value, `deal-${shape.value}.png`);
+    if (outcome === 'saved') toast('已儲存到手機相簿');
+    else if (outcome === 'failed') toast('儲存失敗，請檢查相簿權限或長按圖片儲存');
+  } finally {
+    saving.value = false;
+  }
+}
+
+async function sharePicture() {
+  if (!picture.value) return;
+  const ok = await shareDataUrlImage(picture.value, `deal-${shape.value}.png`, t('特價車分享圖'));
+  if (!ok) toast('無法開啟分享選單');
+}
 
 /** A line cut to fit `max`, ending in an ellipsis. */
 function fit(context: CanvasRenderingContext2D, text: string, max: number) {
@@ -301,8 +316,16 @@ watch([showPrice, shape], render);
     <img v-if="picture" class="deal-card__picture" :class="`deal-card__picture--${shape}`" :src="picture" :alt="t('特價車分享圖')" />
     <p v-else-if="failed" class="notice error">{{ t('分享圖做不出來，請重新打開這一頁再試。') }}</p>
     <p v-else class="deal-card__loading" role="status">{{ t('製作中…') }}</p>
-    <p v-if="picture && inWeChat" class="deal-card__hint">{{ t('長按圖片 → 儲存圖片') }}</p>
-    <a v-if="picture && !inWeChat" class="button block deal-card__save" :href="picture" :download="`${t('特價車')}${shape === 'upright' ? t('直式') : t('橫式')}.png`">{{ t('下載圖片') }}</a>
+    <template v-if="picture && isNativeApp">
+      <div class="deal-card__native-actions">
+        <button class="button block" type="button" :disabled="saving" @click="saveToAlbum">
+          {{ saving ? t('儲存中…') : t('儲存到相簿') }}
+        </button>
+        <button class="button secondary block" type="button" @click="sharePicture">{{ t('分享圖片') }}</button>
+      </div>
+    </template>
+    <p v-else-if="picture && inWeChat" class="deal-card__hint">{{ t('長按圖片 → 儲存圖片') }}</p>
+    <a v-else-if="picture" class="button block deal-card__save" :href="picture" :download="`${t('特價車')}${shape === 'upright' ? t('直式') : t('橫式')}.png`">{{ t('下載圖片') }}</a>
   </BottomSheet>
 </template>
 
@@ -362,6 +385,12 @@ watch([showPrice, shape], render);
   text-align: center;
 }
 .deal-card__save {
+  margin-top: var(--space-md);
+}
+.deal-card__native-actions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
   margin-top: var(--space-md);
 }
 </style>

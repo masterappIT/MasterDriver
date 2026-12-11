@@ -2,6 +2,7 @@
 import type { CarpoolCar } from '../carpool';
 import { plateKind } from '../format';
 import { t } from '../i18n';
+import { mediaUrl } from '../native';
 import ContactLines from './ContactLines.vue';
 import PlateTag from './PlateTag.vue';
 
@@ -20,11 +21,11 @@ const vehicleLine = (car: CarpoolCar) => {
 <template>
   <div class="carpool-car">
     <div v-if="car.photos.length" class="carpool-car__photos">
-      <img v-for="photo in car.photos" :key="photo" :src="photo" :alt="t('司機的車')" loading="lazy" />
+      <img v-for="photo in car.photos" :key="photo" :src="mediaUrl(photo)" :alt="t('司機的車')" loading="lazy" />
     </div>
     <strong class="carpool-car__name">{{ car.name ? t(car.name) : t('司機') }}</strong>
     <span class="carpool-car__vehicle">{{ t(vehicleLine(car)) }}</span>
-    <span v-if="car.completedTrips > 0" class="carpool-car__trips">{{ t(`已在師傅幫完成 ${car.completedTrips} 張單`) }}</span>
+    <span v-if="car.completedTrips > 0" class="carpool-car__trips">{{ t(`已在司機幫完成 ${car.completedTrips} 張單`) }}</span>
     <template v-if="showPlates">
       <p v-if="car.platesHidden" class="carpool-car__no-plate">{{ t('司機沒有公開車牌。上車前請先打給司機，確認是哪一輛車。') }}</p>
       <div v-else class="carpool-car__plates"><PlateTag :hk="car.hkPlate" :macau="car.macauPlate" :mainland="car.mainlandPlate" /></div>

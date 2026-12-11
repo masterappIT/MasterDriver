@@ -112,7 +112,7 @@ onMounted(() => run(() => api('GET', '/seo'), ''));
     <div class="split seo-page__pages">
     <form v-for="key in (['HOME', 'PROFILE'] as const)" :key="key" class="card seo-page__card" @submit.prevent="savePage(key)">
       <h2>{{ PAGE_LABEL[key] }}</h2>
-      <p v-if="key === 'PROFILE'" class="hint">可用變數：{司機} {路線} {車型} {地區}。例如「{司機}｜{路線}｜跨境師傅幫」，缺少的值會連同分隔符號一起省略。</p>
+      <p v-if="key === 'PROFILE'" class="hint">可用變數：{司機} {路線} {車型} {地區}。例如「{司機}｜{路線}｜司機幫」，缺少的值會連同分隔符號一起省略。</p>
       <label class="field">標題<input v-model="pages[key].title" class="input" maxlength="120" /></label>
       <label class="field">描述<textarea v-model="pages[key].description" class="input" maxlength="300" /></label>
       <label class="field">關鍵字（以逗號分隔）<input v-model="pages[key].keywords" class="input" maxlength="200" placeholder="跨境包車, 中港車, 深圳灣接送" /></label>

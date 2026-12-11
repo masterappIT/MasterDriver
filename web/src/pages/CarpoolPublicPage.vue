@@ -92,7 +92,7 @@ async function load() {
   try {
     carpool.value = await api<PublicCarpool>('GET', `/public/carpools/${code}`);
     if (carpool.value.pickupPoints.length && !carpool.value.pickupPoints.includes(form.pickupPoint)) form.pickupPoint = carpool.value.pickupPoints[0];
-    document.title = `${t('拼車')} ${carpool.value.origin} → ${carpool.value.destination}｜MasterDriver ${t('跨境師傅幫')}`;
+    document.title = `${t('拼車')} ${carpool.value.origin} → ${carpool.value.destination}｜MasterDriver ${t('司機幫')}`;
   } catch (e) {
     error.value = errorText(e);
   }
@@ -180,7 +180,7 @@ onMounted(load);
       </form>
 
       <footer class="carpool-public__footer hint">
-        <p>{{ t('這趟拼車由司機自己安排。師傅幫不審核司機，也不擔保服務；車費由你和司機自行約定並直接支付，平台不收款。') }}</p>
+        <p>{{ t('這趟拼車由司機自己安排。司機幫不審核司機，也不擔保服務；車費由你和司機自行約定並直接支付，平台不收款。') }}</p>
         <p><RouterLink to="/support">{{ t('檢舉這個拼車') }}</RouterLink></p>
       </footer>
     </template>

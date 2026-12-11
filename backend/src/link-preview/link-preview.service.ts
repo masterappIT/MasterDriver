@@ -28,7 +28,7 @@ const PLATE_KIND = { SINGLE: '單牌', DUAL: '兩地牌', TRIPLE: '三地牌' } 
  * whose tags every other page carries. Robots get the wide picture, a visitor's tags the square.
  */
 export const HOME = {
-  title: 'MasterDriver 跨境師傅幫｜跨境司機派單、接單、獲客',
+  title: 'MasterDriver 司機幫｜跨境司機派單、接單、獲客',
   description: '一條連結派單到多個群，司機搶單；名片頁讓客人直接約你。免費。',
   image: '/share-card.jpg',
   square: '/share-square.jpg',
@@ -238,7 +238,7 @@ export class LinkPreviewService {
     const settings = await this.prisma.seoPageSetting.findUnique({ where: { page: 'PROFILE' } });
     // 路線 and 地區 stay empty: old values are still stored, but the page no longer shows them.
     const values = { 司機: name, 路線: null, 車型: profile?.vehicleType ?? null, 地區: null };
-    const title = renderSeoTemplate(settings?.title || PROFILE_TITLE, values) || `${name}｜跨境師傅幫`;
+    const title = renderSeoTemplate(settings?.title || PROFILE_TITLE, values) || `${name}｜司機幫`;
     // 「埃爾法・黑・兩地牌 7 座。點開直接約車，不用註冊。」: the car first, short enough for a WeChat card.
     const plateKind = profile?.plateType ? PLATE_KIND[profile.plateType] : null;
     const car = [profile?.vehicleType, profile?.color, [plateKind, profile?.seats ? `${profile.seats} 座` : null].filter(Boolean).join(' ')].filter(Boolean).join('・');

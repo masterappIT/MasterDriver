@@ -10,6 +10,7 @@ import { copyText } from '../device';
 import { loadLine, money, pickup, plateKind, shortTime } from '../format';
 import { isReversed, progressLine, type TripProgress } from '../journey';
 import { t } from '../i18n';
+import { mediaUrl } from '../native';
 import { PAYMENT_KINDS, type PassengerPayment } from '../payment';
 import { toast } from '../toast';
 import type { PlateType } from '@masterdriver/shared/vehicle-plate';
@@ -229,7 +230,7 @@ onBeforeUnmount(() => {
               <PlateTag :hk="leg.driver.hkPlate" :macau="leg.driver.macauPlate" :mainland="leg.driver.mainlandPlate" />
             </div>
             <div v-if="leg.driver.photos.length" class="confirm-page__photos">
-              <img v-for="photo in leg.driver.photos" :key="photo" :src="photo" :alt="t('司機的車')" loading="lazy" />
+              <img v-for="photo in leg.driver.photos" :key="photo" :src="mediaUrl(photo)" :alt="t('司機的車')" loading="lazy" />
             </div>
             <ContactLines :phones="leg.driver.phones" />
           </div>
@@ -259,7 +260,7 @@ onBeforeUnmount(() => {
                 <PlateTag :hk="leg.driver.hkPlate" :macau="leg.driver.macauPlate" :mainland="leg.driver.mainlandPlate" />
               </div>
               <div v-if="leg.driver.photos.length" class="confirm-page__photos">
-                <img v-for="photo in leg.driver.photos" :key="photo" :src="photo" :alt="t('司機的車')" loading="lazy" />
+                <img v-for="photo in leg.driver.photos" :key="photo" :src="mediaUrl(photo)" :alt="t('司機的車')" loading="lazy" />
               </div>
               <ContactLines :phones="leg.driver.phones" />
             </div>
@@ -305,7 +306,7 @@ onBeforeUnmount(() => {
               <PlateTag :hk="trip.driver.hkPlate" :macau="trip.driver.macauPlate" :mainland="trip.driver.mainlandPlate" />
             </div>
             <div v-if="trip.driver.photos.length" class="confirm-page__photos">
-              <img v-for="photo in trip.driver.photos" :key="photo" :src="photo" :alt="t('司機的車')" loading="lazy" />
+              <img v-for="photo in trip.driver.photos" :key="photo" :src="mediaUrl(photo)" :alt="t('司機的車')" loading="lazy" />
             </div>
             <ContactLines :phones="trip.driver.phones" />
           </div>
@@ -340,7 +341,7 @@ onBeforeUnmount(() => {
             <strong>{{ t(method.label) }}</strong>
             <span v-if="method.label !== PAYMENT_KINDS[method.kind].name" class="hint">{{ t(PAYMENT_KINDS[method.kind].name) }}</span>
           </div>
-          <img v-if="method.qrUrl" :src="method.qrUrl" :alt="t(`${method.label}收款碼`)" class="confirm-page__method-qr" />
+          <img v-if="method.qrUrl" :src="mediaUrl(method.qrUrl)" :alt="t(`${method.label}收款碼`)" class="confirm-page__method-qr" />
           <p v-if="method.qrUrl" class="hint confirm-page__method-hint">{{ t('長按圖片可以儲存，再到對應的 App 掃碼付款') }}</p>
           <div v-if="method.account" class="confirm-page__method-account">
             <span>{{ method.account }}</span>
@@ -356,7 +357,7 @@ onBeforeUnmount(() => {
       </p>
 
       <footer class="confirm-page__footer">
-        <span>{{ t('由 MasterDriver 跨境師傅幫 提供') }}</span>
+        <span>{{ t('由 MasterDriver 司機幫 提供') }}</span>
       </footer>
 
       <div v-if="!trip.passengerConfirmedAt && trip.status !== 'CANCELLED' && trip.status !== 'COMPLETED'" class="action-bar">

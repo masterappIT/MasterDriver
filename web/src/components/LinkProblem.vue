@@ -23,7 +23,7 @@ const reload = () => window.location.reload();
     <button class="button secondary" type="button" @click="reload">{{ t('重新載入') }}</button>
     <RouterLink v-if="brand" to="/" class="link-problem__brand">
       <BrandMark :name="false" :size="20" />
-      <span>{{ t('由 MasterDriver 跨境師傅幫提供') }}</span>
+      <span>{{ t('由 MasterDriver 司機幫提供') }}</span>
     </RouterLink>
   </section>
 </template>

@@ -9,6 +9,7 @@ import { fromLocalInput, plateKind, toLocalInput } from '../format';
 import PageBack from '../components/PageBack.vue';
 import PhoneField from '../components/PhoneField.vue';
 import { t } from '../i18n';
+import { mediaUrl } from '../native';
 import LinkProblem from '../components/LinkProblem.vue';
 
 interface Page {
@@ -130,7 +131,7 @@ function goToForm() {
 onMounted(async () => {
   try {
     page.value = await api<Page>('GET', `/public/profiles/${code}`);
-    document.title = `${page.value.name ?? t('司機')}｜MasterDriver ${t('跨境師傅幫')}`;
+    document.title = `${page.value.name ?? t('司機')}｜MasterDriver ${t('司機幫')}`;
   } catch (e) {
     error.value = errorText(e);
   }
@@ -155,13 +156,13 @@ onBeforeUnmount(() => watcher?.disconnect());
       </div>
 
       <section v-if="page.photos.length" class="profile__photos">
-        <img v-for="photo in page.photos" :key="photo.id" class="profile__photo" :src="photo.url" :alt="t('車輛照片')" loading="lazy" />
+        <img v-for="photo in page.photos" :key="photo.id" class="profile__photo" :src="mediaUrl(photo.url)" :alt="t('車輛照片')" loading="lazy" />
       </section>
 
       <section class="card">
         <h1 class="profile__name">{{ page.name ? t(page.name) : t('司機') }}</h1>
         <p class="profile__car">{{ t(vehicleLine(page)) }}</p>
-        <p v-if="page.completedTrips > 0" class="profile__trips">{{ t(`已在師傅幫完成 ${page.completedTrips} 張單`) }}</p>
+        <p v-if="page.completedTrips > 0" class="profile__trips">{{ t(`已在司機幫完成 ${page.completedTrips} 張單`) }}</p>
         <p v-if="page.intro" class="profile__intro">{{ t(page.intro) }}</p>
         <p v-if="page.languages.length" class="profile__facts">
           <span>{{ t(`會說${page.languages.join('、')}`) }}</span>
@@ -246,11 +247,11 @@ onBeforeUnmount(() => watcher?.disconnect());
       </form>
 
       <footer class="profile__footer hint">
-        <p>{{ t('這是司機自己的頁面。師傅幫不審核司機，也不擔保服務；車費和行程由你和司機自行約定，平台不收款。') }}</p>
+        <p>{{ t('這是司機自己的頁面。司機幫不審核司機，也不擔保服務；車費和行程由你和司機自行約定，平台不收款。') }}</p>
         <p>
           <RouterLink to="/support">{{ t('檢舉這個頁面') }}</RouterLink>
         </p>
-        <RouterLink to="/" class="profile__brand"><BrandMark :name="false" :size="24" /><span>{{ t('由 MasterDriver 跨境師傅幫提供') }}</span></RouterLink>
+        <RouterLink to="/" class="profile__brand"><BrandMark :name="false" :size="24" /><span>{{ t('由 MasterDriver 司機幫提供') }}</span></RouterLink>
       </footer>
 
       <div v-if="page.published && !formInView" class="action-bar">

@@ -8,6 +8,7 @@ import ContactLines from '../components/ContactLines.vue';
 import PoolRadar from '../components/PoolRadar.vue';
 import TonePill from '../components/TonePill.vue';
 import { copyText } from '../device';
+import { mediaUrl, publicUrl } from '../native';
 import { loadLine, money, pickup, shortTime, type Money } from '../format';
 import { t } from '../i18n';
 import { PAYMENT_KINDS, type PassengerPayment } from '../payment';
@@ -98,7 +99,7 @@ async function act(action: 'cancel' | 'reconfirm', question?: string) {
 }
 
 async function copyLink() {
-  toast((await copyText(location.origin + location.pathname)) ? '已複製連結' : '複製失敗，請長按網址自行複製');
+  toast((await copyText(publicUrl(location.pathname))) ? '已複製連結' : '複製失敗，請長按網址自行複製');
 }
 
 async function copyAccount(account: string) {
@@ -180,7 +181,7 @@ onBeforeUnmount(() => {
         <p v-if="view.payment.paid" class="seat__paid">{{ t('已確認收到你的付款') }}</p>
         <div v-for="method in view.payment.methods" :key="method.id" class="seat__method">
           <strong>{{ t(method.label) }}<span v-if="method.label !== PAYMENT_KINDS[method.kind].name" class="hint">　{{ t(PAYMENT_KINDS[method.kind].name) }}</span></strong>
-          <img v-if="method.qrUrl" :src="method.qrUrl" :alt="t(`${method.label}收款碼`)" class="seat__qr" />
+          <img v-if="method.qrUrl" :src="mediaUrl(method.qrUrl)" :alt="t(`${method.label}收款碼`)" class="seat__qr" />
           <div v-if="method.account" class="seat__account">
             <span>{{ method.account }}</span>
             <button class="chip" type="button" @click="copyAccount(method.account)">{{ t('複製') }}</button>

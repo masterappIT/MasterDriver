@@ -2,6 +2,7 @@
 import { onMounted, ref } from 'vue';
 import { api } from '../api';
 import { t } from '../i18n';
+import { mediaUrl } from '../native';
 
 /** Master Travel promotion in driver-facing places only; never on passenger pages. */
 const props = defineProps<{ position: 'CLAIM_PAGE' | 'HOME' | 'MY_ORDERS' }>();
@@ -19,7 +20,7 @@ onMounted(async () => {
 
 <template>
   <a v-for="ad in ads" :key="ad.id" class="ad-banner" :href="ad.clickUrl" target="_blank" rel="noopener">
-    <img v-if="ad.imageUrl" :src="ad.imageUrl" alt="" class="ad-banner__image" />
+    <img v-if="ad.imageUrl" :src="mediaUrl(ad.imageUrl)" alt="" class="ad-banner__image" />
     <span class="ad-banner__text">
       <strong>{{ t(ad.title) }}</strong>
       <span v-if="ad.body">{{ t(ad.body) }}</span>

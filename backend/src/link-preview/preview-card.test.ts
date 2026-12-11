@@ -67,7 +67,7 @@ test('a confirmation card counts trips arranged and says who answers for it; a �
   assert.ok(!profile.includes('負責'));
 
   const confirm = cardSvg({ ...card, kind: 'confirm', owner: { line: '行程由陳師傅負責，有問題請找陳師傅', next: '下次用車，可直接在陳師傅的名片頁約' } });
-  assert.ok(confirm.includes('已在師傅幫安排 128 趟'));
+  assert.ok(confirm.includes('已在司機幫安排 128 趟'));
   assert.ok(confirm.includes('行程由陳師傅負責，有問題請找陳師傅'));
   assert.ok(confirm.includes('下次用車，可直接在陳師傅的名片頁約'));
 
@@ -85,7 +85,7 @@ test('the band under the photo shows where the plates are from, and the contact 
   assert.ok(svg.includes('>香港</text>') && svg.includes('>粵Z</text>') && svg.includes('兩地牌・7座'));
   assert.ok(svg.includes('WhatsApp') && svg.includes('電話'));
   assert.ok(!svg.includes('微信'), 'no WeChat ID, no WeChat label');
-  assert.ok(svg.includes('跨境師傅幫'), 'the brand in the band above');
+  assert.ok(svg.includes('司機幫'), 'the brand in the band above');
 });
 
 test('a photo is fitted whole into its space, never cut', () => {

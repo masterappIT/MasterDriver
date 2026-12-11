@@ -1,6 +1,7 @@
 import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router';
 import { GUIDE_SLUGS } from '@masterdriver/shared/guides';
 import { ensureSession, session } from './api';
+import { isNativeApp } from './native';
 
 declare module 'vue-router' {
   interface RouteMeta {
@@ -82,6 +83,7 @@ router.beforeEach(async (to) => {
     return true;
   }
   await ensureSession();
+  if (isNativeApp && to.path === '/') return session.user ? '/app' : '/login';
   if (to.meta.app && !session.user) return { path: '/login', query: { next: to.fullPath } };
   if ((to.path === '/login' || to.path === '/') && session.user) return '/app';
   return true;

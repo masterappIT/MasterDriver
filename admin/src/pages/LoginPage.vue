@@ -36,7 +36,7 @@ async function submit() {
     <form class="login-page__form" @submit.prevent="submit">
       <div class="login-page__brand">
         <strong>MasterDriver</strong>
-        <span>跨境師傅幫｜平台後台</span>
+        <span>司機幫｜平台後台</span>
       </div>
       <h1>歡迎回來</h1>
       <p>登入以管理用戶、訂單與平台設定。</p>

@@ -1,0 +1,79 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { apiUrl, mediaUrl, publicUrl } from './runtime';
+import {
+  clearOfflineTrips,
+  readOfflineHomeTrips,
+  readOfflineOrderDetail,
+  saveOfflineHomeTrips,
+  saveOfflineOrderDetail,
+} from './offline-trips';
+
+function installMemoryLocalStorage() {
+  const store = new Map<string, string>();
+  (globalThis as unknown as { localStorage: Storage }).localStorage = {
+    get length() {
+      return store.size;
+    },
+    clear: () => store.clear(),
+    getItem: (key: string) => store.get(key) ?? null,
+    key: (index: number) => [...store.keys()][index] ?? null,
+    removeItem: (key: string) => {
+      store.delete(key);
+    },
+    setItem: (key: string, value: string) => {
+      store.set(key, value);
+    },
+  };
+}
+
+test('apiUrl, mediaUrl, and publicUrl resolve cleanly in default Web mode', () => {
+  assert.equal(apiUrl('/orders'), '/api/orders');
+  assert.equal(apiUrl('/api/me'), '/api/me');
+  assert.equal(mediaUrl('/api/public/group-invites/1/qr'), '/api/public/group-invites/1/qr');
+  assert.equal(mediaUrl('https://cdn.example/a.jpg'), 'https://cdn.example/a.jpg');
+  assert.equal(mediaUrl(null), '');
+  assert.ok(publicUrl('/b/ABC123').endsWith('/b/ABC123'));
+});
+
+test('48-hour offline trip cache keeps active near-term trips per user and clears cleanly on sign-out', async () => {
+  installMemoryLocalStorage();
+  const now = new Date('2026-12-12T12:00:00+08:00');
+
+  await saveOfflineHomeTrips(
+    'user_1',
+    [
+      { id: 'ord_live', status: 'OPEN', pickupAt: '2026-12-12T18:00:00+08:00', origin: '香港機場', destination: '深圳灣' },
+      { id: 'ord_done', status: 'COMPLETED', pickupAt: '2026-12-12T10:00:00+08:00', origin: '羅湖', destination: '尖沙咀' },
+      { id: 'ord_far', status: 'ASSIGNED', pickupAt: '2026-12-20T10:00:00+08:00', origin: '澳門', destination: '香港' },
+    ],
+    [{ id: 'ord_claimed', status: 'ASSIGNED', pickupAt: '2026-12-13T09:00:00+08:00', origin: '深圳灣', destination: '中環' }],
+    now,
+  );
+
+  const home = await readOfflineHomeTrips<{ id: string }>('user_1', now);
+  assert.ok(home);
+  assert.deepEqual(
+    home.dispatched.map((item) => item.id),
+    ['ord_live'],
+  );
+  assert.deepEqual(
+    home.claimed.map((item) => item.id),
+    ['ord_claimed'],
+  );
+  assert.equal(await readOfflineHomeTrips('user_2', now), null, 'another user never sees user_1 offline cache');
+
+  await saveOfflineOrderDetail(
+    'user_1',
+    { id: 'ord_claimed', status: 'ASSIGNED', pickupAt: '2026-12-13T09:00:00+08:00', passengerContact: null },
+    now,
+  );
+  const detail = await readOfflineOrderDetail<{ id: string; passengerContact: string | null }>('user_1', 'ord_claimed', now);
+  assert.ok(detail);
+  assert.equal(detail.order.id, 'ord_claimed');
+  assert.equal(detail.order.passengerContact, null);
+
+  await clearOfflineTrips();
+  assert.equal(await readOfflineHomeTrips('user_1', now), null);
+  assert.equal(await readOfflineOrderDetail('user_1', 'ord_claimed', now), null);
+});

@@ -9,7 +9,7 @@ const PLATE_KIND = { SINGLE: '單牌', DUAL: '兩地牌', TRIPLE: '三地牌' } 
 const CODE = /^[A-Za-z0-9_-]{4,64}$/;
 /** What the home page says to a search engine: the landing page's own words, without its pictures. */
 const HOME_WORDS = {
-  heading: 'MasterDriver 跨境師傅幫',
+  heading: 'MasterDriver 司機幫',
   slogan: '有單就派，有空就接',
   lead: '跨境司機在微信群和 WhatsApp 群裡派單、搶單、請乘客確認的工具。',
   points: [
@@ -159,7 +159,7 @@ export class SearchPageService {
           car ? `<p>${escapeHtml(car)}</p>` : '',
           page.languages.length ? `<p>${escapeHtml(`會說${page.languages.join('、')}`)}</p>` : '',
           page.intro ? `<p>${escapeHtml(page.intro)}</p>` : '',
-          completed > 0 ? `<p>${escapeHtml(`在跨境師傅幫已完成 ${completed} 張單`)}</p>` : '',
+          completed > 0 ? `<p>${escapeHtml(`在司機幫已完成 ${completed} 張單`)}</p>` : '',
           // No phone numbers here: a passenger opens the page to reach the driver.
           `<p><a href="${escapeHtml(url)}">打開名片頁，直接約車，不用註冊</a></p>`,
         ].filter(Boolean)

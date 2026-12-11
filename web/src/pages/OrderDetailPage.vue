@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { COUNTRY_CODES, formatPassengerPhone, isValidPassengerPhone, splitPassengerPhone, type CountryCode } from '@masterdriver/shared/phone';
-import { api, errorText, session } from '../api';
+import { api, ApiError, errorText, session } from '../api';
 import BottomSheet from '../components/BottomSheet.vue';
 import ContactLines from '../components/ContactLines.vue';
 import JourneyLegs from '../components/JourneyLegs.vue';
@@ -17,6 +17,7 @@ import TripGroupJoin, { type TripGroup } from '../components/TripGroupJoin.vue';
 import { copyText, inWeChat, whatsappLink } from '../device';
 import { imageForUpload } from '../image';
 import { fromLocalInput, loadLine, money, pickup, plateKind, shortTime, toLocalInput, type Money } from '../format';
+import { APP_RESUME_EVENT, hapticLight, isNativeApp, readOfflineOrderDetail, saveOfflineOrderDetail } from '../native';
 import PageBack from '../components/PageBack.vue';
 import AppIcon from '../components/AppIcon.vue';
 import GroupText from '../components/GroupText.vue';
@@ -121,6 +122,7 @@ const router = useRouter();
 const id = computed(() => String(route.params.id));
 const order = ref<Detail | null>(null);
 const error = ref('');
+const offlineAt = ref<string | null>(null);
 const busy = ref(false);
 const editingPrices = ref(false);
 const prices = reactive({ currency: 'HKD', driver: '', passengerCurrency: 'HKD', passenger: '' });
@@ -532,12 +534,23 @@ async function load() {
   try {
     order.value = await api<Detail>('GET', `/orders/${id.value}`);
     error.value = '';
+    offlineAt.value = null;
+    if (session.user && order.value) void saveOfflineOrderDetail(session.user.id, order.value);
     // When the page is opened or comes back, not on every refresh.
     if (promptOnLoad) {
       promptOnLoad = false;
       checkProgressPrompt();
     }
   } catch (e) {
+    if (session.user && e instanceof ApiError && e.code === 'NETWORK_UNSTABLE') {
+      const cached = await readOfflineOrderDetail<Detail>(session.user.id, id.value);
+      if (cached) {
+        order.value = cached.order;
+        offlineAt.value = cached.updatedAt;
+        error.value = '';
+        return;
+      }
+    }
     error.value = errorText(e);
   }
 }
@@ -550,7 +563,7 @@ const cancelNote = computed(() => {
   const o = order.value;
   if (!o) return null;
   const lines = [
-    o.serviceFee ? '平台服務費會退回。' : null,
+    !isNativeApp && o.serviceFee ? '平台服務費會退回。' : null,
     o.journey
       ? o.journey.legs.some((leg) => leg.status === 'ASSIGNED' && !leg.selfDrive)
         ? '已接單的司機會收到取消通知，打開連結會看到已取消，最好另外通知他們。'
@@ -742,7 +755,9 @@ async function saveReveal() {
 
 async function copy(text: string | undefined | null, done: string) {
   if (!text) return;
-  toast((await copyText(t(text))) ? done : '複製失敗，請長按文字自行複製');
+  const ok = await copyText(t(text));
+  if (ok) hapticLight();
+  toast(ok ? done : '複製失敗，請長按文字自行複製');
 }
 
 function editPrices() {
@@ -824,10 +839,12 @@ onMounted(() => {
   void load();
   timer = setInterval(refresh, REFRESH_MS);
   document.addEventListener('visibilitychange', onVisible);
+  window.addEventListener(APP_RESUME_EVENT, onVisible);
 });
 onBeforeUnmount(() => {
   clearInterval(timer);
   document.removeEventListener('visibilitychange', onVisible);
+  window.removeEventListener(APP_RESUME_EVENT, onVisible);
 });
 watch(id, () => {
   order.value = null;
@@ -843,6 +860,9 @@ watch(id, () => {
   <div class="page">
     <PageBack :title="t('訂單詳情')" :fallback="isDispatcher ? '/app/orders?tab=dispatched' : '/app/orders'" />
     <div v-if="error" class="notice error">{{ error }}</div>
+    <div v-else-if="offlineAt" class="notice" role="status">
+      {{ t(`離線顯示（上次更新於 ${shortTime(offlineAt)}），連線後自動更新`) }}
+    </div>
 
     <div v-if="order" class="detail__body">
       <!-- Where the order stands: 已出單, 有人接, 乘客確認. -->
@@ -1155,7 +1175,7 @@ watch(id, () => {
               @change="setPayment({ showPaymentMethods: !order.showPaymentMethods }, '已更新')"
             />
           </label>
-          <p v-if="order.serviceFee" class="hint detail__divided">
+          <p v-if="!isNativeApp && order.serviceFee" class="hint detail__divided">
             {{ order.journey ? t(`平台服務費 HK$${order.serviceFee}，整張${tripWord}只收一次，取消會退回`) : t(`平台服務費 HK$${order.serviceFee}，取消會退回`) }}
           </p>
           <div class="detail__divided">
@@ -1275,7 +1295,7 @@ watch(id, () => {
             </p>
             <p v-else-if="order.carpool" class="detail__line">{{ t('拼車沒有整張單的乘客價：每組按每位價錢乘人數，在「拼車乘客」查看') }}</p>
             <p v-else class="detail__line">{{ t(roundTrip ? '乘客價整張單一個，在去程查看和修改' : '乘客價整張單一個，在第 1 段查看和修改') }}</p>
-            <p v-if="order.serviceFee" class="hint detail__fee">
+            <p v-if="!isNativeApp && order.serviceFee" class="hint detail__fee">
               {{ order.journey ? t(`平台服務費 HK$${order.serviceFee}，整張${tripWord}只收一次，取消會退回`) : t(`平台服務費 HK$${order.serviceFee}，取消會退回`) }}
             </p>
             <template v-if="live">

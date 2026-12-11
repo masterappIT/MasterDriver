@@ -18,6 +18,7 @@ import { useRoute, useRouter } from 'vue-router';
 import { api, errorText, session } from '../api';
 import RevealSelect, { revealLabel } from '../components/RevealSelect.vue';
 import { fromLocalInput, money, pickup, toLocalInput } from '../format';
+import { hapticSuccess } from '../native';
 import PageBack from '../components/PageBack.vue';
 import { t } from '../i18n';
 import AppIcon from '../components/AppIcon.vue';
@@ -546,6 +547,7 @@ async function submit() {
       flightNo: airportTrip.value && form.flightNo.trim() ? form.flightNo.trim() : undefined,
       favoritesFirst: favoritesOffered.value && form.favoritesFirst,
     });
+    hapticSuccess();
     // Straight to the texts to paste: getting the order into the groups is the point of dispatching.
     await router.replace(`/app/orders/${created.id}/share`);
   } catch (e) {

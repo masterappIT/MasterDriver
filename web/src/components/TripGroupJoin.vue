@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { onBeforeUnmount, ref, watch } from 'vue';
+import { apiFetch } from '../api';
 import { copyText, inWeChat } from '../device';
 import { t } from '../i18n';
 import { toast } from '../toast';
@@ -14,8 +16,34 @@ export interface TripGroup {
 /**
  * 行程群: the way into the group the dispatcher made for one trip (passenger, dispatcher, driver).
  * WhatsApp cannot be opened from inside WeChat, so there the link is copied.
+ * Loaded through `apiFetch` -> Blob URL so cross-origin Capacitor WebViews attach `Authorization: Bearer`.
  */
-defineProps<{ group: TripGroup }>();
+const props = defineProps<{ group: TripGroup }>();
+const qrObjectUrl = ref('');
+
+function revokeQr() {
+  if (qrObjectUrl.value) {
+    URL.revokeObjectURL(qrObjectUrl.value);
+    qrObjectUrl.value = '';
+  }
+}
+
+watch(
+  () => props.group.qrUrl,
+  async (qrUrl) => {
+    revokeQr();
+    if (!qrUrl) return;
+    try {
+      const response = await apiFetch('GET', qrUrl.replace(/^\/api/, ''));
+      qrObjectUrl.value = URL.createObjectURL(await response.blob());
+    } catch {
+      qrObjectUrl.value = '';
+    }
+  },
+  { immediate: true },
+);
+
+onBeforeUnmount(revokeQr);
 
 async function copyLink(url: string) {
   toast((await copyText(url)) ? '已複製連結，請在 WhatsApp 打開' : '複製失敗，請長按連結自行複製');
@@ -28,8 +56,8 @@ async function copyLink(url: string) {
       <button v-if="inWeChat" class="button block" type="button" @click="copyLink(group.inviteUrl)">{{ t('複製 WhatsApp 群連結') }}</button>
       <a v-else class="button block" :href="group.inviteUrl" target="_blank" rel="noopener">{{ t('用 WhatsApp 加入行程群') }}</a>
     </template>
-    <template v-else-if="group.qrUrl">
-      <img :src="group.qrUrl" :alt="t('行程群二維碼')" class="trip-group__qr" />
+    <template v-else-if="group.qrUrl && qrObjectUrl">
+      <img :src="qrObjectUrl" :alt="t('行程群二維碼')" class="trip-group__qr" />
       <span class="hint">{{ t('在微信長按識別二維碼加入群聊') }}</span>
     </template>
   </div>

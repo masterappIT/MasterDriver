@@ -15,7 +15,7 @@ withDefaults(defineProps<{ light?: boolean; size?: number; name?: boolean }>(), 
   <span class="brand-mark" :class="{ 'brand-mark--light': light }" :style="{ '--brand-size': `${size}px` }">
     <span class="brand-mark__tile"><img :src="mark" alt="" /></span>
     <span v-if="name" class="brand-mark__name">
-      <b>{{ t('跨境師傅幫') }}</b>
+      <b>{{ t('司機幫') }}</b>
       <small>MasterDriver</small>
     </span>
   </span>

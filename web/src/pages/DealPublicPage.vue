@@ -87,7 +87,7 @@ async function load() {
   try {
     deal.value = await api<PublicDeal>('GET', `/public/deals/${code}`);
     if (deal.value.pickupUntil && !form.pickupAt) form.pickupAt = earliest.value;
-    document.title = `${t('特價車')} ${deal.value.origin} → ${deal.value.destination}｜MasterDriver ${t('跨境師傅幫')}`;
+    document.title = `${t('特價車')} ${deal.value.origin} → ${deal.value.destination}｜MasterDriver ${t('司機幫')}`;
   } catch (e) {
     error.value = errorText(e);
   }
@@ -177,7 +177,7 @@ onMounted(load);
       </form>
 
       <footer class="deal-public__footer hint">
-        <p>{{ t('這個特價由司機自己定。師傅幫不審核司機，也不擔保服務；車費由你和司機自行約定並直接支付，平台不收款。') }}</p>
+        <p>{{ t('這個特價由司機自己定。司機幫不審核司機，也不擔保服務；車費由你和司機自行約定並直接支付，平台不收款。') }}</p>
         <p><RouterLink to="/support">{{ t('檢舉這個特價車') }}</RouterLink></p>
       </footer>
     </template>
