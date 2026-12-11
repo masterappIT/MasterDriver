@@ -12,6 +12,7 @@ on:
     paths-ignore:
       - 'docs/**'
       - '**/*.md'
+      - 'app/**'
   workflow_dispatch:
 
 permissions:

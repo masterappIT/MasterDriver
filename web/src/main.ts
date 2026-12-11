@@ -2,7 +2,7 @@ import { createApp } from 'vue';
 import App from './App.vue';
 import { reportLoad } from './load-report';
 import { startSupportChat } from './masterbox';
-import { initNativeLifecycle, isNativeApp } from './native';
+import { hideNativeSplash, initNativeLifecycle, isNativeApp } from './native';
 import { router } from './router';
 import { reloadOnStaleBuild } from './stale-build';
 import './styles/base.css';
@@ -18,5 +18,8 @@ router.isReady().then(
     reportLoad('ready', router.currentRoute.value.matched);
   },
   // The first page could not be opened: the loading screen offers 重新載入 at once.
-  () => document.documentElement.classList.add('boot-failed'),
+  () => {
+    document.documentElement.classList.add('boot-failed');
+    void hideNativeSplash();
+  },
 );

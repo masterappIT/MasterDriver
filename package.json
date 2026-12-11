@@ -31,6 +31,9 @@
     "dev:web": "npm --workspace web run dev",
     "build:web": "npm --workspace web run build",
     "build:web:app": "npm --workspace web run build:app",
+    "sync:app": "npm run build:web:app && npm --prefix app run sync",
+    "open:ios": "npm --prefix app run open:ios",
+    "open:android": "npm --prefix app run open:android",
     "verify:web": "npm --workspace web run test && npm run build:web"
   },
   "allowScripts": {

@@ -1,0 +1,33 @@
+{
+  "name": "masterdriver-app",
+  "version": "1.0.0",
+  "private": true,
+  "description": "MasterDriver Sijibang (司機幫) Capacitor 7 iOS & Android native shell",
+  "scripts": {
+    "sync": "cap sync",
+    "sync:ios": "cap sync ios",
+    "sync:android": "cap sync android",
+    "copy": "cap copy",
+    "open:ios": "cap open ios",
+    "open:android": "cap open android",
+    "assets": "node scripts/generate-native-assets.mjs"
+  },
+  "dependencies": {
+    "@capacitor-community/media": "^8.0.1",
+    "@capacitor/android": "^7.1.0",
+    "@capacitor/app": "^7.0.0",
+    "@capacitor/core": "^7.1.0",
+    "@capacitor/filesystem": "^7.0.0",
+    "@capacitor/haptics": "^7.0.0",
+    "@capacitor/ios": "^7.1.0",
+    "@capacitor/preferences": "^7.0.0",
+    "@capacitor/push-notifications": "^7.0.0",
+    "@capacitor/share": "^7.0.0",
+    "@capacitor/splash-screen": "^7.0.0",
+    "@capacitor/status-bar": "^7.0.0"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^7.1.0",
+    "typescript": "^5.9.3"
+  }
+}
