@@ -29,7 +29,7 @@ API 在 `http://localhost:3020/api`，健康檢查為 `GET /api/health`（部署
 
 ## 本機登入
 
-簡訊服務商尚未選定。本機有兩種方式取得驗證碼：
+正式環境內地號碼（`+86`）走 Spug 推送助手，國際號碼（`+852`／`+853`）走 253 雲通訊（尚未開通）。本機有兩種方式取得驗證碼：
 
 1. **開發模式登入**（建議）：`npm run dev-login -- --on` 開啟後，所有號碼都用指定碼登入（預設 `000000`，可用 `--code=123456` 更換）。狀態只顯示開關，不顯示驗證碼。規則見 `.github/instructions/phone-login-development-mode.instructions.md`。
 2. **簡訊碼印在日誌**：`.env` 的 `DEV_LOG_OTP=true` 時，未開啟開發模式的簡訊碼會印在 API 日誌。正式環境（`NODE_ENV=production`）一律無效。
@@ -44,7 +44,7 @@ npm run dev:web
 - 網頁在 `http://localhost:5180`（與 `.env` 的 `PUBLIC_BASE_URL` 一致，派單連結和乘客確認連結會打開這裡）。
 - 頁面：`/` 平台首頁（未登入時顯示；登入後轉到 `/app`）、`/legal/terms` 與 `/legal/privacy`（後台「一般設定」的條款內容）、`/p/:code` 名片頁（公開，可預約）、`/b/:code` 乘客的預約連結、`/app/profile-page` 編輯名片頁、`/app/bookings` 與 `/app/bookings/:id` 司機的預約、`/o/:code` 搶單頁、`/c/:confirmCode` 乘客確認頁（不用登入、不放廣告、不顯示出單價）、`/login`、`/app` 首頁、`/app/pool` 接單池（要先有司機資料）、`/app/new` 發單、`/app/orders` 我的單、`/app/orders/:id` 單詳情與分享文字、`/app/me` 我的。
 - 發單頁最上方的「一句話發單」用 `shared/src/quick-order.ts` 解析（時間、起終點、座位、人數、行李、價格、備註；繁簡皆可），只負責填入下方表格，不會直接發出。測試案例取自實際的微信群訊息。
-- 平台首頁的標題、描述與分享圖在瀏覽器裡套用後台「SEO → 首頁」的設定。`index.html` 固定帶 `noindex`，所以**首頁目前不會被搜尋引擎收錄**，不執行腳本的分享預覽（例如微信、WhatsApp 的連結預覽）也讀不到這些設定；要收錄和預覽，需要由伺服器輸出每一頁的標題與摘要，這還沒做。
+- 平台首頁與名片頁的標題、描述與分享圖套用後台「SEO」設定。nginx 依 User-Agent 分流：聊天軟體的連結預覽爬蟲送到 `/api/public/link-preview`，搜尋引擎爬蟲（Googlebot、Baiduspider、bingbot 等）送到 `/api/public/search-page` 直接輸出含內容與 index／noindex 規則的 HTML，後台開放收錄時並提供 `/sitemap.xml`（見 `docs/DECISIONS.md` 2026-10-22）；搶單頁（`/o/`）、乘客確認頁（`/c/`）、拼車（`/r/`、`/s/`）、特價車（`/d/`）、司機端與後台固定 `noindex`。
 - Logo 在後台「一般設定」上傳，存在資料庫（`SiteLogo`），由 `BrandMark` 元件顯示在首頁、登入頁、搶單頁；網址帶版本，換了 Logo 會立即更新。
 - 介面文字只寫繁體；簡體由沿用 Master Travel 的 OpenCC 對照表轉出，只有選用簡體時才下載。+86 帳號預設簡體，可在「我的」切換。
 - 只用系統字型、不依賴 Google 服務；在微信內不顯示「分享到 WhatsApp」（微信會攔截跳轉），改用複製。
@@ -62,8 +62,8 @@ npm run dev:admin
 - 第一個超級管理員用指令建立，畫面只顯示一次一次性密碼，登入後請到「修改密碼」更換。之後的帳號在「後台帳號」頁建立。
 - 後台在 `http://localhost:5181`，開發時把 `/api` 轉到本機 API。
 - 角色：超級管理員（全部）、營運（客服、收費控制、充值、贈送、廣告、SEO、一般設定，可看開發模式登入但不能改）、銷售（只能查看，看不到乘客資料；可以更新潛在客戶的跟進狀態）。
-- 「防濫用設定」頁（`LimitSetting`）：客服的訊息與檔案上限在這裡改，後端每次檢查時讀取（`backend/src/common/limits.ts`），所以改了立即生效。
-- 頁面：總覽、用戶、訂單、潛在客戶、客服、防濫用設定、收費控制、平台服務費、廣告欄位、SEO、一般設定、登入配置、付款通道、簡訊通道、後台帳號、操作紀錄、修改密碼。
+- 「防濫用設定」頁（`LimitSetting`）：簡訊驗證碼、名片頁預約與特價車預約的上限在這裡改，後端每次檢查時讀取（`backend/src/common/limits.ts`），所以改了立即生效。
+- 頁面：總覽、用戶、訂單、潛在客戶、教學連結、防濫用設定、收費控制、平台服務費、廣告欄位、SEO、一般設定、登入配置、付款通道、後台帳號、操作紀錄、修改密碼。
 - 付款通道（Stripe、AlipayHK）與簡訊通道（253 國內、國際）沿用 Master Travel 的服務商；只有超級管理員可以修改、檢查、發送測試簡訊。
 - 簡訊通道的兩個號碼區（國內 +86、國際 +852／+853）各有自己的 253 雲通訊帳號，在後台「簡訊登入」分頁設定；要改由 Spug 推送助手發送的號碼區，在「Spug 推送助手」分頁勾選（存成該號碼區 `SmsChannel.provider`，`backend/src/channels/spug.ts`，2026-10-14）。Spug 走 `/sms/<範本編碼>` 短信驗證碼接口，用它自己的簽名與官方範本，只傳手機號、驗證碼與有效分鐘數；範本編碼加密儲存，`SpugSetting.appName` 已不使用。Spug 的實際發送與港澳號碼尚未用真實帳號實測。
 - 密鑰（Stripe 金鑰、AlipayHK RSA 金鑰、253 密碼）以 AES-256-GCM 加密後存入資料庫，API 永遠不回傳；加密金鑰是 `.env` 的 `DATA_ENCRYPTION_KEY`（本機未設定時使用開發用預設值；正式環境必須由 Secret Manager 提供，更換後已儲存的密鑰會無法讀取）。
@@ -161,7 +161,7 @@ npm run dev:admin
 - 把用長 id 建的舊客戶搬到用戶編號：`npm run masterbox -- --rekey`（伺服器上把 `--sync-all` 換成 `--rekey`）。每位司機先用用戶編號送一次，成功後才刪長 id 那筆，連同對話和檔案，不能復原；每分鐘最多 100 位，可重跑。Webhook 收到的 `customer_id` 先當用戶編號找，找不到再當長 id。
 - 回覆通知（`backend/src/masterbox/masterbox-webhook*.ts`）：`POST /api/support/masterbox-webhook`，正式環境網址 `https://masterdriverapp.masterappinc.com/api/support/masterbox-webhook`，在 MasterBox 只選 `message.created`、`message.read`、只收這把金鑰。用 `MASTERBOX_WEBHOOK_SECRET`（`whsec_`）對原始內容驗簽章（格式同 Stripe，`main.ts` 開了 `rawBody`），5 分鐘以外的拒收；沒設時回 404。同事、API 或系統傳給司機的訊息發「客服回覆了你」（`SUPPORT_REPLY`，一段對話一行，照通知設定），`message.read` 把它標成已讀；司機在訊息之後已讀過的不再發，重送的事件不重複。
 - 正式環境的四個 MasterBox 值放在伺服器的 `/srv/apps/masterdriver/app.env`。
-- 以下是原本自建客服的說明。用戶端不再呼叫這些接口；內置客服已決定放棄，後台客服頁、舊對話與檔案先保留不動。
+- 以下是原本自建客服的後端說明。2026-12-12 已移除用戶端未使用的舊客服死碼（`web/src/pages/SupportPage.vue`、`web/src/support.ts`）以及後台的舊客服頁、未讀輪詢、用戶詳情與訂單詳情的「用客服聯絡」按鈕和防濫用設定的舊客服欄位；資料庫舊紀錄與後端每日過期媒體清理暫保留不動。
 
 - 司機端 `/support`（登入與否都能用）；後台 `/support`。兩邊都每 5 秒讀取新訊息，頁面在背景時暫停。
 - 登入的用戶一人一個對話。訪客第一次送出訊息時才建立對話，後端發一個隨機憑證（只存雜湊），瀏覽器放在 `localStorage` 的 `md-support-guest`，之後每個請求帶 `x-md-support-guest`。

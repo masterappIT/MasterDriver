@@ -3,8 +3,8 @@ import { computed } from 'vue';
 import { useRouter } from 'vue-router';
 
 /**
- * Back from a detail page to where it was opened: the order list with its filters, a user's page
- * with its tab, or 客服. Opened directly (a link, a new tab), it goes to the list it belongs to.
+ * Back from a detail page to where it was opened: the order list with its filters or a user's
+ * page with its tab. Opened directly (a link, a new tab), it goes to the list it belongs to.
  */
 const props = defineProps<{ to: string; label: string }>();
 const router = useRouter();
@@ -14,7 +14,6 @@ const PLACES: [string, string][] = [
   ['/orders', '返回訂單'],
   ['/users/', '返回用戶'],
   ['/users', '返回用戶'],
-  ['/support', '返回客服'],
   ['/leads', '返回潛在客戶'],
   ['/audit', '返回操作紀錄'],
   ['/', '返回總覽'],

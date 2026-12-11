@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue';
-import { useRoute, useRouter } from 'vue-router';
+import { useRoute } from 'vue-router';
 import { api, can } from '../api';
 import BackLink from '../components/BackLink.vue';
 import StatusBadge from '../components/StatusBadge.vue';
@@ -81,7 +81,6 @@ function otherPhones(driver: NonNullable<OrderDetail['driver']>): string {
 }
 
 const route = useRoute();
-const router = useRouter();
 const order = ref<OrderDetail | null>(null);
 const error = ref('');
 const busy = ref(false);
@@ -104,16 +103,6 @@ async function cancelForDispatcher() {
     notify((e as Error).message, true);
   } finally {
     busy.value = false;
-  }
-}
-
-/** 用客服聯絡: opens that person's 客服 conversation, for a dispute or a complaint about this order. */
-async function contact(userId: string) {
-  try {
-    const { id } = await api<{ id: string }>('POST', '/support/conversations', { userId });
-    await router.push(`/support/${id}`);
-  } catch (e) {
-    notify((e as Error).message, true);
   }
 }
 
@@ -188,7 +177,6 @@ onMounted(async () => {
             <dt>出單者</dt>
             <dd>
               <RouterLink :to="`/users/${order.dispatcher.id}`">{{ order.dispatcher.name ?? '未填姓名' }}（{{ order.dispatcher.phone }}）</RouterLink>
-              <button v-if="can.write()" class="order-detail__contact" type="button" @click="contact(order.dispatcher.id)">用客服聯絡</button>
             </dd>
           </div>
           <div v-if="order.driverDeleted" class="facts__wide">
@@ -199,7 +187,6 @@ onMounted(async () => {
             <dt>接單司機</dt>
             <dd>
               <RouterLink :to="`/users/${order.driver.id}`">{{ order.driver.name ?? '未填姓名' }}（{{ order.driver.phone }}）</RouterLink>
-              <button v-if="can.write()" class="order-detail__contact" type="button" @click="contact(order.driver.id)">用客服聯絡</button>
               <span class="muted">
                 {{ [order.driver.profile?.hkPlate, order.driver.profile?.macauPlate, order.driver.profile?.mainlandPlate].filter(Boolean).join(' / ') }}
               </span>
@@ -287,21 +274,6 @@ onMounted(async () => {
   align-items: stretch;
 }
 
-.order-detail__contact {
-  margin-left: var(--space-sm);
-  padding: 1px 8px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-pill);
-  color: var(--color-label);
-  background: var(--color-surface);
-  font-size: var(--font-caption);
-  font-weight: 600;
-  vertical-align: 1px;
-}
-.order-detail__contact:hover {
-  border-color: var(--color-primary);
-  color: var(--color-primary);
-}
 .order-detail__tags {
   display: flex;
   flex-wrap: wrap;

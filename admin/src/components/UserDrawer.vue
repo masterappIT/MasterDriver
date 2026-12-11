@@ -242,16 +242,6 @@ async function restore() {
   await run(() => api('POST', `${base.value}/restore`), '帳號已恢復');
 }
 
-/** 主動聯繫: opens this user's 客服 conversation, creating it when there is none. */
-async function contact() {
-  try {
-    const { id } = await api<{ id: string }>('POST', '/support/conversations', { userId: props.userId });
-    await router.push(`/support/${id}`);
-  } catch (e) {
-    notify((e as Error).message, true);
-  }
-}
-
 // ---- 點數: a top-up or an adjustment, asked once more before it is made.
 
 const crediting = ref(false);
@@ -542,7 +532,6 @@ onBeforeUnmount(() => {
         <div class="mt-drawer-status">
           <span class="mt-status" :class="user.suspendedAt ? 'cancelled' : 'completed'">{{ user.suspendedAt ? '已停用' : '使用中' }}</span>
           <template v-if="can.write()">
-            <button type="button" class="mt-button secondary" @click="contact">用客服聯絡</button>
             <button v-if="user.suspendedAt" type="button" class="mt-button restore" @click="restore">恢復用戶</button>
             <button v-else type="button" class="mt-button danger-outline" @click="suspend">停用用戶</button>
           </template>

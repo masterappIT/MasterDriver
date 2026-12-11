@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { can } from '../api';
+import { api, ApiError, can, session } from '../api';
 import { dateTime } from '../format';
 
 /**
@@ -217,8 +217,22 @@ async function connect() {
   controller = new AbortController();
   const signal = controller.signal;
   let opened = false;
+  let authFailed = false;
   try {
     const response = await fetch('/api/admin/observability/stream', { credentials: 'same-origin', headers: { 'x-md-admin': '1', accept: 'text/event-stream' }, signal });
+    if (response.status === 401) {
+      authFailed = true;
+      stopped = true;
+      session.admin = null;
+      return;
+    }
+    if (response.status === 403) {
+      authFailed = true;
+      stopped = true;
+      connected.value = false;
+      error.value = '你的角色沒有這個權限';
+      return;
+    }
     if (!response.ok || !response.body) throw new Error(`stream ${response.status}`);
     opened = true;
     connected.value = true;
@@ -250,7 +264,7 @@ async function connect() {
   } catch {
     if (signal.aborted) return;
   }
-  if (stopped) return;
+  if (stopped || authFailed) return;
   // The server ends each stream after a while: reconnect at once. One that failed waits a little.
   if (opened) {
     void connect();
@@ -271,11 +285,14 @@ let identityTimer: ReturnType<typeof setInterval> | undefined;
 async function loadIdentities() {
   identityLoading.value = true;
   try {
-    const response = await fetch('/api/admin/observability/presence-identities', { credentials: 'same-origin', headers: { 'x-md-admin': '1' } });
-    if (!response.ok) throw new Error(String(response.status));
-    identities.value = ((await response.json()) as { users: Identity[] }).users;
+    identities.value = (await api<{ users: Identity[] }>('GET', '/observability/presence-identities')).users;
     identityError.value = '';
-  } catch {
+  } catch (e) {
+    if (e instanceof ApiError && (e.status === 401 || e.status === 403)) {
+      clearInterval(identityTimer);
+      identityTimer = undefined;
+      if (e.status === 401) return;
+    }
     identityError.value = '用戶明細暫時無法載入';
   } finally {
     identityLoading.value = false;

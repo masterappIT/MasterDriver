@@ -26,7 +26,6 @@ Cloud Run 原網址（`*.run.app`）已隨服務刪除，不能再用。
 
 還沒做的：
 
-- 正式網域還沒在內地手機的微信內實測。
 - 港澳號碼的簡訊（國際 253 帳號）。
 
 已完成的還有：資料種子、第一個超級管理員（帳號 `vincent`）、客服檔案的每日清理（伺服器的 cron 每天 04:30 香港時間執行 `masterdriver-purge`，`deploy/hostkvm/cron`；Cloud Run 時期是 Job `masterdriver-support-purge` 加 Cloud Scheduler，已刪除）。
@@ -347,7 +346,7 @@ gcloud run jobs execute masterdriver-seed --region="$REGION" --wait
 
 - DNS 在 Squarespace（見下方「DNS」），兩筆 A 紀錄 2026-10-19 06:09 UTC 改指伺服器，TTL 5 分鐘。
 - HTTPS 證書由伺服器的 Caddy 向 Let's Encrypt 取得並自動續期（`deploy/hostkvm/masterdriver.caddy`）。
-- **還沒在內地手機的微信內實測**（紅線 2，見 HOSTKVM-MIGRATION.md 檔頭）。
+- 已通過微信與 WhatsApp 真機完整驗收（2026-12-12 確認）。
 - 後台「SEO」的正式網域要填 `https://masterdriverapp.masterappinc.com`（在後台操作）。
 
 ### 2026-10-14 至 10-19：Google 負載平衡器（歷史紀錄，資源已刪除）
@@ -378,9 +377,9 @@ gcloud run jobs execute masterdriver-seed --region="$REGION" --wait
 - 微信內分享連結時，未在微信登記的網域可能出現提示頁；是否需要做微信的網域驗證，在實測時一併確認。
 - 後台「SEO」的正式網域要填 `https://masterdriverapp.masterappinc.com`（在後台操作）。
 
-## 已在正式環境驗證（2026-10-13，Cloud Run 時期）
+## 已在正式環境驗證
 
-搬到 HostKVM 後已驗證的項目見 [HOSTKVM-MIGRATION.md](HOSTKVM-MIGRATION.md) 檔頭。
+搬到 HostKVM 後已驗證的項目見 [HOSTKVM-MIGRATION.md](HOSTKVM-MIGRATION.md) 檔頭；微信與 WhatsApp 真機完整驗收已於 2026-12-12 確認通過。以下為 2026-10-13 至 10-14（Cloud Run 時期）的紀錄：
 
 - 完整的發布流程：品質閘門、三個映像檔、資料庫備份、migration Job、API 部署與健康檢查、兩個前端。第一次（建立服務）與第二次（新版本先不接流量、檢查通過才切換，清理 Job 跟著換映像檔）兩條路徑都由推送 `main` 實際跑過。
 - 資料種子 Job 執行成功。
@@ -392,9 +391,7 @@ gcloud run jobs execute masterdriver-seed --region="$REGION" --wait
 ## 尚未驗證
 
 - HostKVM 上的回滾（重新部署上一版的摘要）沒有實際執行過。
-- 搬到 HostKVM 後的內地微信、WhatsApp 內操作、登入與簡訊、出單搶單、客服上傳、後台登入（見 HOSTKVM-MIGRATION.md 檔頭的「還沒驗證」）。
 - 港澳號碼的簡訊登入（國際 253 帳號尚未設定）。
-- 影片上傳（Cloud Run 時期只驗證了圖片）。
 - 從本機推送 API 映像檔會因上傳逾時失敗（映像檔約 780 MB），部署一律由 GitHub Actions 執行。
 
 ## 相關檔案

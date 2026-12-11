@@ -1,10 +1,9 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { api, can, ROLE_LABEL, session, type AdminRole } from './api';
+import { api, ROLE_LABEL, session, type AdminRole } from './api';
 import FeedbackLayer from './components/FeedbackLayer.vue';
 import { COPYRIGHT } from './copyright';
-import { supportUnread, watchSupportUnread } from './support-unread';
 
 const route = useRoute();
 const router = useRouter();
@@ -27,7 +26,6 @@ const NAV: (NavLink | NavGroup)[] = [
   {
     label: '日常',
     items: [
-      { to: '/support', label: '客服', roles: WRITE },
       { to: '/orders', label: '訂單' },
       { to: '/users', label: '用戶' },
     ],
@@ -84,9 +82,12 @@ const section = computed(() => {
 });
 
 watch(
-  () => can.write(),
-  (on) => watchSupportUnread(on),
-  { immediate: true },
+  () => session.admin,
+  (admin) => {
+    if (session.checked && !admin && !route.meta.public) {
+      void router.replace({ path: '/login', query: { next: route.fullPath } });
+    }
+  },
 );
 
 const mobileNavOpen = ref(false);
@@ -120,7 +121,6 @@ async function logout() {
         @click="mobileNavOpen = !mobileNavOpen"
       >
         <span aria-hidden="true"></span>
-        <i v-if="supportUnread.count && !mobileNavOpen" class="admin-shell__toggle-dot" aria-hidden="true"></i>
       </button>
       <nav id="admin-navigation" class="admin-shell__nav">
         <template v-for="entry in nav" :key="entry.label">
@@ -129,9 +129,6 @@ async function logout() {
             <div class="admin-shell__group-items">
               <RouterLink v-for="item in entry.items" :key="item.to" :to="item.to" :class="{ active: isActive(item.to) }">
                 {{ item.label }}
-                <span v-if="item.to === '/support' && supportUnread.count" class="admin-shell__badge" :aria-label="`${supportUnread.count} 個未讀`">
-                  {{ supportUnread.count }}
-                </span>
               </RouterLink>
             </div>
           </div>
@@ -151,11 +148,11 @@ async function logout() {
     </aside>
     <main class="admin-shell__main">
       <span v-if="!route.meta.detail" class="eyebrow admin-shell__eyebrow">{{ section }}</span>
-      <!-- 客服 keeps its inbox while switching conversations; a list keeps itself while its filters change in the address. -->
-      <RouterView :key="route.path.startsWith('/support') ? '/support' : route.path" />
+      <!-- A list keeps itself while its filters change in the address. -->
+      <RouterView :key="route.path" />
     </main>
   </div>
-  <template v-else>
+  <template v-else-if="route.meta.public">
     <RouterView />
     <!-- Only the sign-in page carries the copyright line; the pages behind it are staff tools. -->
     <footer class="admin-shell__copyright">{{ COPYRIGHT }}</footer>
@@ -274,19 +271,6 @@ async function logout() {
   gap: 8px;
 }
 
-/* How many 客服 conversations have a message nobody has opened yet. */
-.admin-shell__badge {
-  min-width: 20px;
-  padding: 1px 6px;
-  border-radius: var(--radius-pill);
-  color: #fff;
-  background: var(--color-danger);
-  font-size: 11px;
-  font-weight: 700;
-  line-height: 18px;
-  text-align: center;
-}
-
 .admin-shell__mobile-only {
   display: none !important;
 }
@@ -395,18 +379,6 @@ async function logout() {
     color: #fff;
     background: linear-gradient(145deg, #2a78df, #1769d5);
     box-shadow: 0 0 0 3px rgb(42 120 223 / 24%), 0 5px 12px rgb(7 25 52 / 26%);
-  }
-
-  /* 客服 has something unread, while the menu is folded away. */
-  .admin-shell__toggle-dot {
-    position: absolute;
-    top: -3px;
-    right: -3px;
-    width: 10px;
-    height: 10px;
-    border: 2px solid #fff;
-    border-radius: 50%;
-    background: var(--color-danger);
   }
 
   /* Three bars drawn with one span. */

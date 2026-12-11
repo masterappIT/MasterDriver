@@ -4,8 +4,8 @@
 > - 05:43 `DEPLOY_ENABLED` 改為 `false`。05:56 舊 API（Cloud Run）改為只接受內部流量，停止寫入（Cloud SQL 不支援整個執行個體設成唯讀，所以只能停 API）。停機約 13 分鐘。
 > - 用 `gcloud sql export sql` 匯出（不需要資料庫密碼），`masterdriver-import-database` 匯入；bucket 的 14 個檔案用 `masterdriver-import-media` 複製。映像是 b401f35 由 workflow 建置的摘要；migration 沒有待執行的。
 > - 06:09 兩筆 A 紀錄改指 `45.134.82.239`（TTL 5 分鐘），Caddy 取得 Let's Encrypt 證書。Google、Cloudflare、阿里 DNS 都已解析到新 IP。
-> - 已驗證：兩個網域的 HTTPS 與 `/api/health/ready`、名片頁連結預覽與分享圖、`robots.txt`、站內通知未登入回 401、API 能連外網、用戶真實 IP 經 Caddy 與 nginx 傳到 API、備份上傳與恢復測試（46 個表、14 個檔案全部找得到）。
-> - **還沒驗證**：內地手機在微信內打開（紅線 2）、WhatsApp 內操作、登入與簡訊、出單搶單、客服上傳、後台登入（第 7 節）。
+> - 已驗證：兩個網域的 HTTPS 與 `/api/health/ready`、名片頁連結預覽與分享圖、`robots.txt`、站內通知未登入回 401、API 能連外網、用戶真實 IP 經 Caddy 與 nginx 傳到 API、備份上傳與恢復測試（46 個表、14 個檔案全部找得到）；微信與 WhatsApp 真機完整驗收已於 2026-12-12 確認通過。
+> - **還沒開通**：港澳號碼（`+852`／`+853`）的國際 253 簡訊帳號。
 > - `deploy-production.yml` 已改為經 SSH 叫伺服器做備份、API、前端三步（5.1），伺服器的 host key 寫死在 workflow；其餘步驟不變，最後多一步檢查公開網址的 `/api/health/ready`。部署帳號的限制已在伺服器上測過（只能執行 `masterdriver-deploy`、格式不對的參數一律拒絕、不能用 Docker）。2026-10-19 06:23 第一次由 workflow 發布（9d0cc4a，手動執行）成功：GitHub 的金鑰與 host key 連得上，部署前備份、migration、API 與前端都由 a 槽切到 b 槽，公開網址正常；`DEPLOY_ENABLED` 已改回 `true`，之後推送 `main` 就部署到伺服器。
 > - **Google Cloud 已提前清理**（2026-10-19 14:24–14:35 UTC，使用者決定，原定穩定兩週後）：Cloud Run、Jobs、Scheduler、負載平衡器、固定 IP `34.144.204.172`、Cloud SQL 都已刪除，詳見第 6 步。**不能再退回 GCP**；原本「A 紀錄改回 `34.144.204.172`、Cloud Run API 改回 `--ingress all`」的回退方法已失效。要用切換前的舊資料，只能從第 6 步的最後匯出恢復到伺服器。
 > - **備份只有一套**（2026-10-21 香港時間起，使用者同意）：Master Driver 的資料庫和檔案只由本倉庫的 `masterdriver-backup` 備份，MasterApp-infra 不再重複備份 `master_driver`，見 3.1。2026-10-20 20:07 UTC 恢復測試通過。
@@ -107,7 +107,7 @@ workflow 在切換時才改，因為改了之後推送 `main` 就不再部署 Cl
 - `masterdriver.caddy`：兩個網域的 Caddy 設定；`caddy-site.sh` 填入網域、寫到伺服器的 Caddy 網站設定目錄，驗證通過才 reload，失敗就放回原本的設定。兩個網站都 `import access_log`（共用 Caddyfile 的請求記錄，寫到 Caddy 的 `/data/access.log`，每份 50 MB、保留 5 份）。
   - 2026-10-20 上線（`af616ec`）：用 `6495808` 的本目錄重跑 `setup.sh`（不帶參數，只有這個模板和伺服器上的不同），再執行 `masterdriver-caddy-site "masterdriverapp.masterappinc.com" "masterdriveradmin.masterappinc.com"`，validate 和 reload 都成功。由「主機使用情況檢查」session 在伺服器上執行。
   - 網址裏的代碼在記錄裏改為 `REDACTED`，網址本身和 `Referer` 標頭都遮蔽（MasterApp-infra `fd0dac6`、`396ff72`）：`/c/`、`/b/`、`/o/`、`/p/`，`/api/c/`、`/api/o/`、`/api/public/profiles/`、`/api/public/bookings/`、`/api/public/link-preview/{card,square}/{p,o,c}/`，以及參數 `path`、`next`。用測試網址確認過記錄裏找不到原值。
-  - 新增帶代碼的網址時，要通知 MasterApp-infra 擴充 `stack/Caddyfile` 的這條規則，否則代碼會寫進記錄。
+  - 新增帶代碼的網址時，要通知 MasterApp-infra 擴充 `stack/Caddyfile` 的這條規則，否則代碼會寫進記錄。2026-10-20 之後新增的拼車 `/r/`、乘客報位憑證 `/s/` 與特價車 `/d/`（以及 `/api/public/carpools/`、`/api/public/carpool-seats/`、`/api/s/`、`/api/public/deals/`、`/api/public/link-preview/{card,square}/{r,d}/`）需確認已在 `stack/Caddyfile` 補上遮蔽。
 - `setup.sh`：首次安裝，可以重跑。建立資料庫帳號與資料庫、`app.env`、檔案目錄、部署帳號、cron，並把下列腳本裝成 `masterdriver-*` 指令。
 - `deploy.sh`：部署腳本（5.2）；`forced-command.sh`：部署帳號只能執行它。
 - `backup.sh`：每日備份（3.1）；`restore-test.sh`：恢復測試；`purge.sh`：每日清除過期客服檔案。

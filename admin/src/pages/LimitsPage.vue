@@ -4,10 +4,6 @@ import { api } from '../api';
 import { dateTime } from '../format';
 
 interface Limits {
-  supportGuestMediaPerDay: number;
-  supportUserMediaPerDay: number;
-  supportMessagesPerMinute: number;
-  supportGuestConversationsPerIpPerDay: number;
   bookingPerIpPerDay: number;
   bookingPerPagePerDay: number;
   dealBookingPerPhonePerDay: number;
@@ -89,42 +85,7 @@ const OTP_FIELDS: Field[] = [
   },
 ];
 
-const FIELDS: Field[] = [
-  {
-    key: 'supportMessagesPerMinute',
-    label: '每個對話每分鐘最多幾則訊息',
-    hint: '用戶和訪客都適用；客服人員的回覆不受限。',
-    min: 1,
-    max: 120,
-  },
-  {
-    key: 'supportUserMediaPerDay',
-    label: '用戶每天最多傳幾個圖片或影片',
-    hint: '以 24 小時計。填 0 表示用戶只能傳文字。',
-    min: 0,
-    max: 500,
-  },
-  {
-    key: 'supportGuestMediaPerDay',
-    label: '訪客每天最多傳幾張圖片',
-    hint: '訪客不能傳影片。填 0 表示訪客只能傳文字。',
-    min: 0,
-    max: 200,
-  },
-  {
-    key: 'supportGuestConversationsPerIpPerDay',
-    label: '同一個 IP 每天最多開幾個訪客對話',
-    hint: '填 0 表示未登入的人不能開始新的客服對話（已有的訪客對話不受影響）。',
-    min: 0,
-    max: 100,
-  },
-];
-
 const form = reactive({
-  supportGuestMediaPerDay: 0,
-  supportUserMediaPerDay: 0,
-  supportMessagesPerMinute: 1,
-  supportGuestConversationsPerIpPerDay: 0,
   bookingPerIpPerDay: 0,
   bookingPerPagePerDay: 0,
   dealBookingPerPhonePerDay: 0,
@@ -139,7 +100,7 @@ const error = ref('');
 const message = ref('');
 
 function fill(limits: Limits) {
-  for (const field of [...OTP_FIELDS, ...FIELDS, ...BOOKING_FIELDS, ...DEAL_FIELDS]) form[field.key] = limits[field.key];
+  for (const field of [...OTP_FIELDS, ...BOOKING_FIELDS, ...DEAL_FIELDS]) form[field.key] = limits[field.key];
   meta.value = { updatedAt: limits.updatedAt, updatedBy: limits.updatedBy };
 }
 
@@ -184,14 +145,6 @@ onMounted(async () => {
         </label>
       </div>
       <p class="hint">簡訊按則收費，這三項用來防止被刷。開發模式登入時同樣適用。</p>
-      <h2 class="limits__heading">客服</h2>
-      <div class="limits__fields">
-        <label v-for="field in FIELDS" :key="field.key" class="field">
-          {{ field.label }}
-          <input v-model.number="form[field.key]" class="input" type="number" :min="field.min" :max="field.max" step="1" required />
-          <span class="hint">{{ field.hint }}（可填 {{ field.min }} 到 {{ field.max }}）</span>
-        </label>
-      </div>
       <h2 class="limits__heading">名片頁預約</h2>
       <div class="limits__fields">
         <label v-for="field in BOOKING_FIELDS" :key="field.key" class="field">
@@ -213,8 +166,6 @@ onMounted(async () => {
         <span v-if="meta?.updatedBy" class="hint">最後修改：{{ dateTime(meta.updatedAt) }}　{{ meta.updatedBy }}</span>
       </div>
     </form>
-
-    <p class="hint">圖片與影片的大小上限（5 MB、25 MB）和保留天數（180 天）不在這裡設定：它們受雲端服務的限制，更改需要一併調整程式與儲存空間。</p>
   </div>
 </template>
 

@@ -12,8 +12,6 @@ interface Dashboard {
   creditsOutstanding: number;
   serviceFee: { enabled: boolean; fee: { amount: number; currency: string } };
   developmentLoginEnabled: boolean;
-  supportWaiting: number;
-  supportUnread: number;
   money: { unpaidCompleted: number; unsettledCompleted: number };
   bookings: { thisWeek: number; pending: number };
   freePeriods: { name: string; endsAt: string | null }[];
@@ -52,18 +50,10 @@ onMounted(load);
   <p v-if="loading && !data" class="card muted">載入中…</p>
   <template v-if="data">
     <!-- What an operator has to act on, and nothing else, comes first. -->
-    <section v-if="can.write()" class="card dashboard__todo">
+    <section v-if="can.write() && data.developmentLoginEnabled" class="card dashboard__todo">
       <h2>需要處理</h2>
       <ul class="dashboard__todo-list">
-        <li :class="{ 'dashboard__todo--due': data.supportUnread > 0 }">
-          <span>客服待回覆</span>
-          <strong>{{ data.supportWaiting }}</strong>
-          <span class="muted">
-            {{ data.supportWaiting === 0 ? '目前沒有' : data.supportUnread > 0 ? `其中 ${data.supportUnread} 個有未讀訊息` : '都已讀過，等回覆或按「不用回覆」' }}
-          </span>
-          <RouterLink to="/support">{{ data.supportWaiting > 0 ? '去回覆' : '打開客服' }}</RouterLink>
-        </li>
-        <li v-if="data.developmentLoginEnabled" class="dashboard__todo--warning">
+        <li class="dashboard__todo--warning">
           <span>開發模式登入</span>
           <strong>開啟中</strong>
           <span class="muted">所有號碼都可用指定碼登入，不發簡訊；正式上線前要關閉</span>
@@ -189,10 +179,6 @@ onMounted(load);
 .dashboard__todo-list a {
   font-weight: 700;
   white-space: nowrap;
-}
-
-.dashboard__todo--due strong {
-  color: var(--color-danger);
 }
 
 .dashboard__todo--warning strong {
