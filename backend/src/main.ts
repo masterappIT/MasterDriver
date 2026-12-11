@@ -21,6 +21,17 @@ async function bootstrap() {
   // Cloud Run sits behind Google's front end; trust it for the client IP used in rate limits.
   app.set('trust proxy', true);
   app.disable('x-powered-by');
+  // Strict allowlist for Capacitor native App origins (capacitor://localhost, https://localhost).
+  const allowedOrigins = new Set(config.corsOrigins);
+  app.enableCors({
+    origin(origin, callback) {
+      callback(null, !origin || allowedOrigins.has(origin));
+    },
+    credentials: true,
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-MD-Client'],
+    maxAge: 86_400,
+  });
   app.use(noStoreByDefault);
   // 數據流監控 counts every request when its answer has gone out.
   const { ObservabilityService } = await import('./observability/observability.service');

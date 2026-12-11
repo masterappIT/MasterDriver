@@ -12,12 +12,22 @@ import OtpWaitTable, { type RouteWait } from '../components/OtpWaitTable.vue';
  * through it). Each tab is one card that saves as a whole.
  */
 
-type Tab = 'development' | 'sms' | 'spug';
+type Tab = 'development' | 'review' | 'sms' | 'spug';
+type CountryCode = '+852' | '+86' | '+853';
 type Route = 'DOMESTIC' | 'INTERNATIONAL';
 type Provider = 'SMS253' | 'SPUG';
 
 interface DevelopmentStatus {
   enabled: boolean;
+  updatedAt: string;
+  updatedBy: string | null;
+}
+
+interface AppReviewStatus {
+  enabled: boolean;
+  countryCode: CountryCode;
+  phone: string;
+  expiresAt: string | null;
   updatedAt: string;
   updatedBy: string | null;
 }
@@ -71,7 +81,7 @@ const SENT_STATUS: Record<string, string> = { sent: '已送出', rejected: '被�
 
 const route = useRoute();
 const router = useRouter();
-const TABS: Tab[] = ['development', 'sms', 'spug'];
+const TABS: Tab[] = ['development', 'review', 'sms', 'spug'];
 const tab = ref<Tab>(TABS.includes(route.query.tab as Tab) ? (route.query.tab as Tab) : 'development');
 watch(tab, (value) => void router.replace({ query: { ...route.query, tab: value } }));
 
@@ -115,6 +125,50 @@ async function saveDevelopment() {
     devError.value = (e as Error).message;
   } finally {
     devSaving.value = false;
+  }
+}
+
+// ------------------------------------------------------------ 商店審核測試號碼
+
+const appReview = ref<AppReviewStatus | null>(null);
+const reviewForm = reactive({ enabled: false, countryCode: '+86' as CountryCode, phone: '', code: '' });
+const reviewDirty = ref(false);
+const reviewSaving = ref(false);
+const reviewError = ref('');
+const reviewSaved = ref('');
+const reviewCodeValid = computed(() => reviewForm.code === '' || /^\d{6}$/.test(reviewForm.code));
+
+function fillAppReview(status: AppReviewStatus) {
+  appReview.value = status;
+  reviewForm.enabled = status.enabled;
+  reviewForm.countryCode = status.countryCode || '+86';
+  reviewForm.phone = status.phone;
+  reviewForm.code = '';
+  reviewDirty.value = false;
+}
+
+function changeAppReview() {
+  reviewDirty.value = true;
+  reviewSaved.value = '';
+}
+
+async function saveAppReview() {
+  if (!appReview.value || !reviewDirty.value || !reviewCodeValid.value) return;
+  reviewSaving.value = true;
+  reviewError.value = '';
+  try {
+    const body: { enabled?: boolean; countryCode?: CountryCode; phone?: string; code?: string } = {
+      countryCode: reviewForm.countryCode,
+      phone: reviewForm.phone.trim(),
+      enabled: reviewForm.enabled,
+    };
+    if (reviewForm.code) body.code = reviewForm.code;
+    fillAppReview(await api<AppReviewStatus>('POST', '/settings/app-review-login', body));
+    reviewSaved.value = `已保存 ${new Date().toLocaleTimeString('zh-HK', { hour12: false })}`;
+  } catch (e) {
+    reviewError.value = (e as Error).message;
+  } finally {
+    reviewSaving.value = false;
   }
 }
 
@@ -378,12 +432,14 @@ async function sendSpugTest() {
 
 onMounted(async () => {
   try {
-    const [status, list, spugSetting] = await Promise.all([
+    const [status, reviewStatus, list, spugSetting] = await Promise.all([
       api<DevelopmentStatus>('GET', '/settings/phone-login-development'),
+      api<AppReviewStatus>('GET', '/settings/app-review-login'),
       api<Channel[]>('GET', '/sms-channels'),
       api<Spug>('GET', '/sms-spug'),
     ]);
     fillDevelopment(status);
+    fillAppReview(reviewStatus);
     fillChannels(list);
     fillSpug(spugSetting);
     fillSpugUse();
@@ -413,6 +469,7 @@ onMounted(async () => {
 
     <div class="login-settings-tabs" role="tablist" aria-label="登入配置分類">
       <button type="button" role="tab" :aria-selected="tab === 'development'" :class="{ active: tab === 'development' }" @click="tab = 'development'">開發模式登入</button>
+      <button type="button" role="tab" :aria-selected="tab === 'review'" :class="{ active: tab === 'review' }" @click="tab = 'review'">商店審核測試號碼</button>
       <button type="button" role="tab" :aria-selected="tab === 'sms'" :class="{ active: tab === 'sms' }" @click="tab = 'sms'">簡訊登入</button>
       <button type="button" role="tab" :aria-selected="tab === 'spug'" :class="{ active: tab === 'spug' }" @click="tab = 'spug'">Spug 推送助手</button>
     </div>
@@ -464,6 +521,77 @@ onMounted(async () => {
           <p v-else class="phone-login-development-feedback">最後修改：{{ dateTime(development.updatedAt) }}　{{ development.updatedBy ?? '' }}</p>
           <button type="button" class="login-method-save" :disabled="!can.superAdmin() || !devDirty || devSaving || !codeValid" @click="saveDevelopment">
             {{ devSaving ? '保存中' : '保存開發模式設定' }}
+          </button>
+        </div>
+      </template>
+    </section>
+
+    <!-- 商店審核測試號碼: isolated single-number bypass for Apple App Store / Google Play review -->
+    <section v-show="tab === 'review'" class="phone-login-development-settings login-settings-card" aria-labelledby="review-title">
+      <div class="login-settings-card-header">
+        <div>
+          <h3 id="review-title">商店審核測試號碼</h3>
+          <p>專供 Apple App Store 與 Google Play 提審員登入測試。開啟時<strong>只有這 1 個號碼</strong>不發簡訊並接受指定驗證碼，其他所有真實司機照常收發簡訊。</p>
+        </div>
+        <span class="login-method-count">單一號碼</span>
+      </div>
+      <p v-if="!appReview && !pageError" class="phone-login-development-feedback">載入中</p>
+      <template v-if="appReview">
+        <div class="phone-login-development-grid">
+          <label class="phone-login-development-toggle">
+            <span>
+              <strong>啟用審核測試號碼</strong>
+              <small>審核通過後可隨時關閉；完全獨立於「開發模式登入」</small>
+              <em :class="appReview.enabled ? 'is-enabled' : 'is-disabled'">{{ appReview.enabled ? '目前：開啟' : '目前：關閉' }}</em>
+            </span>
+            <input v-model="reviewForm.enabled" type="checkbox" :disabled="!can.superAdmin() || reviewSaving" @change="changeAppReview" />
+          </label>
+          <label class="phone-login-development-code">
+            <span>審核測試手機號碼</span>
+            <div style="display: flex; gap: 8px">
+              <select v-model="reviewForm.countryCode" :disabled="!can.superAdmin() || reviewSaving" style="width: 110px" @change="changeAppReview">
+                <option value="+86">+86 內地</option>
+                <option value="+852">+852 香港</option>
+                <option value="+853">+853 澳門</option>
+              </select>
+              <input
+                v-model="reviewForm.phone"
+                type="tel"
+                inputmode="numeric"
+                autocomplete="off"
+                placeholder="輸入單一審核測試號碼"
+                :disabled="!can.superAdmin() || reviewSaving"
+                style="flex: 1"
+                @input="changeAppReview"
+              />
+            </div>
+          </label>
+          <label class="phone-login-development-code">
+            <span>審核指定驗證碼</span>
+            <input
+              v-model="reviewForm.code"
+              type="password"
+              inputmode="numeric"
+              maxlength="6"
+              autocomplete="off"
+              placeholder="輸入新的 6 位驗證碼；留空表示不變"
+              :disabled="!can.superAdmin() || reviewSaving"
+              @input="changeAppReview"
+            />
+          </label>
+        </div>
+        <ul class="phone-login-development-rules">
+          <li>若港澳簡訊尚未開通，登入頁會鎖定未開通地區，請填寫已開通地區的號碼（如 +86 測試號碼，不需實體 SIM 卡）。</li>
+          <li>指定碼只存雜湊且永不回傳；申請頻率、10 分鐘有效期與 5 次錯誤上限照常生效。</li>
+        </ul>
+        <div class="phone-login-development-actions">
+          <p v-if="reviewError" class="phone-login-development-feedback error">{{ reviewError }}</p>
+          <p v-else-if="!reviewCodeValid" class="phone-login-development-feedback error">指定驗證碼要是 6 位數字</p>
+          <p v-else-if="reviewSaved" class="phone-login-development-feedback success">{{ reviewSaved }}</p>
+          <p v-else-if="reviewDirty" class="phone-login-development-feedback">有未保存的修改</p>
+          <p v-else class="phone-login-development-feedback">最後修改：{{ dateTime(appReview.updatedAt) }}　{{ appReview.updatedBy ?? '' }}</p>
+          <button type="button" class="login-method-save" :disabled="!can.superAdmin() || !reviewDirty || reviewSaving || !reviewCodeValid" @click="saveAppReview">
+            {{ reviewSaving ? '保存中' : '保存審核測試號碼' }}
           </button>
         </div>
       </template>

@@ -1,4 +1,4 @@
-import { HttpStatus, Inject, Injectable } from '@nestjs/common';
+import { HttpStatus, Inject, Injectable, Optional } from '@nestjs/common';
 import type {
   AdminCreditChange,
   AdminReason,
@@ -12,6 +12,7 @@ import type {
   AdminUserQuery,
 } from '@masterdriver/shared';
 import type { Prisma } from '../../generated/prisma';
+import { AccountDeletionService } from '../auth/account-deletion.service';
 import { CommissionService, COMMISSION_EXEMPT_FEATURE } from '../billing/commission.service';
 import { CreditsService } from '../billing/credits.service';
 import { apiError } from '../common/errors';
@@ -55,6 +56,7 @@ export class AdminDataService {
     @Inject(GroupInvitesService) private readonly groupInvites: GroupInvitesService,
     @Inject(MEDIA_STORAGE) private readonly storage: MediaStorage,
     @Inject(MasterBoxCustomers) private readonly masterbox: MasterBoxCustomers,
+    @Optional() @Inject(AccountDeletionService) private readonly accountDeletion?: AccountDeletionService,
   ) {}
 
   // -------------------------------------------------------------- dashboard
@@ -368,6 +370,7 @@ export class AdminDataService {
     await this.prisma.$transaction(async (tx) => {
       await tx.user.update({ where: { id }, data: { suspendedAt: now, suspendedReason: input.reason } });
       await tx.session.updateMany({ where: { userId: id, revokedAt: null }, data: { revokedAt: now } });
+      await tx.devicePushToken.deleteMany({ where: { userId: id } });
       await this.audit.log({ adminId: admin.id, action: 'user.suspend', targetType: 'user', targetId: id, detail: { reason: input.reason }, ip }, tx);
     });
     return this.getUser(id, now);
@@ -386,9 +389,11 @@ export class AdminDataService {
    * the user has and has not finished). Those are dealt with first, for example 代為取消.
    */
   async userDeletion(id: string) {
-    const user = await this.prisma.user.findUnique({ where: { id }, select: { id: true } });
-    if (!user) throw apiError(HttpStatus.NOT_FOUND, 'USER_NOT_FOUND', 'User not found');
-    return this.deletionOf(this.prisma, id);
+    return this.deleter().preview(id);
+  }
+
+  private deleter() {
+    return this.accountDeletion ?? new AccountDeletionService(this.prisma, this.storage, this.masterbox);
   }
 
   /**
@@ -402,129 +407,21 @@ export class AdminDataService {
    * many orders, nothing else of the user.
    */
   async deleteUser(id: string, input: AdminReason, admin: AdminUser, ip?: string) {
-    const user = await this.prisma.user.findUnique({
-      where: { id },
-      select: {
-        code: true,
-        countryCode: true,
-        phone: true,
-        profile: { select: { name: true } },
-        profilePage: { select: { photos: { select: { storageKey: true } } } },
-        supportConversation: { select: { media: { select: { storageKey: true } } } },
+    return this.deleter().deleteAccount(id, {
+      inTransaction: async (tx, summary) => {
+        await this.audit.log(
+          {
+            adminId: admin.id,
+            action: 'user.delete',
+            targetType: 'user',
+            targetId: id,
+            detail: { ...summary, reason: input.reason },
+            ip,
+          },
+          tx,
+        );
       },
     });
-    if (!user) throw apiError(HttpStatus.NOT_FOUND, 'USER_NOT_FOUND', 'User not found');
-    const before = await this.deletionOf(this.prisma, id);
-    if (before.blocking.length > 0) throw this.activeOrders(before.blocking);
-
-    const files = [...(user.profilePage?.photos ?? []), ...(user.supportConversation?.media ?? [])];
-    for (const file of files) await this.storage.remove(file.storageKey);
-
-    const counts = await this.prisma.$transaction(async (tx) => {
-      // Holds the user row: a claim of theirs still running waits, then fails on the missing user.
-      await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${id} FOR UPDATE`;
-      // Holds their carpools too: a seat being taken waits, as it locks its carpool first.
-      await tx.$queryRaw`SELECT "id" FROM "Carpool" WHERE "driverId" = ${id} AND "status" IN ('OPEN', 'CLOSED') FOR UPDATE`;
-      const now = await this.deletionOf(tx, id);
-      if (now.blocking.length > 0) throw this.activeOrders(now.blocking);
-      const dispatched = (await tx.order.findMany({ where: { dispatcherId: id }, select: { id: true } })).map((order) => order.id);
-      await tx.notification.deleteMany({ where: { orderId: { in: dispatched } } });
-      await tx.orderClaim.deleteMany({ where: { driverId: id } });
-      const kept = await tx.order.updateMany({ where: { claimedById: id, dispatcherId: { not: id } }, data: { claimedById: null } });
-      // A claim that came in after the check moves its order out of this delete; then nothing is deleted.
-      const removed = await tx.order.deleteMany({ where: { id: { in: dispatched }, OR: [{ status: { not: 'ASSIGNED' } }, { claimedById: id }] } });
-      if (removed.count !== dispatched.length) throw this.activeOrders((await this.deletionOf(tx, id)).blocking);
-      await tx.verificationCode.deleteMany({ where: { countryCode: user.countryCode, phone: user.phone } });
-      await tx.smsMessage.deleteMany({ where: { countryCode: user.countryCode, phone: user.phone } });
-      await tx.user.delete({ where: { id } });
-      const detail = {
-        phone: `${user.countryCode} ${user.phone}`,
-        name: user.profile?.name ?? null,
-        dispatchedOrders: removed.count,
-        claimedOrdersKept: kept.count,
-        reason: input.reason,
-      };
-      await this.audit.log({ adminId: admin.id, action: 'user.delete', targetType: 'user', targetId: id, detail, ip }, tx);
-      return { dispatchedOrders: removed.count, claimedOrdersKept: kept.count };
-    }, { timeout: 30_000 });
-    // 客服: their MasterBox customer, conversations and files go too (2026-11-20). Gone here whatever MasterBox
-    // answers; a failure is logged (MasterBoxCustomers) and said in the answer, for staff to delete it there.
-    const masterbox = await this.masterbox.remove(user.code);
-    return { deleted: true, ...counts, masterbox };
-  }
-
-  private async deletionOf(db: Prisma.TransactionClient, id: string, now = new Date()) {
-    const [blocking, dispatched, claimedKept, carpools] = await Promise.all([
-      db.order.findMany({
-        where: {
-          status: 'ASSIGNED',
-          OR: [
-            { dispatcherId: id, claimedById: { not: id } },
-            { claimedById: id, dispatcherId: { not: id } },
-          ],
-        },
-        orderBy: { pickupAt: 'asc' },
-        select: { id: true, dispatcherId: true, pickupAt: true, origin: true, destination: true, legIndex: true, journeyKind: true },
-      }),
-      db.order.count({ where: { dispatcherId: id } }),
-      db.order.count({ where: { claimedById: id, dispatcherId: { not: id } } }),
-      // 拼車 not yet made into an order, still taking seats or with passengers holding seats:
-      // deleting it would leave those passengers' links dead without a word. Once it is an
-      // order, the order rules above apply.
-      db.carpool.findMany({
-        where: {
-          driverId: id,
-          status: { in: ['OPEN', 'CLOSED'] },
-          OR: [
-            { status: 'OPEN', closesAt: { gt: now } },
-            { seatsList: { some: { OR: [{ status: 'CONFIRMED' }, { status: 'PENDING', expiresAt: { gt: now } }] } } },
-          ],
-        },
-        orderBy: { pickupAt: 'asc' },
-        select: {
-          id: true,
-          pickupAt: true,
-          origin: true,
-          destination: true,
-          seatsList: { where: { OR: [{ status: 'CONFIRMED' }, { status: 'PENDING', expiresAt: { gt: now } }] }, select: { id: true } },
-        },
-      }),
-    ]);
-    return {
-      /** Orders put out by the user, every leg counted; all of them are deleted. */
-      dispatchedOrders: dispatched,
-      /** Other dispatchers' orders the user took; they stay, without the user. */
-      claimedOrdersKept: claimedKept,
-      blocking: [
-        ...blocking.map((order) => ({
-          id: order.id,
-          /** DISPATCHED: the user put it out and another driver has it. CLAIMED: the user has another dispatcher's order. */
-          role: order.dispatcherId === id ? ('DISPATCHED' as const) : ('CLAIMED' as const),
-          pickupAt: order.pickupAt.toISOString(),
-          origin: order.origin,
-          destination: order.destination,
-          legIndex: order.legIndex,
-          journeyKind: order.journeyKind,
-          parties: null,
-        })),
-        // CARPOOL: a 拼車 of theirs still taking seats, or with passengers holding seats; the driver cancels it first.
-        ...carpools.map((carpool) => ({
-          id: carpool.id,
-          role: 'CARPOOL' as const,
-          pickupAt: carpool.pickupAt.toISOString(),
-          origin: carpool.origin,
-          destination: carpool.destination,
-          legIndex: null,
-          journeyKind: null,
-          /** Parties holding seats now. */
-          parties: carpool.seatsList.length,
-        })),
-      ],
-    };
-  }
-
-  private activeOrders(blocking: { id: string }[]) {
-    return apiError(HttpStatus.CONFLICT, 'USER_HAS_ACTIVE_ORDERS', 'Trips with someone else are under way', { orders: blocking });
   }
 
   // ------------------------------------------------- complaints about content

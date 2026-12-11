@@ -14,6 +14,7 @@ import {
   adminPolicyUpdateSchema,
   commissionUpdateSchema,
   developmentLoginUpdateSchema,
+  appReviewLoginUpdateSchema,
   adminUserQuerySchema,
   type AdminAuditQuery,
   type AdminCreate,
@@ -29,12 +30,14 @@ import {
   type AdminPolicyUpdate,
   type CommissionUpdate,
   type DevelopmentLoginUpdate,
+  type AppReviewLoginUpdate,
   type AdminUserQuery,
   GUIDE_INDEX,
   GUIDES,
   guidePath,
 } from '@masterdriver/shared';
 import type { Request, Response } from 'express';
+import { AppReviewLoginService } from '../auth/app-review-login.service';
 import { DevelopmentLoginService } from '../auth/development-login.service';
 import { CommissionService } from '../billing/commission.service';
 import { APP_CONFIG, type AppConfig } from '../config';
@@ -119,6 +122,7 @@ export class AdminController {
     @Inject(AdminDataService) private readonly data: AdminDataService,
     @Inject(CommissionService) private readonly commission: CommissionService,
     @Inject(DevelopmentLoginService) private readonly developmentLogin: DevelopmentLoginService,
+    @Inject(AppReviewLoginService) private readonly appReviewLogin: AppReviewLoginService,
     @Inject(AuditService) private readonly audit: AuditService,
     @Inject(APP_CONFIG) private readonly config: AppConfig,
   ) {}
@@ -399,6 +403,38 @@ export class AdminController {
       adminId: admin.id,
       action: 'settings.developmentLogin',
       detail: { enabled: body.enabled ?? null, codeChanged: body.code !== undefined },
+      ip: request.ip,
+    });
+    return status;
+  }
+
+  // ---- 登入配置 → 商店審核測試號碼（只對單一號碼生效，不影響正式司機收簡訊）
+
+  @Get('settings/app-review-login')
+  @AdminRoles(...WRITE_ROLES)
+  appReviewLoginStatus() {
+    return this.appReviewLogin.status();
+  }
+
+  @Post('settings/app-review-login')
+  @HttpCode(200)
+  @AdminRoles('SUPER_ADMIN')
+  async updateAppReviewLogin(
+    @Body(new ZodPipe(appReviewLoginUpdateSchema)) body: AppReviewLoginUpdate,
+    @CurrentAdmin() admin: AdminUser,
+    @Req() request: Request,
+  ) {
+    const status = await this.appReviewLogin.update(body, `admin:${admin.username}`);
+    await this.audit.log({
+      adminId: admin.id,
+      action: 'settings.appReviewLogin',
+      detail: {
+        enabled: body.enabled ?? null,
+        countryCode: body.countryCode ?? null,
+        phone: body.phone ?? null,
+        expiresAt: body.expiresAt ?? null,
+        codeChanged: body.code !== undefined,
+      },
       ip: request.ip,
     });
     return status;

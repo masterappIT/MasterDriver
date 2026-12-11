@@ -14,7 +14,7 @@ import { dateTime } from '../format';
  */
 
 type Source = 'admin' | 'passenger' | 'driver' | 'backend' | 'service' | 'data';
-type Client = 'WECHAT' | 'WHATSAPP' | 'BROWSER' | 'NONE';
+type Client = 'WECHAT' | 'WHATSAPP' | 'IOS_APP' | 'ANDROID_APP' | 'BROWSER' | 'NONE';
 
 interface LiveEvent {
   id: string;
@@ -70,7 +70,14 @@ const SOURCE_LABEL: Record<string, string> = {
   service: '業務服務',
   data: '資料庫',
 };
-const CLIENT_LABEL: Record<Client, string> = { WECHAT: '微信內', WHATSAPP: 'WhatsApp 內', BROWSER: '其他瀏覽器', NONE: '非瀏覽器' };
+const CLIENT_LABEL: Record<Client, string> = {
+  IOS_APP: 'iOS App',
+  ANDROID_APP: 'Android App',
+  WECHAT: '微信內',
+  WHATSAPP: 'WhatsApp 內',
+  BROWSER: '其他瀏覽器',
+  NONE: '非瀏覽器',
+};
 const AREA_LABEL: Record<string, string> = {
   MAINLAND: '中國內地',
   HONG_KONG: '香港',
@@ -371,6 +378,8 @@ const clientRows = computed(() => {
 });
 
 const PRESENCE_GROUPS = [
+  { key: 'driver:IOS_APP', label: '司機端 iOS App' },
+  { key: 'driver:ANDROID_APP', label: '司機端 Android App' },
   { key: 'driver:WECHAT', label: '司機端 微信內' },
   { key: 'driver:WHATSAPP', label: '司機端 WhatsApp 內' },
   { key: 'driver:BROWSER', label: '司機端 其他瀏覽器' },

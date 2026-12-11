@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import {
   IMMEDIATE_POOL_MINUTES,
   IMMEDIATE_UNCLAIMED_MINUTES,
@@ -9,6 +9,7 @@ import {
 } from '@masterdriver/shared';
 import type { NotificationGroup, NotificationKind } from '../../generated/prisma';
 import { PrismaService } from '../prisma.service';
+import { PushService } from '../push/push.service';
 import { NotificationStreams } from './notification-streams';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -51,6 +52,7 @@ export class NotificationsService {
   constructor(
     @Inject(PrismaService) private readonly prisma: PrismaService,
     @Inject(NotificationStreams) private readonly streams: NotificationStreams,
+    @Optional() @Inject(PushService) private readonly push?: PushService,
   ) {}
 
   async send(input: NotificationInput, now = new Date()) {
@@ -63,9 +65,14 @@ export class NotificationsService {
           where: { userId: input.userId, kind: 'SUPPORT_REPLY', readAt: null },
           data: { createdAt: now },
         });
-        if (moved.count > 0) return this.streams.poke(input.userId, now);
+        if (moved.count > 0) {
+          this.streams.poke(input.userId, now);
+          void this.push?.notifyUser(input.userId, { kind: 'SUPPORT_REPLY', summary: '' }, now);
+          return;
+        }
       }
       const trip = input.order ?? input.booking ?? input.carpool;
+      const summary = trip ? `${trip.origin} 至 ${trip.destination}` : '';
       const created = await this.prisma.notification.createMany({
         data: [
           {
@@ -74,7 +81,7 @@ export class NotificationsService {
             orderId: input.order?.id ?? null,
             bookingId: input.booking?.id ?? null,
             carpoolId: input.carpool?.id ?? null,
-            summary: trip ? `${trip.origin} 至 ${trip.destination}` : '',
+            summary,
             pickupAt: trip?.pickupAt ?? null,
             dedupeKey: input.dedupeKey ?? null,
             createdAt: now,
@@ -82,7 +89,21 @@ export class NotificationsService {
         ],
         skipDuplicates: true,
       });
-      if (created.count > 0) this.streams.poke(input.userId, now);
+      if (created.count > 0) {
+        this.streams.poke(input.userId, now);
+        void this.push?.notifyUser(
+          input.userId,
+          {
+            kind: input.kind,
+            orderId: input.order?.id ?? null,
+            bookingId: input.booking?.id ?? null,
+            carpoolId: input.carpool?.id ?? null,
+            summary,
+            pickupAt: trip?.pickupAt ?? null,
+          },
+          now,
+        );
+      }
     } catch (error) {
       this.logger.warn(`Notification ${input.kind} for ${input.userId} not recorded: ${(error as Error).message}`);
     }

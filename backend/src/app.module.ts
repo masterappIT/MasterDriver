@@ -15,12 +15,15 @@ import { PreferencesController, ProfileController } from './profile/profile.cont
 import { LinkPreviewModule } from './link-preview/link-preview.module';
 import { MasterBoxModule } from './masterbox/masterbox.module';
 import { ProfilePagesModule } from './profile-pages/profile-pages.module';
+import { PushSchedulerService } from './push/push-scheduler.service';
+import { PushModule } from './push/push.module';
 import { SiteModule } from './site/site.module';
 import { StorageModule } from './storage/storage.module';
 import { SupportModule } from './support/support.module';
 
 @Module({
-  imports: [PrismaModule, StorageModule, ObservabilityModule, NotificationsModule, MasterBoxModule, AuthModule, OrdersModule, BillingModule, AdminModule, SiteModule, GroupsModule, PaymentMethodsModule, SupportModule, ProfilePagesModule, LinkPreviewModule, CarpoolsModule, DealsModule],
+  imports: [PrismaModule, StorageModule, ObservabilityModule, PushModule, NotificationsModule, MasterBoxModule, AuthModule, OrdersModule, BillingModule, AdminModule, SiteModule, GroupsModule, PaymentMethodsModule, SupportModule, ProfilePagesModule, LinkPreviewModule, CarpoolsModule, DealsModule],
   controllers: [HealthController, ProfileController, PreferencesController],
+  providers: [PushSchedulerService],
 })
 export class AppModule {}

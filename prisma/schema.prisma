@@ -58,6 +58,7 @@ model User {
   supportConversation  SupportConversation?
   profilePage          ProfilePage?
   notifications        Notification[]
+  pushTokens           DevicePushToken[]
   appInterestAnswer    AppInterestAnswer?
   /// 拼車 this user opened.
   carpools             Carpool[]
@@ -97,6 +98,7 @@ model DriverProfile {
 enum VerificationMode {
   SMS
   DEVELOPMENT
+  APP_REVIEW
 }
 
 /// One-time sign-in code. Only a salted hash of the code is stored. The mode and
@@ -129,6 +131,44 @@ model PhoneLoginDevelopmentSetting {
   updatedBy            String?
 }
 
+/// Store-review single-number sign-in ("登入配置 → 商店審核測試號碼"), kept strictly separate
+/// from PhoneLoginDevelopmentSetting and SMS settings. When enabled, only this exact phone
+/// number receives no SMS and accepts the configured code; every other user continues to use SMS.
+model AppReviewLoginSetting {
+  id                   String    @id @default("default")
+  enabled              Boolean   @default(false)
+  countryCode          String    @default("+86")
+  phone                String    @default("")
+  verificationCodeHash String
+  expiresAt            DateTime?
+  updatedAt            DateTime  @updatedAt
+  updatedBy            String?
+}
+
+enum PushPlatform {
+  IOS
+  ANDROID
+}
+
+/// A native App device's APNs or FCM push token. Tied to both User and Session so signing out,
+/// revoking the session, suspending or deleting the account immediately stops push delivery.
+model DevicePushToken {
+  id         String       @id @default(cuid())
+  userId     String
+  sessionId  String
+  platform   PushPlatform
+  token      String       @unique
+  appVersion String?
+  createdAt  DateTime     @default(now())
+  updatedAt  DateTime     @updatedAt
+
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  session Session @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([sessionId])
+}
+
 /// Long-lived sign-in. Only a hash of the bearer token is stored.
 model Session {
   id         String    @id @default(cuid())
@@ -140,7 +180,8 @@ model Session {
   expiresAt  DateTime
   revokedAt  DateTime?
 
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user       User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  pushTokens DevicePushToken[]
 
   @@index([userId])
 }
@@ -283,6 +324,8 @@ model Order {
   settledAt            DateTime?
   /// 先給常用司機: until then only the dispatcher's 常用司機 may claim it, and the 接單池 shows it only to them.
   favoritesUntil       DateTime?
+  /// 接單池新單推播: set once the public (post-favoritesUntil) pool push broadcast has gone out, so retries or toggles never spam twice.
+  poolBroadcastAt      DateTime?
   claimedById          String?
   claimedAt            DateTime?
   passengerConfirmedAt DateTime?
@@ -1208,6 +1251,8 @@ enum NotificationGroup {
   BOOKINGS
   /// 客服 replies.
   SUPPORT
+  /// 接單池新單 system push notifications on the native App (not written to the in-app bell inbox).
+  POOL
 }
 
 enum NotificationKind {

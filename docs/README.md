@@ -5,6 +5,7 @@
 | 文件 | 用途 |
 |---|---|
 | [PLAN.md](./PLAN.md) | 完整規劃：定位、紅線、流程、功能範圍、訂閱、升級路徑、技術方向、開發階段、指標與風險 |
+| [APP-PLAN.md](./APP-PLAN.md) | 雙端 App（Capacitor）規劃與四階段開發藍圖：架構隔離、跨源與原生體驗、推播、合規與提審清單 |
 | [DECISIONS.md](./DECISIONS.md) | 已確認的決定與待拍板事項 |
 | [REUSE.md](./REUSE.md) | 沿用 Master Travel 程式碼的規則、分類與來源記錄 |
 | [DEVELOPMENT.md](./DEVELOPMENT.md) | 本機開發、指令、API 一覽與驗證 |

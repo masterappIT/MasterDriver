@@ -1,4 +1,4 @@
-import { HttpStatus, Inject, Injectable } from '@nestjs/common';
+import { HttpStatus, Inject, Injectable, Optional } from '@nestjs/common';
 import {
   FAVORITES_FIRST_MIN_LEAD_MINUTES,
   FAVORITES_FIRST_MINUTES,
@@ -34,6 +34,7 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { telemetry } from '../observability/telemetry';
 import { PaymentMethodsService } from '../payment-methods/payment-methods.service';
 import { PrismaService } from '../prisma.service';
+import { PushService } from '../push/push.service';
 import { carpoolStopsOf, contactRevealAt, orderInclude, legsOf, passengerPriceOf, toOrderView, toPassengerView, viewerOf, linksOf, type OrderWithPeople } from './order-view';
 import { carpoolShareText, claimedShareText, dispatchShareText, passengerShareText, roundTripShareText, transferShareText } from './share-text';
 
@@ -108,6 +109,7 @@ export class OrdersService {
     @Inject(PaymentMethodsService) private readonly paymentMethods: PaymentMethodsService,
     @Inject(APP_CONFIG) private readonly config: AppConfig,
     @Inject(NotificationsService) private readonly notifications: NotificationsService,
+    @Optional() @Inject(PushService) private readonly push?: PushService,
   ) {}
 
   async create(userId: string, input: CreateOrderInput, now = new Date(), carpool?: FromCarpool) {
@@ -244,6 +246,7 @@ export class OrdersService {
           return tx.order.findUniqueOrThrow({ where: { id: placed.id }, include: orderInclude });
         });
         telemetry.domain('order.create');
+        void this.notifyPoolOrder(order, now);
         // The order was read before the booking was tied to it; say so here rather than read it again.
         return this.withShareTexts(input.bookingId ? { ...order, booking: { id: input.bookingId } } : order);
       } catch (error) {
@@ -931,8 +934,23 @@ export class OrdersService {
   }
 
   /** The dispatcher lists the order in the 接單池 or takes it out; it applies at once. */
-  async setPool(userId: string, id: string, input: PoolUpdate) {
-    return this.transition(userId, id, ['OPEN'], { inPool: input.inPool }, 'dispatcher');
+  async setPool(userId: string, id: string, input: PoolUpdate, now = new Date()) {
+    const updated = await this.transition(userId, id, ['OPEN'], { inPool: input.inPool }, 'dispatcher');
+    if (input.inPool) {
+      const row = await this.prisma.order.findUnique({ where: { id }, include: orderInclude });
+      if (row) void this.notifyPoolOrder(row, now);
+    }
+    return updated;
+  }
+
+  private async notifyPoolOrder(order: OrderWithPeople, now: Date) {
+    if (!this.push) return;
+    const candidate =
+      order.status === 'OPEN' && order.inPool
+        ? order
+        : order.journeyHead?.journeyLegs.find((leg) => leg.status === 'OPEN' && leg.inPool);
+    if (!candidate) return;
+    await this.push.broadcastPoolOrder(candidate, now);
   }
 
   /**

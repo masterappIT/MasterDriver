@@ -343,6 +343,41 @@ export const developmentLoginUpdateSchema = z
   .refine((value) => value.enabled !== undefined || value.code !== undefined, { message: 'NOTHING_TO_UPDATE' });
 export type DevelopmentLoginUpdate = z.infer<typeof developmentLoginUpdateSchema>;
 
+/**
+ * Admin update of store-review single-number sign-in ("登入配置 → 商店審核測試號碼").
+ * Kept completely separate from developmentLoginUpdateSchema so turning it on affects
+ * only that single phone number while real drivers continue receiving SMS.
+ */
+export const appReviewLoginUpdateSchema = z
+  .object({
+    enabled: z.boolean().optional(),
+    countryCode: z.enum(COUNTRY_CODES).optional(),
+    phone: z.string().transform(normalizePhone).optional(),
+    code: z
+      .string()
+      .regex(/^\d{6}$/)
+      .optional(),
+    expiresAt: z.string().datetime({ offset: true }).nullable().optional(),
+  })
+  .refine(
+    (value) =>
+      value.enabled !== undefined ||
+      value.countryCode !== undefined ||
+      value.phone !== undefined ||
+      value.code !== undefined ||
+      value.expiresAt !== undefined,
+    { message: 'NOTHING_TO_UPDATE' },
+  )
+  .refine(
+    (value) => {
+      if (value.phone === undefined || value.phone === '') return true;
+      if (!value.countryCode) return false;
+      return isValidMobile(value.countryCode, value.phone);
+    },
+    { message: 'INVALID_PHONE', path: ['phone'] },
+  );
+export type AppReviewLoginUpdate = z.infer<typeof appReviewLoginUpdateSchema>;
+
 /** Admin update of the platform service fee. The fee is a decimal amount per order. */
 export const commissionUpdateSchema = z
   .object({

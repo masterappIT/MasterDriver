@@ -6,6 +6,8 @@ import { PrismaClient } from '../../generated/prisma';
 import { AdminAuthService } from '../admin/admin-auth.service';
 import { AdminDataService } from '../admin/admin-data.service';
 import { AuditService } from '../admin/audit.service';
+import { AccountDeletionService } from '../auth/account-deletion.service';
+import { AppReviewLoginService } from '../auth/app-review-login.service';
 import { AuthService } from '../auth/auth.service';
 import { CommissionService } from '../billing/commission.service';
 import { GroupInvitesService } from '../groups/group-invites.service';
@@ -27,6 +29,9 @@ import { CarpoolsService } from '../carpools/carpools.service';
 import { DealsService } from '../deals/deals.service';
 import { PaymentMethodsService } from '../payment-methods/payment-methods.service';
 import { ProfilePagesService } from '../profile-pages/profile-pages.service';
+import { PushSchedulerService } from '../push/push-scheduler.service';
+import { CapturingPushSender } from '../push/push-sender';
+import { PushService } from '../push/push.service';
 import { SiteService } from '../site/site.service';
 import { LocalMediaStorage } from '../storage/media-storage';
 import { SupportService } from '../support/support.service';
@@ -83,8 +88,10 @@ const TABLES = [
   'PlanFeature',
   'Plan',
   'Feature',
+  'DevicePushToken',
   'Session',
   'VerificationCode',
+  'AppReviewLoginSetting',
   'PhoneLoginDevelopmentSetting',
   'DriverProfile',
   'User',
@@ -127,6 +134,7 @@ export async function setupDatabase() {
   const config = { ...loadConfig({}), publicBaseUrl: 'https://md.test', otpPepper: 'test-pepper' };
   const sms = new CapturingSms();
   const developmentLogin = new DevelopmentLoginService(prisma, config);
+  const appReviewLogin = new AppReviewLoginService(prisma, config);
   const entitlements = new EntitlementsService(prisma);
   const commission = new CommissionService(prisma, entitlements);
   const credits = new CreditsService(prisma);
@@ -135,21 +143,30 @@ export async function setupDatabase() {
   const mediaStorage = new LocalMediaStorage(mkdtempSync(join(tmpdir(), 'md-support-media-')));
   const observability = new ObservabilityService(prisma, mediaStorage);
   const streams = new NotificationStreams(prisma, observability);
-  const notifications = new NotificationsService(prisma, streams);
+  const pushSender = new CapturingPushSender();
+  const push = new PushService(prisma, pushSender);
+  const notifications = new NotificationsService(prisma, streams, push);
+  const pushScheduler = new PushSchedulerService(prisma, notifications, push);
   // No MasterBox key here: nothing is sent; masterbox.db-test.ts makes its own with a key and a fake fetch.
   const masterbox = new MasterBoxCustomers(prisma, config);
+  const accountDeletion = new AccountDeletionService(prisma, mediaStorage, masterbox);
   const profilePages = new ProfilePagesService(prisma, mediaStorage, config, notifications, masterbox);
-  const orders = new OrdersService(prisma, entitlements, commission, credits, new GroupInvitesService(prisma), new PaymentMethodsService(prisma), config, notifications);
+  const orders = new OrdersService(prisma, entitlements, commission, credits, new GroupInvitesService(prisma), new PaymentMethodsService(prisma), config, notifications, push);
   const paymentMethods = new PaymentMethodsService(prisma);
   const carpools = new CarpoolsService(prisma, orders, notifications, paymentMethods, mediaStorage, config);
   const deals = new DealsService(prisma, profilePages, notifications, mediaStorage, config);
   return {
     prisma,
     sms,
+    pushSender,
+    push,
+    pushScheduler,
     carpools,
     deals,
     developmentLogin,
-    auth: new AuthService(prisma, config, sms, developmentLogin, masterbox),
+    appReviewLogin,
+    accountDeletion,
+    auth: new AuthService(prisma, config, sms, developmentLogin, masterbox, appReviewLogin),
     entitlements,
     commission,
     credits,
@@ -158,7 +175,7 @@ export async function setupDatabase() {
     orders,
     audit,
     adminAuth: new AdminAuthService(prisma, audit),
-    adminData: new AdminDataService(prisma, audit, credits, commission, entitlements, orders, profilePages, deals, new GroupInvitesService(prisma), mediaStorage, masterbox),
+    adminData: new AdminDataService(prisma, audit, credits, commission, entitlements, orders, profilePages, deals, new GroupInvitesService(prisma), mediaStorage, masterbox, accountDeletion),
     profilePages,
     site: new SiteService(prisma),
     mediaStorage,
@@ -174,6 +191,7 @@ export async function setupDatabase() {
     async reset() {
       sms.sent = [];
       sms.closed.clear();
+      pushSender.reset();
       await prisma.$executeRawUnsafe(`TRUNCATE ${TABLES.map((table) => `"${table}"`).join(', ')} CASCADE`);
     },
   };

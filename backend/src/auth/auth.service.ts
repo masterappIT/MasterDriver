@@ -1,4 +1,4 @@
-import { HttpStatus, Inject, Injectable } from '@nestjs/common';
+import { HttpStatus, Inject, Injectable, Optional } from '@nestjs/common';
 import { COUNTRY_CODES, defaultLocaleFor, type CountryCode, type OtpRequest, type OtpVerify } from '@masterdriver/shared';
 import { APP_CONFIG, type AppConfig } from '../config';
 import { readLimits } from '../common/limits';
@@ -6,6 +6,7 @@ import { apiError } from '../common/errors';
 import { hmac, randomSixDigits, randomToken, safeEqualHex, sha256 } from '../common/crypto';
 import { MasterBoxCustomers } from '../masterbox/masterbox-customers';
 import { PrismaService } from '../prisma.service';
+import { AppReviewLoginService, appReviewCodeHash } from './app-review-login.service';
 import { DevelopmentLoginService, developmentCodeHash } from './development-login.service';
 import { SMS_PROVIDER, type SmsProvider } from './sms';
 
@@ -34,6 +35,7 @@ export class AuthService {
     @Inject(SMS_PROVIDER) private readonly sms: SmsProvider,
     @Inject(DevelopmentLoginService) private readonly developmentLogin: DevelopmentLoginService,
     @Inject(MasterBoxCustomers) private readonly masterbox: MasterBoxCustomers,
+    @Optional() @Inject(AppReviewLoginService) private readonly appReviewLogin?: AppReviewLoginService,
   ) {}
 
   private codeHash(countryCode: string, phone: string, code: string) {
@@ -74,15 +76,24 @@ export class AuthService {
     // and the configured code's hash is saved, so later setting changes do not
     // affect codes already issued.
     const development = await this.developmentLogin.forNewRequest();
-    // Refused before anything is stored, so a number whose SMS is not set up is not held to the resend wait.
-    if (!development.enabled && !(await this.sms.canSend(countryCode))) {
-      throw apiError(HttpStatus.SERVICE_UNAVAILABLE, 'SMS_NOT_CONFIGURED', 'SMS is not configured for this number');
-    }
     if (development.enabled) {
       await this.prisma.verificationCode.create({
         data: { countryCode, phone, ip, mode: 'DEVELOPMENT', codeHash: development.codeHash, expiresAt },
       });
       return { resendAfterSeconds: limits.otpResendSeconds };
+    }
+
+    const appReview = this.appReviewLogin ? await this.appReviewLogin.forPhoneRequest(countryCode, phone, now) : { matched: false, codeHash: '' };
+    if (appReview.matched) {
+      await this.prisma.verificationCode.create({
+        data: { countryCode, phone, ip, mode: 'APP_REVIEW', codeHash: appReview.codeHash, expiresAt },
+      });
+      return { resendAfterSeconds: limits.otpResendSeconds };
+    }
+
+    // Refused before anything is stored, so a number whose SMS is not set up is not held to the resend wait.
+    if (!(await this.sms.canSend(countryCode))) {
+      throw apiError(HttpStatus.SERVICE_UNAVAILABLE, 'SMS_NOT_CONFIGURED', 'SMS is not configured for this number');
     }
 
     const code = randomSixDigits();
@@ -124,7 +135,9 @@ export class AuthService {
       const expected =
         candidate.mode === 'DEVELOPMENT'
           ? developmentCodeHash(this.config.otpPepper, code)
-          : this.codeHash(countryCode, phone, code);
+          : candidate.mode === 'APP_REVIEW'
+            ? appReviewCodeHash(this.config.otpPepper, code)
+            : this.codeHash(countryCode, phone, code);
       return safeEqualHex(candidate.codeHash, expected);
     });
     if (!record) {
@@ -183,6 +196,9 @@ export class AuthService {
   }
 
   async revokeSession(sessionId: string, now = new Date()) {
-    await this.prisma.session.updateMany({ where: { id: sessionId, revokedAt: null }, data: { revokedAt: now } });
+    await this.prisma.$transaction([
+      this.prisma.session.updateMany({ where: { id: sessionId, revokedAt: null }, data: { revokedAt: now } }),
+      this.prisma.devicePushToken.deleteMany({ where: { sessionId } }),
+    ]);
   }
 }

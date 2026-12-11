@@ -1,7 +1,23 @@
+export interface ApnsConfig {
+  keyId: string;
+  teamId: string;
+  bundleId: string;
+  privateKey: string;
+  sandbox: boolean;
+}
+
+export interface FcmConfig {
+  projectId: string;
+  clientEmail: string;
+  privateKey: string;
+}
+
 export interface AppConfig {
   port: number;
   isProduction: boolean;
   publicBaseUrl: string;
+  /** Exact cross-origin allowlist for Capacitor native App origins (capacitor://localhost, https://localhost). */
+  corsOrigins: string[];
   otpPepper: string;
   /** Print sign-in codes to the log instead of sending SMS. Never true in production. */
   devLogOtp: boolean;
@@ -30,7 +46,13 @@ export interface AppConfig {
   masterboxApiKey: string | null;
   /** The webhook's signing secret (whsec_...): 客服 replies become notifications. Without it the webhook is closed. */
   masterboxWebhookSecret: string | null;
+  /** Apple Push Notification service (.p8 HTTP/2 JWT); null when not configured. */
+  apns: ApnsConfig | null;
+  /** Google Firebase Cloud Messaging HTTP v1 service account; null when not configured. */
+  fcm: FcmConfig | null;
 }
+
+const normalizePem = (raw: string | undefined) => raw?.trim().replace(/\\n/g, '\n') || null;
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const isProduction = env.NODE_ENV === 'production';
@@ -42,10 +64,46 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   if (isProduction && Buffer.from(dataEncryptionKey, 'base64').length !== 32) {
     throw new Error('DATA_ENCRYPTION_KEY must be a base64-encoded 32-byte key in production');
   }
+  const extraOrigins = (env.APP_CORS_ORIGINS ?? '')
+    .split(',')
+    .map((item) => item.trim())
+    .filter(Boolean);
+  const corsOrigins = [
+    ...new Set([
+      'capacitor://localhost',
+      'https://localhost',
+      ...(!isProduction ? ['http://localhost:5180', 'http://localhost:5181'] : []),
+      ...extraOrigins,
+    ]),
+  ];
+
+  const apnsKeyId = env.APNS_KEY_ID?.trim() || null;
+  const apnsTeamId = env.APNS_TEAM_ID?.trim() || null;
+  const apnsPrivateKey = normalizePem(env.APNS_PRIVATE_KEY);
+  const apns: ApnsConfig | null =
+    apnsKeyId && apnsTeamId && apnsPrivateKey
+      ? {
+          keyId: apnsKeyId,
+          teamId: apnsTeamId,
+          bundleId: env.APNS_BUNDLE_ID?.trim() || 'com.masterappinc.masterdriver',
+          privateKey: apnsPrivateKey,
+          sandbox: env.APNS_ENV ? env.APNS_ENV.trim() === 'sandbox' : !isProduction,
+        }
+      : null;
+
+  const fcmProjectId = env.FCM_PROJECT_ID?.trim() || null;
+  const fcmClientEmail = env.FCM_CLIENT_EMAIL?.trim() || null;
+  const fcmPrivateKey = normalizePem(env.FCM_PRIVATE_KEY);
+  const fcm: FcmConfig | null =
+    fcmProjectId && fcmClientEmail && fcmPrivateKey
+      ? { projectId: fcmProjectId, clientEmail: fcmClientEmail, privateKey: fcmPrivateKey }
+      : null;
+
   return {
     port: Number(env.PORT ?? 3020),
     isProduction,
     publicBaseUrl: (env.PUBLIC_BASE_URL ?? 'http://localhost:5180').replace(/\/+$/, ''),
+    corsOrigins,
     otpPepper: otpPepper || 'local-development-pepper',
     devLogOtp: !isProduction && env.DEV_LOG_OTP === 'true',
     sessionCookieSecure: env.SESSION_COOKIE_SECURE === 'true',
@@ -56,6 +114,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     masterboxSigningSecret: env.MASTERBOX_SIGNING_SECRET?.trim() || null,
     masterboxApiKey: env.MASTERBOX_API_KEY?.trim() || null,
     masterboxWebhookSecret: env.MASTERBOX_WEBHOOK_SECRET?.trim() || null,
+    apns,
+    fcm,
   };
 }
 

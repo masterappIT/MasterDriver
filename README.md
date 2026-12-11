@@ -51,6 +51,7 @@ MasterDriver 跨境師傅幫（簡稱「師傅幫」）是 MasterApp 旗下的�
 ## 文件
 
 - [完整規劃](docs/PLAN.md)
+- [雙端 App 規劃與開發藍圖](docs/APP-PLAN.md)
 - [決定記錄與待拍板事項](docs/DECISIONS.md)
 - [視覺設計規範](docs/DESIGN.md)
 - [沿用 Master Travel 程式碼的規則](docs/REUSE.md)

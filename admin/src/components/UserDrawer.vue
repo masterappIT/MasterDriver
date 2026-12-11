@@ -103,7 +103,13 @@ const SOURCE: Record<string, string> = {
   none: '無',
 };
 const GROUP_KIND: Record<string, string> = { WECHAT: '微信群二維碼', WECHAT_CONTACT: '個人微信二維碼', WHATSAPP: 'WhatsApp 群連結' };
-const NOTIFICATION_GROUP: Record<string, string> = { DISPATCHED: '我出的單', CLAIMED: '我接的單', BOOKINGS: '名片頁預約', SUPPORT: '客服' };
+const NOTIFICATION_GROUP: Record<string, string> = {
+  DISPATCHED: '我出的單',
+  CLAIMED: '我接的單',
+  BOOKINGS: '名片頁預約',
+  SUPPORT: '客服',
+  POOL: '接單池新單',
+};
 const NOTIFICATION_KIND: Record<string, string> = {
   ORDER_CLAIMED: '出的單有司機接了',
   ORDER_CONFIRMED: '乘客確認了行程',

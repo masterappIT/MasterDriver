@@ -22,7 +22,7 @@ export interface TelemetryEvent {
   client?: Client;
 }
 
-export type Client = 'WECHAT' | 'WHATSAPP' | 'BROWSER' | 'NONE';
+export type Client = 'WECHAT' | 'WHATSAPP' | 'IOS_APP' | 'ANDROID_APP' | 'BROWSER' | 'NONE';
 
 type Listener = (event: TelemetryEvent) => void;
 const listeners = new Set<Listener>();
@@ -71,7 +71,10 @@ export const observed = (path: string) =>
  * Where the page was opened. WhatsApp often opens links in the phone's own browser, so a
  * WhatsApp visit can also count as 其他瀏覽器.
  */
-export function clientOf(userAgent: string | undefined): Client {
+export function clientOf(userAgent: string | undefined, appClientHeader?: string | string[]): Client {
+  const tag = (Array.isArray(appClientHeader) ? appClientHeader[0] : appClientHeader)?.trim().toLowerCase();
+  if (tag === 'ios') return 'IOS_APP';
+  if (tag === 'android') return 'ANDROID_APP';
   if (!userAgent) return 'NONE';
   if (/MicroMessenger/i.test(userAgent)) return 'WECHAT';
   if (/WhatsApp/i.test(userAgent)) return 'WHATSAPP';

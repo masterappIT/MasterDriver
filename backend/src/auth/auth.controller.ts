@@ -1,9 +1,10 @@
-import { Body, Controller, Get, HttpCode, Inject, Post, Req, Res, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Inject, Post, Req, Res, UseGuards } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { otpRequestSchema, otpVerifySchema, type OtpRequest, type OtpVerify } from '@masterdriver/shared';
 import { APP_CONFIG, type AppConfig } from '../config';
 import { ZodPipe } from '../common/zod-pipe';
 import { PrismaService } from '../prisma.service';
+import { AccountDeletionService } from './account-deletion.service';
 import { AuthGuard, CurrentUser, SESSION_COOKIE } from './auth.guard';
 import { AuthService, SESSION_TTL_MS, type SessionUser } from './auth.service';
 
@@ -11,6 +12,7 @@ import { AuthService, SESSION_TTL_MS, type SessionUser } from './auth.service';
 export class AuthController {
   constructor(
     @Inject(AuthService) private readonly auth: AuthService,
+    @Inject(AccountDeletionService) private readonly accountDeletion: AccountDeletionService,
     @Inject(PrismaService) private readonly prisma: PrismaService,
     @Inject(APP_CONFIG) private readonly config: AppConfig,
   ) {}
@@ -61,5 +63,21 @@ export class AuthController {
       user: { id: user.id, code: user.code, countryCode: user.countryCode, phone: user.phone, locale: user.locale },
       profile,
     };
+  }
+
+  /** Self-service account deletion preview (blocking active orders/carpools and counts). */
+  @Get('me/deletion')
+  @UseGuards(AuthGuard)
+  deletionPreview(@CurrentUser() user: SessionUser) {
+    return this.accountDeletion.preview(user.id);
+  }
+
+  /** Self-service permanent account deletion (Apple Guideline 5.1.1(v) & Google Play). */
+  @Delete('me')
+  @UseGuards(AuthGuard)
+  async deleteMe(@CurrentUser() user: SessionUser, @Res({ passthrough: true }) response: Response) {
+    const result = await this.accountDeletion.deleteAccount(user.id);
+    response.clearCookie(SESSION_COOKIE, { path: '/' });
+    return result;
   }
 }

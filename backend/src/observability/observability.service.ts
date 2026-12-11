@@ -118,7 +118,7 @@ export class ObservabilityService implements OnModuleInit, OnModuleDestroy {
     if (!this.allowReport(request.ip ?? '')) return;
     const place = await this.resolvePlace(request.ip);
     this.loadLogger.log(
-      JSON.stringify({ event: 'client-load', ...report, region: place.region, area: place.area, client: clientOf(request.headers['user-agent']) }),
+      JSON.stringify({ event: 'client-load', ...report, region: place.region, area: place.area, client: clientOf(request.headers['user-agent'], request.headers['x-md-client']) }),
     );
   }
 
@@ -141,7 +141,7 @@ export class ObservabilityService implements OnModuleInit, OnModuleDestroy {
     const path = typeof route === 'string' ? route : '(沒有對應的路徑)';
     if (!observed(path)) return;
     const place = await this.resolvePlace(request.ip);
-    const client = clientOf(request.headers['user-agent']);
+    const client = clientOf(request.headers['user-agent'], request.headers['x-md-client']);
     const source = sourceOf(path);
     const category = categoryOf(path);
     this.count({ day: hongKongDay(now), region: place.region, area: place.area, source, client, category }, httpStatus, durationMs);
@@ -185,7 +185,7 @@ export class ObservabilityService implements OnModuleInit, OnModuleDestroy {
   /** A driver opened the 通知 stream; returns what to call when it closes. */
   connect(userId: string, request: Request) {
     const id = Symbol(userId);
-    const client = clientOf(request.headers['user-agent']);
+    const client = clientOf(request.headers['user-agent'], request.headers['x-md-client']);
     this.connections.set(id, { userId, client, region: '未知地區', connectedAt: Date.now() });
     void this.resolvePlace(request.ip).then((place) => {
       const connection = this.connections.get(id);
