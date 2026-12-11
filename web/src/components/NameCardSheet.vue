@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue';
-import mark from '../assets/brand/masterapp-mark.svg';
+import mark from '../assets/brand/masterdriver-mark-light.svg';
 import { inWeChat } from '../device';
 import { t } from '../i18n';
 import { isNativeApp, loadCanvasImage, saveDataUrlToPhotos, shareDataUrlImage } from '../native';
@@ -97,15 +97,15 @@ async function draw() {
   c.fillRect(0, 0, SIZE, FRAME_HEIGHT);
   c.textBaseline = 'alphabetic';
 
-  // The band above: the white cloud M and 跨境師傅幫, centred.
+  // The band above: the frameless Option D mark and 司機幫, centred.
   const logo = await load(mark).catch(() => null);
   c.font = `800 34px ${FONT}`;
   const markText = t('司機幫');
-  const markWidth = 64 + c.measureText(markText).width;
+  const markWidth = 66 + c.measureText(markText).width;
   const markX = (SIZE - markWidth) / 2;
-  if (logo) c.drawImage(logo, markX, BAND / 2 - 19, 50, 38);
+  if (logo) c.drawImage(logo, markX, BAND / 2 - 22, 52, 44);
   c.fillStyle = '#ffffff';
-  c.fillText(markText, markX + 64, BAND / 2 + 12);
+  c.fillText(markText, markX + 66, BAND / 2 + 12);
 
   // The middle: the whole photo, as large as fits, never cut; or the first character of the name.
   const photo = props.photoUrl ? await load(props.photoUrl).catch(() => null) : null;

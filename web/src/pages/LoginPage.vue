@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import mark from '../assets/brand/masterapp-mark.svg';
+import mark from '../assets/brand/masterdriver-mark-light.svg';
 import AppIcon from '../components/AppIcon.vue';
 import SignInForm from '../components/SignInForm.vue';
 import { language, setLanguage, t } from '../i18n';
@@ -329,17 +329,11 @@ html.login-viewport body {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 52px;
-  height: 52px;
   flex-shrink: 0;
-  border-radius: 15px;
-  border: 1px solid rgba(255, 255, 255, 0.38);
-  background: linear-gradient(145deg, rgba(255, 255, 255, 0.26), rgba(255, 255, 255, 0.1));
-  box-shadow: 0 8px 20px rgba(13, 38, 89, 0.18);
 }
 .login__emblem img {
   display: block;
-  width: 34px;
+  width: 54px;
   height: auto;
 }
 .login__title-block {

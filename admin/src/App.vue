@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { api, ROLE_LABEL, session, type AdminRole } from './api';
+import brandMark from './assets/masterdriver-mark-light.svg';
 import FeedbackLayer from './components/FeedbackLayer.vue';
 import { COPYRIGHT } from './copyright';
 
@@ -109,8 +110,11 @@ async function logout() {
   <div v-if="session.admin && !route.meta.public" class="admin-shell">
     <aside class="admin-shell__side" :class="{ 'admin-shell__side--open': mobileNavOpen }">
       <div class="admin-shell__brand">
-        <strong>MasterDriver</strong>
-        <span>司機幫｜平台後台</span>
+        <span class="admin-shell__brand-badge" aria-hidden="true"><img :src="brandMark" alt="" /></span>
+        <div class="admin-shell__brand-text">
+          <strong>MasterDriver</strong>
+          <span>司機幫｜平台後台</span>
+        </div>
       </div>
       <button
         type="button"
@@ -187,9 +191,29 @@ async function logout() {
   position: relative;
   z-index: 1;
   display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 4px 10px 8px;
+}
+
+.admin-shell__brand-badge {
+  display: inline-flex;
+  align-items: center;
+  width: 38px;
+  flex-shrink: 0;
+}
+
+.admin-shell__brand-badge img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.admin-shell__brand-text {
+  display: flex;
   flex-direction: column;
   justify-content: center;
-  padding: 4px 12px 8px;
+  min-width: 0;
 }
 
 .admin-shell__brand strong {

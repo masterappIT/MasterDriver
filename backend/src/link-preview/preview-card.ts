@@ -158,10 +158,25 @@ export function fit(text: string, size: number, max: number) {
 }
 
 const FONT = "'PingFang TC','Noto Sans CJK TC','Noto Sans TC','Microsoft JhengHei',sans-serif";
-const MARK_PATHS = [
-  'M33.9404 28.3711V29.5554L34.919 30.1218L35.949 29.5554V28.3711L34.919 27.8047L33.9404 28.3711Z',
-  'M30.1289 0C23.6396 0 17.9743 3.24391 14.5237 8.13551C6.43779 8.34147 0 14.9323 0 23.0678C0 31.3062 6.6953 38 14.9357 38C15.0387 38 15.1417 38 15.2447 38H29.9743C30.0258 38 30.0774 38 30.1289 38C30.1804 38 30.2319 38 30.2834 38H30.4379C40.7898 37.8455 49.1332 29.4011 49.1332 19C49.1332 8.49595 40.6353 0 30.1289 0ZM13.0816 27.8049L8.9614 26.5176L17.2533 12.3577L21.3735 13.645L13.0816 27.8049ZM16.2232 26.5176L24.5151 12.3577L28.6353 13.645L20.3434 27.8049L16.2232 26.5176ZM37.6482 30.5339L34.9186 32.0786L32.1889 30.5339V27.393L33.7855 26.4661V17.0949L27.5537 27.8049L23.4336 26.5176L31.7254 12.3577L35.8456 13.645H36.1031V26.5176L37.6997 27.4444V30.5339H37.6482Z',
-];
+const CLOUD_BODY =
+  'M30.1289 0C23.6396 0 17.9743 3.24391 14.5237 8.13551C6.43779 8.34147 0 14.9323 0 23.0678C0 31.3062 6.6953 38 14.9357 38C15.0387 38 15.1417 38 15.2447 38H29.9743C30.0258 38 30.0774 38 30.1289 38C30.1804 38 30.2319 38 30.2834 38H30.4379C40.7898 37.8455 49.1332 29.4011 49.1332 19C49.1332 8.49595 40.6353 0 30.1289 0ZM13.0816 27.8049L8.9614 26.5176L17.2533 12.3577L21.3735 13.645L13.0816 27.8049ZM16.2232 26.5176L24.5151 12.3577L28.6353 13.645L20.3434 27.8049L16.2232 26.5176ZM37.6482 30.5339L34.9186 32.0786L32.1889 30.5339V27.393L33.7855 26.4661V17.0949L27.5537 27.8049L23.4336 26.5176L31.7254 12.3577L35.8456 13.645H36.1031V26.5176L37.6997 27.4444V30.5339H37.6482Z';
+const HEX_JEWEL = 'M33.56 28.16V29.76L34.94 30.56L36.32 29.76V28.16L34.94 27.36L33.56 28.16Z';
+const GOLD_RIBBON =
+  'M184 712C312 818 586 828 824 622C838 609 854 627 841 644C630 886 326 876 174 726C167 719 175 704 184 712Z';
+
+const BADGE_DEFS =
+  '<linearGradient id="mdGold" x1="24" y1="526" x2="688" y2="370" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#ffeba3" stop-opacity="0.34" /><stop offset="0.32" stop-color="#ffd45e" /><stop offset="0.75" stop-color="#f5b014" /><stop offset="1" stop-color="#e08e00" /></linearGradient>';
+
+function brandMarkLightSvg(x: number, y: number, height: number): string {
+  const scale = height / 616;
+  return [
+    `<g transform="translate(${x} ${y}) scale(${scale})"><g transform="translate(-160 -212)">`,
+    `<path d="${GOLD_RIBBON}" fill="url(#mdGold)" />`,
+    '<circle cx="858" cy="578" r="19" fill="#ffe082" />',
+    `<g transform="translate(212 224) scale(12)"><path d="${CLOUD_BODY}" fill="#ffffff" /><path d="${HEX_JEWEL}" fill="#ffd55a" /></g>`,
+    '</g></g>',
+  ].join('');
+}
 
 /** The card as SVG. Text is drawn by the server's fonts (Noto Sans CJK in the API image). */
 export function cardSvg(card: CardData): string {
@@ -249,7 +264,7 @@ export function cardSvg(card: CardData): string {
   const markX = (PHOTO_WIDTH - markWidth) / 2;
   const frame = [
     `<rect x="0" y="0" width="${PHOTO_WIDTH}" height="${CARD_HEIGHT}" fill="url(#brand)" />`,
-    `<g transform="translate(${markX} ${BAND / 2 - 15}) scale(0.82)">${MARK_PATHS.map((d) => `<path d="${d}" fill="#fff" />`).join('')}</g>`,
+    brandMarkLightSvg(markX, BAND / 2 - 20, 40),
     text('司機幫', markX + 54, BAND / 2 + 9, 24, 800, '#ffffff', 200),
   ];
   if (card.photo) {
@@ -283,6 +298,7 @@ export function cardSvg(card: CardData): string {
     `<svg xmlns="http://www.w3.org/2000/svg" width="${CARD_WIDTH}" height="${CARD_HEIGHT}" viewBox="0 0 ${CARD_WIDTH} ${CARD_HEIGHT}">`,
     '<defs>',
     '<linearGradient id="brand" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1f5fd6" /><stop offset="1" stop-color="#0e9f9a" /></linearGradient>',
+    BADGE_DEFS,
     '</defs>',
     `<rect width="${CARD_WIDTH}" height="${CARD_HEIGHT}" fill="#ffffff" />`,
     ...frame,
@@ -293,8 +309,6 @@ export function cardSvg(card: CardData): string {
 
 /** The square as SVG (see SquareData), on the brand gradient. */
 export function squareSvg(square: SquareData): string {
-  const mark = (x: number, y: number, scale: number) =>
-    `<g transform="translate(${x} ${y}) scale(${scale})">${MARK_PATHS.map((d) => `<path d="${d}" fill="#fff" />`).join('')}</g>`;
   const label = (content: string, x: number, y: number, size: number, weight: number, fill: string, max = SQUARE - 40) =>
     `<text x="${x}" y="${y}" text-anchor="middle" font-family="${FONT}" font-size="${size}" font-weight="${weight}" fill="${fill}" letter-spacing="${size * 0.06}">${escapeHtml(fit(content, size * 1.06, max))}</text>`;
   const body: string[] = [];
@@ -302,7 +316,7 @@ export function squareSvg(square: SquareData): string {
     // A thin brand band, then the car whole, or the initial.
     const markWidth = 66 + textWidth('司機幫', 34) * 1.06;
     const x = (SQUARE - markWidth) / 2;
-    body.push(mark(x, SQUARE_BAND / 2 - 21, 1.1), label('司機幫', x + 66 + (markWidth - 66) / 2, SQUARE_BAND / 2 + 12, 34, 800, '#ffffff'));
+    body.push(brandMarkLightSvg(x, SQUARE_BAND / 2 - 24, 48), label('司機幫', x + 66 + (markWidth - 66) / 2, SQUARE_BAND / 2 + 12, 34, 800, '#ffffff'));
     if (square.photo) {
       body.push(`<image href="${square.photo}" x="0" y="${SQUARE_BAND}" width="${SQUARE}" height="${SQUARE_PHOTO_HEIGHT}" preserveAspectRatio="xMidYMid meet" />`);
     } else {
@@ -325,14 +339,14 @@ export function squareSvg(square: SquareData): string {
     // The logo large, then 為你安排 / 的行程 with 行程 in the gold of 有單:
     // the word a thumbnail still carries. No car: someone else drives it.
     body.push(
-      mark(SQUARE / 2 - 98, 92, 4),
+      brandMarkLightSvg(SQUARE / 2 - 102, 72, 174),
       label('為你安排', SQUARE / 2, 372, 108, 900, '#ffffff'),
       `<text x="${SQUARE / 2}" y="500" text-anchor="middle" font-family="${FONT}" font-size="108" font-weight="900" letter-spacing="${108 * 0.06}"><tspan fill="#ffffff">的</tspan><tspan fill="#f5c518">行程</tspan></text>`,
     );
   }
   return [
     `<svg xmlns="http://www.w3.org/2000/svg" width="${SQUARE}" height="${SQUARE}" viewBox="0 0 ${SQUARE} ${SQUARE}">`,
-    '<defs><linearGradient id="brand" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1f5fd6" /><stop offset="1" stop-color="#0e9f9a" /></linearGradient></defs>',
+    `<defs><linearGradient id="brand" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1f5fd6" /><stop offset="1" stop-color="#0e9f9a" /></linearGradient>${BADGE_DEFS}</defs>`,
     `<rect width="${SQUARE}" height="${SQUARE}" fill="url(#brand)" />`,
     ...body,
     '</svg>',

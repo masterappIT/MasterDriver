@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref, watch } from 'vue';
-import mark from '../assets/brand/masterapp-mark.svg';
+import mark from '../assets/brand/masterdriver-mark-light.svg';
 import { dealLimits, dealTime, type DriverDeal } from '../deal';
 import { inWeChat } from '../device';
 import { money } from '../format';
@@ -111,10 +111,10 @@ async function drawFrame(c: CanvasRenderingContext2D, deal: DriverDeal, width: n
   const logo = await load(mark).catch(() => null);
   c.font = `800 34px ${FONT}`;
   const markText = 'MasterDriver';
-  const markX = (width - (64 + c.measureText(markText).width)) / 2;
-  if (logo) c.drawImage(logo, markX, BAND / 2 - 19, 50, 38);
+  const markX = (width - (66 + c.measureText(markText).width)) / 2;
+  if (logo) c.drawImage(logo, markX, BAND / 2 - 22, 52, 44);
   c.fillStyle = '#ffffff';
-  c.fillText(markText, markX + 64, BAND / 2 + 12);
+  c.fillText(markText, markX + 66, BAND / 2 + 12);
 
   const photoHeight = height - BAND * 2;
   const photo = deal.car.photoUrl ? await load(deal.car.photoUrl).catch(() => null) : null;

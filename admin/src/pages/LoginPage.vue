@@ -2,6 +2,7 @@
 import { ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { api, session, type AdminAccount } from '../api';
+import brandMark from '../assets/masterdriver-mark-light.svg';
 
 const route = useRoute();
 const router = useRouter();
@@ -35,8 +36,11 @@ async function submit() {
     <div class="login-page__orb login-page__orb--two"></div>
     <form class="login-page__form" @submit.prevent="submit">
       <div class="login-page__brand">
-        <strong>MasterDriver</strong>
-        <span>司機幫｜平台後台</span>
+        <span class="login-page__brand-badge" aria-hidden="true"><img :src="brandMark" alt="" /></span>
+        <div class="login-page__brand-text">
+          <strong>MasterDriver</strong>
+          <span>司機幫｜平台後台</span>
+        </div>
       </div>
       <h1>歡迎回來</h1>
       <p>登入以管理用戶、訂單與平台設定。</p>
@@ -172,10 +176,29 @@ async function submit() {
 
 .login-page__brand {
   display: flex;
-  flex-direction: column;
-  justify-content: center;
+  align-items: center;
+  gap: 14px;
   min-height: 56px;
   color: #fff;
+}
+
+.login-page__brand-badge {
+  display: inline-flex;
+  align-items: center;
+  width: 48px;
+  flex-shrink: 0;
+}
+
+.login-page__brand-badge img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.login-page__brand-text {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
 }
 
 .login-page__brand strong {

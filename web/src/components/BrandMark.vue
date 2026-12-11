@@ -1,19 +1,19 @@
 <script setup lang="ts">
-import mark from '../assets/brand/masterapp-mark.svg';
+import markColor from '../assets/brand/masterdriver-mark.svg';
+import markLight from '../assets/brand/masterdriver-mark-light.svg';
 import { t } from '../i18n';
 
 /**
- * The brand: the white cloud M (supplied by the owner, 2026-10-14) on a harbour-blue tile, with
- * the name beside it. 跨境師傅幫 leads and MasterDriver sits under it, smaller (docs/DESIGN.md,
- * 品牌區隔: the Chinese name is what sets us apart from Master Travel's 「Master App Driver」).
- * `light` drops the tile for a dark or coloured background, where the white mark stands on its own.
+ * Unified Option D frameless brand mark (海藍雙色 M 雲 ＋ 金節點 ＋ 金航線):
+ * - Default (light surfaces): harbour-blue-to-teal M-cloud with golden hexagon node & golden route arc, no outer box.
+ * - `light` (dark/blue surfaces like BrandPanel): white M-cloud with golden hexagon node & golden route arc, no outer box.
  */
 withDefaults(defineProps<{ light?: boolean; size?: number; name?: boolean }>(), { light: false, size: 32, name: true });
 </script>
 
 <template>
   <span class="brand-mark" :class="{ 'brand-mark--light': light }" :style="{ '--brand-size': `${size}px` }">
-    <span class="brand-mark__tile"><img :src="mark" alt="" /></span>
+    <span class="brand-mark__tile"><img :src="light ? markLight : markColor" alt="" /></span>
     <span v-if="name" class="brand-mark__name">
       <b>{{ t('司機幫') }}</b>
       <small>MasterDriver</small>
@@ -32,19 +32,15 @@ withDefaults(defineProps<{ light?: boolean; size?: number; name?: boolean }>(), 
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: var(--brand-size);
-  height: var(--brand-size);
   flex-shrink: 0;
-  border-radius: calc(var(--brand-size) * 0.28);
-  background: linear-gradient(135deg, var(--color-primary), var(--color-teal));
 }
-/* The mark keeps its own 50 × 38 proportions inside the tile. */
+/* Tight 728 × 616 (~1.18:1) frameless mark proportions. */
 .brand-mark__tile img {
   display: block;
-  width: 68%;
-  height: auto;
+  width: calc(var(--brand-size) * 1.18);
+  height: var(--brand-size);
 }
-/* Two lines as tall as the tile: the Chinese name, then MasterDriver in small spaced letters. */
+/* Two lines beside the mark: the Chinese name, then MasterDriver in small spaced letters. */
 .brand-mark__name {
   display: flex;
   flex-direction: column;
@@ -67,16 +63,13 @@ withDefaults(defineProps<{ light?: boolean; size?: number; name?: boolean }>(), 
 }
 .brand-mark--light .brand-mark__name small {
   color: inherit;
-  opacity: 0.8;
+  opacity: 0.86;
 }
 .brand-mark--light {
   color: var(--color-on-primary);
 }
-.brand-mark--light .brand-mark__tile {
-  background: none;
-  width: auto;
-}
 .brand-mark--light .brand-mark__tile img {
-  width: calc(var(--brand-size) * 1.3);
+  width: calc(var(--brand-size) * 1.32);
+  height: auto;
 }
 </style>
