@@ -98,7 +98,7 @@ export function buildNotificationPush(
   const hans = locale === 'zh-Hans';
   const title = hans ? TITLES_HANS[input.kind] : TITLES_HANT[input.kind];
   const detail = [input.pickupAt ? formatHongKongPickup(input.pickupAt) : '', input.summary].filter(Boolean).join('　');
-  const defaultBody = hans ? '点击打开司机帮查看详情' : '點擊打開司機幫查看詳情';
+  const defaultBody = hans ? '点击打开 MasterDriver 查看详情' : '點擊打開 MasterDriver 查看詳情';
   const path =
     input.kind === 'SUPPORT_REPLY'
       ? '/support'

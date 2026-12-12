@@ -15,8 +15,8 @@ withDefaults(defineProps<{ light?: boolean; size?: number; name?: boolean }>(), 
   <span class="brand-mark" :class="{ 'brand-mark--light': light }" :style="{ '--brand-size': `${size}px` }">
     <span class="brand-mark__tile"><img :src="light ? markLight : markColor" alt="" /></span>
     <span v-if="name" class="brand-mark__name">
-      <b>{{ t('司機幫') }}</b>
-      <small>MasterDriver</small>
+      <b>MasterDriver</b>
+      <small>{{ t('司機幫') }}</small>
     </span>
   </span>
 </template>
@@ -40,7 +40,7 @@ withDefaults(defineProps<{ light?: boolean; size?: number; name?: boolean }>(), 
   width: calc(var(--brand-size) * 1.18);
   height: var(--brand-size);
 }
-/* Two lines beside the mark: the Chinese name, then MasterDriver in small spaced letters. */
+/* Two lines beside the mark: MasterDriver primary on top, Chinese subtitle underneath. */
 .brand-mark__name {
   display: flex;
   flex-direction: column;
@@ -48,17 +48,17 @@ withDefaults(defineProps<{ light?: boolean; size?: number; name?: boolean }>(), 
   line-height: 1.1;
 }
 .brand-mark__name b {
-  font-size: calc(var(--brand-size) * 0.52);
+  font-size: calc(var(--brand-size) * 0.5);
   font-weight: 800;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.015em;
   white-space: nowrap;
 }
 .brand-mark__name small {
-  margin-top: calc(var(--brand-size) * 0.06);
+  margin-top: calc(var(--brand-size) * 0.08);
   color: var(--color-text-secondary);
-  font-size: calc(var(--brand-size) * 0.3);
+  font-size: calc(var(--brand-size) * 0.34);
   font-weight: 700;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.06em;
   white-space: nowrap;
 }
 .brand-mark--light .brand-mark__name small {

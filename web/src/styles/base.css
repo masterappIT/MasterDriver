@@ -109,6 +109,9 @@ body {
   max-width: var(--max-width);
   margin: 0 auto;
   min-height: 100vh;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
 }
 
 a {
@@ -130,6 +133,12 @@ h2 {
   padding: var(--space-lg);
   padding-top: calc(var(--space-lg) + env(safe-area-inset-top, 0px));
   padding-bottom: calc(var(--tab-height) + var(--tab-offset) + var(--space-xl) + var(--safe-bottom));
+}
+.page.with-copyright {
+  padding-bottom: var(--space-lg);
+}
+.page.has-action-bar + .copyright {
+  padding-bottom: calc(88px + var(--safe-bottom));
 }
 
 .card {

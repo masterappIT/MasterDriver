@@ -238,7 +238,7 @@ export class LinkPreviewService {
     const settings = await this.prisma.seoPageSetting.findUnique({ where: { page: 'PROFILE' } });
     // 路線 and 地區 stay empty: old values are still stored, but the page no longer shows them.
     const values = { 司機: name, 路線: null, 車型: profile?.vehicleType ?? null, 地區: null };
-    const title = renderSeoTemplate(settings?.title || PROFILE_TITLE, values) || `${name}｜司機幫`;
+    const title = renderSeoTemplate(settings?.title || PROFILE_TITLE, values) || `${name}｜MasterDriver 司機幫`;
     // 「埃爾法・黑・兩地牌 7 座。點開直接約車，不用註冊。」: the car first, short enough for a WeChat card.
     const plateKind = profile?.plateType ? PLATE_KIND[profile.plateType] : null;
     const car = [profile?.vehicleType, profile?.color, [plateKind, profile?.seats ? `${profile.seats} 座` : null].filter(Boolean).join(' ')].filter(Boolean).join('・');

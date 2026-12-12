@@ -40,7 +40,7 @@ onBeforeUnmount(() => {
       </li>
     </ol>
 
-    <RouterLink class="button block large" to="/app">{{ t('打開司機幫') }}</RouterLink>
+    <RouterLink class="button block large" to="/app">{{ t('打開 MasterDriver') }}</RouterLink>
     <p class="guide-index__note">{{ t('有問題？') }}<RouterLink to="/support">{{ t('聯絡客服') }}</RouterLink></p>
   </div>
 </template>

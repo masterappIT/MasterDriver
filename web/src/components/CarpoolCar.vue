@@ -25,7 +25,7 @@ const vehicleLine = (car: CarpoolCar) => {
     </div>
     <strong class="carpool-car__name">{{ car.name ? t(car.name) : t('司機') }}</strong>
     <span class="carpool-car__vehicle">{{ t(vehicleLine(car)) }}</span>
-    <span v-if="car.completedTrips > 0" class="carpool-car__trips">{{ t(`已在司機幫完成 ${car.completedTrips} 張單`) }}</span>
+    <span v-if="car.completedTrips > 0" class="carpool-car__trips">{{ t(`已在 MasterDriver 完成 ${car.completedTrips} 張單`) }}</span>
     <template v-if="showPlates">
       <p v-if="car.platesHidden" class="carpool-car__no-plate">{{ t('司機沒有公開車牌。上車前請先打給司機，確認是哪一輛車。') }}</p>
       <div v-else class="carpool-car__plates"><PlateTag :hk="car.hkPlate" :macau="car.macauPlate" :mainland="car.mainlandPlate" /></div>

@@ -209,7 +209,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="page claim-page">
+  <div class="page claim-page" :class="{ 'has-action-bar': canClaim }">
     <PageBack fallback="/app/pool" history only-in-app />
     <BrandHeader />
 
@@ -348,7 +348,7 @@ onBeforeUnmount(() => {
       <p v-if="order.viewer !== 'driver'" class="claim-page__dispatcher">
         <strong>{{ order.dispatcherName ? t(`${order.dispatcherName} 出的單`) : t('出單者沒有留名') }}</strong>
         <RouterLink v-if="order.dispatcherPageCode && order.viewer === 'other'" class="claim-page__card-link" :to="`/p/${order.dispatcherPageCode}`">{{ t('看名片') }}</RouterLink>
-        <span v-if="order.dispatcherCompletedTrips">{{ t(`已在司機幫完成 ${order.dispatcherCompletedTrips} 張單`) }}</span>
+        <span v-if="order.dispatcherCompletedTrips">{{ t(`已在 MasterDriver 完成 ${order.dispatcherCompletedTrips} 張單`) }}</span>
       </p>
 
       <!-- 拼車: the stops a driver makes, before they claim. -->
@@ -429,7 +429,7 @@ onBeforeUnmount(() => {
       <AdBanner position="CLAIM_PAGE" />
 
       <footer class="claim-page__footer">
-        <RouterLink v-if="order.viewer === 'other'" to="/">{{ t('這張單用司機幫出單 · 免費使用') }}</RouterLink>
+        <RouterLink v-if="order.viewer === 'other'" to="/">{{ t('這張單用 MasterDriver 司機幫出單 · 免費使用') }}</RouterLink>
         <span>{{ t('使用上有問題？') }}<RouterLink to="/support">{{ t('聯絡客服') }}</RouterLink></span>
       </footer>
 

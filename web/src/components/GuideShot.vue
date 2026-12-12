@@ -29,7 +29,7 @@ defineProps<{ name: GuideShotName }>();
     <div v-else-if="name === 'home-screen'" class="shot__screen">
       <span class="shot__icon"></span>
       <span class="shot__icon"></span>
-      <span class="shot__icon shot__icon--ours">{{ t('司機幫') }}</span>
+      <span class="shot__icon shot__icon--ours">MasterDriver</span>
       <span class="shot__icon"></span>
     </div>
 
@@ -560,5 +560,7 @@ defineProps<{ name: GuideShotName }>();
 }
 .shot__icon--ours {
   background: linear-gradient(135deg, var(--color-primary), var(--color-teal));
+  font-size: 7px;
+  letter-spacing: -0.02em;
 }
 </style>

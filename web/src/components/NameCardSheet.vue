@@ -97,10 +97,10 @@ async function draw() {
   c.fillRect(0, 0, SIZE, FRAME_HEIGHT);
   c.textBaseline = 'alphabetic';
 
-  // The band above: the frameless Option D mark and 司機幫, centred.
+  // The band above: the frameless Option D mark and MasterDriver, centred.
   const logo = await load(mark).catch(() => null);
   c.font = `800 34px ${FONT}`;
-  const markText = t('司機幫');
+  const markText = 'MasterDriver';
   const markWidth = 66 + c.measureText(markText).width;
   const markX = (SIZE - markWidth) / 2;
   if (logo) c.drawImage(logo, markX, BAND / 2 - 22, 52, 44);
@@ -202,7 +202,7 @@ async function draw() {
   }
   c.fillStyle = '#8f9db0';
   c.font = `600 24px ${FONT}`;
-  c.fillText(`${t('司機幫')}・MasterDriver`, left, 1024);
+  c.fillText(`MasterDriver・${t('司機幫')}`, left, 1024);
 
   // The bottom right: the QR code to the 名片頁, with what scanning it does.
   const { toCanvas } = await import('qrcode');

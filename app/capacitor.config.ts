@@ -2,7 +2,7 @@ import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
   appId: 'com.masterappinc.masterdriver',
-  appName: '司機幫',
+  appName: 'MasterDriver',
   webDir: '../web/dist-app',
   backgroundColor: '#ffffff',
   ios: {

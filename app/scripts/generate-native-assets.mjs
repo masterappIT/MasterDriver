@@ -181,8 +181,8 @@ function splashSvg(dark = false) {
     <circle cx="1366" cy="1300" r="820" stroke="#FFFFFF" stroke-opacity="0.06" stroke-width="3" />
     <circle cx="1366" cy="1300" r="540" stroke="#FFFFFF" stroke-opacity="0.08" stroke-width="3" />
     ${embeddedFramelessMark('sp', Math.round(1366 - markW / 2), 1046, markH, true)}
-    <text x="1366" y="1434" text-anchor="middle" font-family="${FONT}" font-size="92" font-weight="800" fill="#FFFFFF" letter-spacing="6">司機幫</text>
-    <text x="1366" y="1502" text-anchor="middle" font-family="${FONT}" font-size="34" font-weight="700" fill="#FFFFFF" fill-opacity="0.86" letter-spacing="10">MASTERDRIVER</text>
+    <text x="1366" y="1428" text-anchor="middle" font-family="${FONT}" font-size="88" font-weight="800" fill="#FFFFFF" letter-spacing="2">MasterDriver</text>
+    <text x="1366" y="1502" text-anchor="middle" font-family="${FONT}" font-size="42" font-weight="700" fill="#FFFFFF" fill-opacity="0.88" letter-spacing="8">司機幫</text>
   </svg>`;
 }
 
@@ -201,8 +201,8 @@ function shareSquareSvg() {
     </defs>
     <rect width="600" height="600" fill="url(#sqBody)" />
     <rect width="600" height="108" fill="url(#sqBand)" />
-    ${embeddedFramelessMark('sqTop', 180, 22, 66, true)}
-    <text x="274" y="72" font-family="${FONT}" font-size="48" font-weight="800" fill="#FFFFFF" letter-spacing="3">司機幫</text>
+    ${embeddedFramelessMark('sqTop', 118, 25, 58, true)}
+    <text x="202" y="69" font-family="${FONT}" font-size="40" font-weight="800" fill="#FFFFFF" letter-spacing="1">MasterDriver</text>
 
     <!-- Connector curves from frameless Option D mark to the 3 feature cards -->
     <path d="M162 346 C 190 250, 200 186, 236 186" stroke="#8E9FB6" stroke-width="4.5" stroke-dasharray="9 9" stroke-linecap="round" />
@@ -246,8 +246,8 @@ function shareCardSvg() {
 
     <!-- Top hero brand lockup using frameless mark (no outer box) -->
     ${embeddedFramelessMark('scTop', 90, 58, 108, true)}
-    <text x="242" y="120" font-family="${FONT}" font-size="66" font-weight="800" fill="#FFFFFF" letter-spacing="4">司機幫</text>
-    <text x="244" y="164" font-family="${FONT}" font-size="31" font-weight="600" fill="#FFFFFF" fill-opacity="0.92" letter-spacing="1.5">MasterDriver</text>
+    <text x="242" y="116" font-family="${FONT}" font-size="58" font-weight="800" fill="#FFFFFF" letter-spacing="1">MasterDriver</text>
+    <text x="244" y="162" font-family="${FONT}" font-size="32" font-weight="700" fill="#FFFFFF" fill-opacity="0.92" letter-spacing="4">司機幫</text>
 
     <!-- Left headline & pills -->
     <text x="92" y="366" font-family="${FONT}" font-size="68" font-weight="800" fill="#142033" letter-spacing="2">派單、接單、</text>

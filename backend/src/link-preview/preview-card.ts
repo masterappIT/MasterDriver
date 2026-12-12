@@ -93,7 +93,7 @@ export const escapeHtml = (text: string) =>
 export function previewTags(meta: PreviewMeta): string[] {
   const size = meta.square ? SQUARE : null;
   const tags = [
-    ['property', 'og:site_name', '司機幫 MasterDriver'],
+    ['property', 'og:site_name', 'MasterDriver 司機幫'],
     ['property', 'og:type', 'website'],
     ['property', 'og:title', meta.title],
     ['property', 'og:description', meta.description],
@@ -213,7 +213,7 @@ export function cardSvg(card: CardData): string {
   }
   if (card.completedTrips > 0) {
     chips.push({
-      label: card.kind === 'confirm' ? `已在司機幫安排 ${card.completedTrips} 趟` : `已完成 ${card.completedTrips} 張`,
+      label: card.kind === 'confirm' ? `已在 MasterDriver 安排 ${card.completedTrips} 趟` : `已完成 ${card.completedTrips} 張`,
       fill: '#fff3d6',
       ink: '#8a5a00',
     });
@@ -260,12 +260,12 @@ export function cardSvg(card: CardData): string {
   });
 
   // ---- The left frame: the brand above, the whole photo (or the initial), the plates below.
-  const markWidth = 54 + textWidth('司機幫', 24);
+  const markWidth = 54 + textWidth('MasterDriver', 24);
   const markX = (PHOTO_WIDTH - markWidth) / 2;
   const frame = [
     `<rect x="0" y="0" width="${PHOTO_WIDTH}" height="${CARD_HEIGHT}" fill="url(#brand)" />`,
     brandMarkLightSvg(markX, BAND / 2 - 20, 40),
-    text('司機幫', markX + 54, BAND / 2 + 9, 24, 800, '#ffffff', 200),
+    text('MasterDriver', markX + 54, BAND / 2 + 9, 24, 800, '#ffffff', 240),
   ];
   if (card.photo) {
     frame.push(`<image href="${card.photo}" x="0" y="${BAND}" width="${PHOTO_WIDTH}" height="${PHOTO_HEIGHT}" preserveAspectRatio="xMidYMid meet" />`);
@@ -314,9 +314,9 @@ export function squareSvg(square: SquareData): string {
   const body: string[] = [];
   if (square.kind === 'driver') {
     // A thin brand band, then the car whole, or the initial.
-    const markWidth = 66 + textWidth('司機幫', 34) * 1.06;
+    const markWidth = 66 + textWidth('MasterDriver', 32) * 1.06;
     const x = (SQUARE - markWidth) / 2;
-    body.push(brandMarkLightSvg(x, SQUARE_BAND / 2 - 24, 48), label('司機幫', x + 66 + (markWidth - 66) / 2, SQUARE_BAND / 2 + 12, 34, 800, '#ffffff'));
+    body.push(brandMarkLightSvg(x, SQUARE_BAND / 2 - 24, 48), label('MasterDriver', x + 66 + (markWidth - 66) / 2, SQUARE_BAND / 2 + 11, 32, 800, '#ffffff'));
     if (square.photo) {
       body.push(`<image href="${square.photo}" x="0" y="${SQUARE_BAND}" width="${SQUARE}" height="${SQUARE_PHOTO_HEIGHT}" preserveAspectRatio="xMidYMid meet" />`);
     } else {

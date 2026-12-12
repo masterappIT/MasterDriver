@@ -177,7 +177,7 @@ onMounted(load);
       </form>
 
       <footer class="deal-public__footer hint">
-        <p>{{ t('這個特價由司機自己定。司機幫不審核司機，也不擔保服務；車費由你和司機自行約定並直接支付，平台不收款。') }}</p>
+        <p>{{ t('這個特價由司機自己定。MasterDriver 不審核司機，也不擔保服務；車費由你和司機自行約定並直接支付，平台不收款。') }}</p>
         <p><RouterLink to="/support">{{ t('檢舉這個特價車') }}</RouterLink></p>
       </footer>
     </template>

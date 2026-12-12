@@ -159,7 +159,7 @@ export class SearchPageService {
           car ? `<p>${escapeHtml(car)}</p>` : '',
           page.languages.length ? `<p>${escapeHtml(`會說${page.languages.join('、')}`)}</p>` : '',
           page.intro ? `<p>${escapeHtml(page.intro)}</p>` : '',
-          completed > 0 ? `<p>${escapeHtml(`在司機幫已完成 ${completed} 張單`)}</p>` : '',
+          completed > 0 ? `<p>${escapeHtml(`在 MasterDriver 已完成 ${completed} 張單`)}</p>` : '',
           // No phone numbers here: a passenger opens the page to reach the driver.
           `<p><a href="${escapeHtml(url)}">打開名片頁，直接約車，不用註冊</a></p>`,
         ].filter(Boolean)

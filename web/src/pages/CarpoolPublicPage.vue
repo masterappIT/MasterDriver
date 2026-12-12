@@ -180,7 +180,7 @@ onMounted(load);
       </form>
 
       <footer class="carpool-public__footer hint">
-        <p>{{ t('這趟拼車由司機自己安排。司機幫不審核司機，也不擔保服務；車費由你和司機自行約定並直接支付，平台不收款。') }}</p>
+        <p>{{ t('這趟拼車由司機自己安排。MasterDriver 不審核司機，也不擔保服務；車費由你和司機自行約定並直接支付，平台不收款。') }}</p>
         <p><RouterLink to="/support">{{ t('檢舉這個拼車') }}</RouterLink></p>
       </footer>
     </template>

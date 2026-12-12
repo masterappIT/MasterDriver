@@ -145,7 +145,7 @@ onBeforeUnmount(() => watcher?.disconnect());
 </script>
 
 <template>
-  <div class="page profile">
+  <div class="page profile" :class="{ 'has-action-bar': Boolean(page?.published && !formInView) }">
     <PageBack fallback="/app/profile-page" history only-in-app />
     <LinkProblem v-if="error && !page" :message="error" next="請向介紹你來的司機要一條新的連結。" />
     <div v-else-if="error" class="notice error">{{ error }}</div>
@@ -162,7 +162,7 @@ onBeforeUnmount(() => watcher?.disconnect());
       <section class="card">
         <h1 class="profile__name">{{ page.name ? t(page.name) : t('司機') }}</h1>
         <p class="profile__car">{{ t(vehicleLine(page)) }}</p>
-        <p v-if="page.completedTrips > 0" class="profile__trips">{{ t(`已在司機幫完成 ${page.completedTrips} 張單`) }}</p>
+        <p v-if="page.completedTrips > 0" class="profile__trips">{{ t(`已在 MasterDriver 完成 ${page.completedTrips} 張單`) }}</p>
         <p v-if="page.intro" class="profile__intro">{{ t(page.intro) }}</p>
         <p v-if="page.languages.length" class="profile__facts">
           <span>{{ t(`會說${page.languages.join('、')}`) }}</span>
@@ -247,7 +247,7 @@ onBeforeUnmount(() => watcher?.disconnect());
       </form>
 
       <footer class="profile__footer hint">
-        <p>{{ t('這是司機自己的頁面。司機幫不審核司機，也不擔保服務；車費和行程由你和司機自行約定，平台不收款。') }}</p>
+        <p>{{ t('這是司機自己的頁面。MasterDriver 不審核司機，也不擔保服務；車費和行程由你和司機自行約定，平台不收款。') }}</p>
         <p>
           <RouterLink to="/support">{{ t('檢舉這個頁面') }}</RouterLink>
         </p>
@@ -262,10 +262,6 @@ onBeforeUnmount(() => watcher?.disconnect());
 </template>
 
 <style scoped>
-.profile {
-  /* Room for the bottom button. */
-  padding-bottom: calc(96px + var(--safe-bottom));
-}
 .profile__form {
   scroll-margin-top: var(--space-lg);
 }

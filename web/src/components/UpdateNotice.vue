@@ -80,7 +80,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
 
 <template>
   <div v-if="image && route.meta.app" v-show="shown" class="update-notice" role="dialog" aria-modal="true" :aria-label="t('更新說明')">
-    <img class="update-notice__image" :src="image" :alt="t('司機幫更新說明')" @load="loaded" @error="failed" />
+    <img class="update-notice__image" :src="image" :alt="t('MasterDriver 更新說明')" @load="loaded" @error="failed" />
     <button class="update-notice__close" type="button" :aria-label="t('關閉')" @click="close">
       <AppIcon name="close" :size="22" />
     </button>

@@ -255,7 +255,7 @@ test('search engines: nothing is indexed until the admin allows it, and a 名片
   const guide = await pages.page('/guide/deal');
   assert.equal(guide.indexable, true);
   assert.match(guide.html, /<link rel="canonical" href="https:\/\/md.example\/guide\/deal" \/>/);
-  assert.match(guide.html, /<h1>特價車｜司機幫使用教學<\/h1>/);
+  assert.match(guide.html, /<h1>特價車｜MasterDriver 司機幫使用教學<\/h1>/);
   assert.match(guide.html, /<a href="https:\/\/md.example\/guide\/dispatch">出單派到群<\/a>/);
   assert.equal((await pages.page('/guide/nope')).indexable, false, 'an unknown guide is not a page');
   assert.ok((await pages.sitemap())!.includes('<loc>https://md.example/guide</loc>'));
@@ -286,14 +286,14 @@ test('search engines: nothing is indexed until the admin allows it, and a 名片
 
 test('a 使用教學 link names its guide over the generic picture; an unknown guide gets the generic preview', async () => {
   const deal = await previews.page('/guide/deal');
-  assert.equal(deal.title, '特價車｜司機幫使用教學');
+  assert.equal(deal.title, '特價車｜MasterDriver 司機幫使用教學');
   assert.equal(deal.description, '開你自己的專屬路線，乘客用專屬連結直接向你下單，不經任何中介。');
   assert.equal(deal.url, 'https://md.test/guide/deal');
   assert.equal(deal.image, 'https://md.test/share-card.jpg');
-  assert.equal((await previews.page('/guide/')).title, '司機幫使用教學');
+  assert.equal((await previews.page('/guide/')).title, 'MasterDriver 司機幫使用教學');
   // What nginx puts into the page a visitor opens: the square, as iOS hands WeChat.
   const tags = await previews.tags('/guide');
-  assert.equal(tags?.title, '司機幫使用教學');
+  assert.equal(tags?.title, 'MasterDriver 司機幫使用教學');
   assert.equal(tags?.image, 'https://md.test/share-square.jpg');
   assert.equal((await previews.page('/guide/nope')).title, GENERIC);
   assert.equal(await previews.tags('/guide/nope'), null);

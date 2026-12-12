@@ -125,9 +125,9 @@ function done() {
             <img :src="mark" alt="" />
           </div>
           <div class="login__title-block">
-            <strong>{{ t('司機幫') }}</strong>
+            <strong>MasterDriver</strong>
             <div class="login__meta-row">
-              <span class="login__en">MasterDriver</span>
+              <span class="login__en">{{ t('司機幫') }}</span>
               <span class="login__plates" :aria-label="t('香港、內地、澳門跨境')">
                 <b class="login__plate login__plate--hk">{{ t('港') }}</b>
                 <b class="login__plate login__plate--black">{{ t('粵・澳') }}</b>
@@ -344,7 +344,7 @@ html.login-viewport body {
 .login__title-block strong {
   font-size: 24px;
   font-weight: 800;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.015em;
   line-height: 1.15;
 }
 .login__meta-row {
@@ -354,10 +354,10 @@ html.login-viewport body {
   gap: var(--space-sm);
 }
 .login__en {
-  font-size: 13px;
-  font-weight: 600;
+  font-size: 13.5px;
+  font-weight: 700;
   letter-spacing: 0.06em;
-  color: rgba(255, 255, 255, 0.88);
+  color: rgba(255, 255, 255, 0.9);
 }
 .login__plates {
   display: inline-flex;

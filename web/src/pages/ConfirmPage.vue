@@ -183,7 +183,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="page confirm-page">
+  <div class="page confirm-page" :class="{ 'has-action-bar': Boolean(trip && !trip.passengerConfirmedAt && trip.status !== 'CANCELLED' && trip.status !== 'COMPLETED') }">
     <LinkProblem v-if="error && !trip" :message="error" next="請聯絡為你安排行程的司機，取得新的連結。" />
     <div v-else-if="error" class="notice error">{{ error }}</div>
     <template v-if="trip">
