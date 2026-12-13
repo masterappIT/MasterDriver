@@ -1,1 +1,12 @@
-[]
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.masterappinc.masterdriver",
+      "sha256_cert_fingerprints": [
+        "C2:35:A8:3F:CC:CD:00:96:42:E8:41:B2:C8:5F:D9:AA:07:B0:3A:F8:6F:A2:66:F2:3C:8F:C1:A8:E5:40:C3:AE"
+      ]
+    }
+  }
+]

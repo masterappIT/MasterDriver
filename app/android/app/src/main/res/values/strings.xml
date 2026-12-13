@@ -4,4 +4,6 @@
     <string name="title_activity_main">MasterDriver</string>
     <string name="package_name">com.masterappinc.masterdriver</string>
     <string name="custom_url_scheme">com.masterappinc.masterdriver</string>
+    <string name="push_channel_alerts_name">Trip &amp; Dispatch Alerts</string>
+    <string name="push_channel_alerts_description">Order dispatches, pool orders, booking inquiries, and support replies</string>
 </resources>

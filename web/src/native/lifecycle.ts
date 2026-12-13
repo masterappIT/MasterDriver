@@ -1,6 +1,7 @@
 import { watch } from 'vue';
 import type { Router } from 'vue-router';
 import { api, registerBeforeSignOut, session } from '../api';
+import { toast } from '../toast';
 import { refreshUnread } from '../unread';
 import {
   APP_VERSION,
@@ -9,6 +10,7 @@ import {
   isNativeApp,
   nativePlatform,
   setNativeStatusBar,
+  type NativePushPermissionState,
 } from './runtime';
 
 const ROOT_PATHS = new Set(['/app', '/app/pool', '/app/orders', '/app/me', '/login']);
@@ -20,6 +22,8 @@ let lastBackgroundAt = 0;
 
 /** Dispatched on `window` when the native App returns to foreground after >= 15 seconds. */
 export const APP_RESUME_EVENT = 'md:app-resume';
+/** Dispatched on `window` every time the native App becomes active (e.g. returning from system settings). */
+export const APP_ACTIVE_EVENT = 'md:app-active';
 
 function extractInAppPath(rawUrl: string): string | null {
   try {
@@ -33,12 +37,12 @@ function extractInAppPath(rawUrl: string): string | null {
   }
 }
 
-async function setupNativePush(router: Router) {
+async function setupNativePush(router: Router | null, allowPrompt = true): Promise<NativePushPermissionState> {
   const push = capacitor()?.Plugins?.PushNotifications;
   const platform = nativePlatform();
-  if (!push || !platform) return;
+  if (!push || !platform) return 'unavailable';
 
-  if (!pushListenersBound) {
+  if (!pushListenersBound && router) {
     pushListenersBound = true;
     void push.addListener('registration', (token) => {
       activePushToken = token.value;
@@ -59,15 +63,29 @@ async function setupNativePush(router: Router) {
 
   try {
     let perm = await push.checkPermissions();
-    if (perm.receive === 'prompt' || perm.receive === 'prompt-with-rationale') {
+    if (allowPrompt && (perm.receive === 'prompt' || perm.receive === 'prompt-with-rationale')) {
+      if (perm.receive === 'prompt-with-rationale') {
+        toast('開啟通知後，手機鎖屏也能即時收到新單、詢價與客服回覆');
+      }
       perm = await push.requestPermissions();
     }
     if (perm.receive === 'granted') {
       await push.register();
+      return 'granted';
     }
+    if (perm.receive === 'denied' || perm.receive === 'prompt' || perm.receive === 'prompt-with-rationale') {
+      return perm.receive;
+    }
+    return 'unavailable';
   } catch {
     /* simulator or push capability not enabled yet */
+    return 'unavailable';
   }
+}
+
+/** Requests or registers push notifications from the in-app Notification Settings page. */
+export async function enableNativePushNotifications(): Promise<NativePushPermissionState> {
+  return setupNativePush(null, true);
 }
 
 export function initNativeLifecycle(router: Router) {
@@ -142,6 +160,10 @@ export function initNativeLifecycle(router: Router) {
       lastBackgroundAt = Date.now();
       return;
     }
+    if (session.user && !activePushToken) {
+      void setupNativePush(router, false);
+    }
+    if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(APP_ACTIVE_EVENT));
     if (lastBackgroundAt > 0 && Date.now() - lastBackgroundAt >= RESUME_REFRESH_MS) {
       if (session.user) void refreshUnread();
       if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(APP_RESUME_EVENT));

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { apiUrl, mediaUrl, publicUrl } from './runtime';
+import { apiUrl, mediaUrl, photoSaveErrorText, publicUrl, saveDataUrlToPhotos } from './runtime';
 import {
   clearOfflineTrips,
   readOfflineHomeTrips,
@@ -76,4 +76,71 @@ test('48-hour offline trip cache keeps active near-term trips per user and clear
   await clearOfflineTrips();
   assert.equal(await readOfflineHomeTrips('user_1', now), null);
   assert.equal(await readOfflineOrderDetail('user_1', 'ord_claimed', now), null);
+});
+
+test('saveDataUrlToPhotos uses Android GallerySaver directly and distinguishes permission denial from generic failure', async () => {
+  const win = globalThis as unknown as { window?: { Capacitor?: unknown } };
+  const previousWindow = win.window;
+  try {
+    let savedArgs: { dataUrl?: string; filename?: string } | null = null;
+    win.window = {
+      Capacitor: {
+        isNativePlatform: () => true,
+        getPlatform: () => 'android',
+        Plugins: {
+          GallerySaver: {
+            saveImage: async (opts: { dataUrl?: string; filename?: string }) => {
+              savedArgs = opts;
+              return { uri: 'content://media/external/images/media/42' };
+            },
+          },
+        },
+      },
+    };
+    const ok = await saveDataUrlToPhotos('data:image/png;base64,iVBORw0KGgo=', 'name-card.png');
+    assert.equal(ok, 'saved');
+    assert.deepEqual(savedArgs, { dataUrl: 'data:image/png;base64,iVBORw0KGgo=', filename: 'name-card.png' });
+
+    win.window = {
+      Capacitor: {
+        isNativePlatform: () => true,
+        getPlatform: () => 'android',
+        Plugins: {
+          GallerySaver: {
+            saveImage: async () => {
+              const err = new Error('Storage write permission denied') as Error & { code?: string };
+              err.code = 'PERMISSION_DENIED';
+              throw err;
+            },
+          },
+        },
+      },
+    };
+    const denied = await saveDataUrlToPhotos('data:image/png;base64,iVBORw0KGgo=', 'name-card.png');
+    assert.equal(denied, 'denied');
+    assert.match(photoSaveErrorText('denied'), /儲存權限/);
+
+    win.window = {
+      Capacitor: {
+        isNativePlatform: () => true,
+        getPlatform: () => 'ios',
+        Plugins: {
+          Filesystem: {
+            writeFile: async () => ({ uri: 'file:///tmp/name-card.png' }),
+          },
+          Media: {
+            savePhoto: async () => {
+              throw new Error('User denied access to photo library');
+            },
+          },
+        },
+      },
+    };
+    const iosDenied = await saveDataUrlToPhotos('data:image/png;base64,iVBORw0KGgo=', 'name-card.png');
+    assert.equal(iosDenied, 'denied');
+    assert.match(photoSaveErrorText('denied'), /MasterDriver → 照片/);
+  } finally {
+    if (previousWindow === undefined) delete win.window;
+    else win.window = previousWindow;
+  }
 });

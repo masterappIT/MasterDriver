@@ -74,3 +74,25 @@ test('Universal Links AASA explicitly excludes /download and /download/*', () =>
   assert.deepEqual(detail.components[0], { '/': '/download', exclude: true });
   assert.deepEqual(detail.components[1], { '/': '/download/*', exclude: true });
 });
+
+test('Android Digital Asset Links declares com.masterappinc.masterdriver with a valid SHA-256 fingerprint', () => {
+  const links = JSON.parse(
+    readFileSync(resolve(webPublicDir, '.well-known/assetlinks.json'), 'utf8'),
+  ) as Array<{
+    relation: string[];
+    target: {
+      namespace: string;
+      package_name: string;
+      sha256_cert_fingerprints: string[];
+    };
+  }>;
+  assert.ok(Array.isArray(links) && links.length >= 1);
+  const entry = links[0];
+  assert.ok(entry.relation.includes('delegate_permission/common.handle_all_urls'));
+  assert.equal(entry.target.namespace, 'android_app');
+  assert.equal(entry.target.package_name, 'com.masterappinc.masterdriver');
+  assert.ok(entry.target.sha256_cert_fingerprints.length >= 1);
+  for (const fp of entry.target.sha256_cert_fingerprints) {
+    assert.match(fp, /^([0-9A-F]{2}:){31}[0-9A-F]{2}$/);
+  }
+});

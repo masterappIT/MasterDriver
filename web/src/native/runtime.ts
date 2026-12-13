@@ -31,6 +31,10 @@ interface CapacitorBridge {
     Media?: {
       savePhoto(options: { path: string }): Promise<unknown>;
     };
+    GallerySaver?: {
+      saveImage(options: { dataUrl?: string; path?: string; filename?: string }): Promise<{ uri?: string }>;
+      openNotificationSettings?(): Promise<void>;
+    };
     Share?: {
       share(options: { title?: string; text?: string; url?: string; files?: string[] }): Promise<unknown>;
     };
@@ -220,16 +224,51 @@ async function writeDataUrlToCache(dataUrl: string, filename: string): Promise<s
   return written.uri;
 }
 
+export type PhotoSaveOutcome = 'saved' | 'shared' | 'denied' | 'failed';
+export type NativePushPermissionState = 'granted' | 'denied' | 'prompt' | 'prompt-with-rationale' | 'unavailable';
+
+function isPermissionDeniedError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const record = error as { code?: unknown; errorMessage?: unknown; message?: unknown };
+  const text = `${String(record.code ?? '')} ${String(record.errorMessage ?? '')} ${String(record.message ?? '')}`.toLowerCase();
+  return text.includes('permission_denied') || text.includes('accessdenied') || text.includes('denied') || text.includes('not authorized');
+}
+
+/** Localized user-facing hint (Traditional Chinese source for `t()`) when saving an image to the system album fails. */
+export function photoSaveErrorText(outcome: 'denied' | 'failed'): string {
+  if (outcome === 'denied') {
+    return nativePlatform() === 'ios'
+      ? '未開啟相簿權限，請到手機「設定 → MasterDriver → 照片」允許加入照片，或點下方「分享圖片」'
+      : '未允許儲存權限，請在系統提示按允許，或點下方「分享圖片」';
+  }
+  return '儲存失敗，請點下方「分享圖片」傳送或稍後再試';
+}
+
 /** Saves a generated PNG data URL directly to the phone's system photo library (falls back to native Share sheet if Media plugin is absent). */
-export async function saveDataUrlToPhotos(dataUrl: string, filename = 'masterdriver-card.png'): Promise<'saved' | 'shared' | 'failed'> {
+export async function saveDataUrlToPhotos(dataUrl: string, filename = 'masterdriver-card.png'): Promise<PhotoSaveOutcome> {
+  const gallerySaver = capacitor()?.Plugins?.GallerySaver;
+  if (gallerySaver) {
+    try {
+      await gallerySaver.saveImage({ dataUrl, filename });
+      hapticSuccess();
+      return 'saved';
+    } catch (error) {
+      return isPermissionDeniedError(error) ? 'denied' : 'failed';
+    }
+  }
+
   try {
     const uri = await writeDataUrlToCache(dataUrl, filename);
     if (!uri) return 'failed';
     const media = capacitor()?.Plugins?.Media;
     if (media) {
-      await media.savePhoto({ path: uri });
-      hapticSuccess();
-      return 'saved';
+      try {
+        await media.savePhoto({ path: uri });
+        hapticSuccess();
+        return 'saved';
+      } catch (error) {
+        return isPermissionDeniedError(error) ? 'denied' : 'failed';
+      }
     }
     const share = capacitor()?.Plugins?.Share;
     if (share) {
@@ -239,6 +278,33 @@ export async function saveDataUrlToPhotos(dataUrl: string, filename = 'masterdri
     return 'failed';
   } catch {
     return 'failed';
+  }
+}
+
+export async function getNativePushPermission(): Promise<NativePushPermissionState> {
+  if (!isNativeApp) return 'unavailable';
+  const push = capacitor()?.Plugins?.PushNotifications;
+  if (!push) return 'unavailable';
+  try {
+    const { receive } = await push.checkPermissions();
+    if (receive === 'granted' || receive === 'denied' || receive === 'prompt' || receive === 'prompt-with-rationale') {
+      return receive;
+    }
+    return 'prompt';
+  } catch {
+    return 'unavailable';
+  }
+}
+
+export async function openNativeNotificationSettings(): Promise<boolean> {
+  if (!isNativeApp) return false;
+  const opener = capacitor()?.Plugins?.GallerySaver?.openNotificationSettings;
+  if (!opener) return false;
+  try {
+    await opener();
+    return true;
+  } catch {
+    return false;
   }
 }
 

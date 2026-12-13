@@ -5,7 +5,7 @@ import { dealLimits, dealTime, type DriverDeal } from '../deal';
 import { inWeChat } from '../device';
 import { money } from '../format';
 import { t } from '../i18n';
-import { isNativeApp, loadCanvasImage, saveDataUrlToPhotos, shareDataUrlImage } from '../native';
+import { isNativeApp, loadCanvasImage, photoSaveErrorText, saveDataUrlToPhotos, shareDataUrlImage } from '../native';
 import { toast } from '../toast';
 import BottomSheet from './BottomSheet.vue';
 
@@ -48,7 +48,7 @@ async function saveToAlbum() {
   try {
     const outcome = await saveDataUrlToPhotos(picture.value, `deal-${shape.value}.png`);
     if (outcome === 'saved') toast('已儲存到手機相簿');
-    else if (outcome === 'failed') toast('儲存失敗，請檢查相簿權限或長按圖片儲存');
+    else if (outcome === 'denied' || outcome === 'failed') toast(photoSaveErrorText(outcome));
   } finally {
     saving.value = false;
   }

@@ -20,6 +20,7 @@ backend/generated
 *.local
 
 # Native App build artifacts & signing secrets (never commit keys/credentials)
+app/keys/
 app/ios/App/Pods
 app/ios/DerivedData
 app/ios/build
@@ -27,6 +28,7 @@ app/android/.gradle
 app/android/build
 app/android/app/build
 app/android/local.properties
+app/android/keystore.properties
 *.keystore
 *.jks
 *.p8

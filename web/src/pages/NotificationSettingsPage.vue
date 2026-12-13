@@ -1,10 +1,18 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { api, errorText } from '../api';
 import { alertPreference, playTone, TONES, unlockSound, type AlertTone } from '../alert-sound';
 import PageBack from '../components/PageBack.vue';
 import { t } from '../i18n';
-import { isNativeApp } from '../native';
+import {
+  APP_ACTIVE_EVENT,
+  enableNativePushNotifications,
+  getNativePushPermission,
+  isNativeApp,
+  nativePlatform,
+  openNativeNotificationSettings,
+  type NativePushPermissionState,
+} from '../native';
 import { toast } from '../toast';
 
 type Group = 'DISPATCHED' | 'CLAIMED' | 'BOOKINGS' | 'SUPPORT' | 'POOL';
@@ -25,6 +33,36 @@ const sound = ref(alertPreference.sound);
 const tone = ref<AlertTone>(alertPreference.tone);
 const off = ref<Group[] | null>(null);
 const error = ref('');
+const pushPerm = ref<NativePushPermissionState>('unavailable');
+const platform = nativePlatform();
+
+const soundDetail = computed(() => {
+  if (!isNativeApp) {
+    return '打開 MasterDriver 後先點一下畫面，之後有新通知才會響。iPhone 靜音時不響，也不支援震動';
+  }
+  if (platform === 'android') {
+    return 'App 開啟時的站內提醒音與震動；鎖屏或背景推播的鈴聲與震動由手機系統通知設定控制';
+  }
+  return 'App 開啟時的站內提醒音；iPhone 切至靜音模式時不響。鎖屏或背景推播由系統通知控制';
+});
+
+async function refreshPushPermission() {
+  if (!isNativeApp) return;
+  pushPerm.value = await getNativePushPermission();
+}
+
+async function turnOnSystemPush() {
+  if (pushPerm.value === 'prompt' || pushPerm.value === 'prompt-with-rationale') {
+    const next = await enableNativePushNotifications();
+    pushPerm.value = next;
+    if (next === 'granted') toast('已開啟系統推播通知');
+    return;
+  }
+  const opened = await openNativeNotificationSettings();
+  if (!opened) {
+    toast('請到手機「設定 → MasterDriver → 通知」開啟允許通知');
+  }
+}
 
 async function preview(which: AlertTone) {
   if (!(await unlockSound()) || !playTone(which)) toast('這個瀏覽器不能播放提示音');
@@ -55,10 +93,20 @@ async function toggle(key: Group, on: boolean) {
 }
 
 onMounted(async () => {
+  if (typeof window !== 'undefined') {
+    window.addEventListener(APP_ACTIVE_EVENT, refreshPushPermission);
+  }
+  void refreshPushPermission();
   try {
     off.value = (await api<{ off: Group[] }>('GET', '/me/notification-settings')).off;
   } catch (e) {
     error.value = errorText(e);
+  }
+});
+
+onBeforeUnmount(() => {
+  if (typeof window !== 'undefined') {
+    window.removeEventListener(APP_ACTIVE_EVENT, refreshPushPermission);
   }
 });
 </script>
@@ -69,12 +117,38 @@ onMounted(async () => {
     <PageBack :title="t('通知設定')" fallback="/app/notifications" history />
     <div v-if="error" class="notice error">{{ error }}</div>
 
+    <section
+      v-if="isNativeApp && (pushPerm === 'denied' || pushPerm === 'prompt' || pushPerm === 'prompt-with-rationale')"
+      class="card settings__push-banner"
+    >
+      <div class="settings__push-copy">
+        <strong>{{ pushPerm === 'denied' ? t('這部手機尚未允許系統通知') : t('開啟系統鎖屏推播通知') }}</strong>
+        <small>
+          {{
+            pushPerm === 'denied'
+              ? platform === 'android'
+                ? t('目前鎖屏或切到其他 App 時收不到新單、詢價與客服提醒，請開啟系統通知權限。')
+                : t('請到手機「設定 → MasterDriver → 通知」開啟允許通知，鎖屏時才收得到新單與客服提醒。')
+              : t('允許通知後，手機鎖屏或切到微信、WhatsApp 時也能即時收到新單與客服回覆。')
+          }}
+        </small>
+      </div>
+      <button
+        v-if="pushPerm !== 'denied' || platform === 'android'"
+        class="button small"
+        type="button"
+        @click="turnOnSystemPush"
+      >
+        {{ pushPerm === 'denied' ? t('前往系統設定') : t('開啟通知') }}
+      </button>
+    </section>
+
     <section class="card settings__group">
       <span class="section-label">{{ t('這部手機') }}</span>
       <label class="settings__line">
         <span class="settings__text">
           {{ t('提示音和震動') }}
-          <small>{{ t('打開 MasterDriver 後先點一下畫面，之後有新通知才會響。iPhone 靜音時不響，也不支援震動') }}</small>
+          <small>{{ t(soundDetail) }}</small>
         </span>
         <input v-model="sound" class="switch" type="checkbox" @change="setSound" />
       </label>
@@ -118,6 +192,29 @@ onMounted(async () => {
 .settings__group {
   padding-top: var(--space-md);
   padding-bottom: var(--space-sm);
+}
+.settings__push-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-md);
+  border-color: rgba(230, 162, 6, 0.36);
+  background: var(--color-gold-tint);
+}
+.settings__push-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.settings__push-copy strong {
+  color: var(--color-gold-ink);
+  font-size: var(--font-label);
+}
+.settings__push-copy small {
+  color: var(--color-text-secondary);
+  font-size: var(--font-caption);
+  line-height: 1.5;
 }
 .settings__line {
   display: flex;

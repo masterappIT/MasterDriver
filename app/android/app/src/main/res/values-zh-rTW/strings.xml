@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">MasterDriver</string>
+    <string name="title_activity_main">MasterDriver</string>
+    <string name="push_channel_alerts_name">行程與派單通知</string>
+    <string name="push_channel_alerts_description">新單搶單、接單池提醒、名片與特價車預約及客服回覆通知</string>
+</resources>
