@@ -57,7 +57,7 @@ export class SearchPageService {
     return this.closed(site, clean);
   }
 
-  /** The sitemap: the home page, 使用教學 and every 名片頁 its driver let be found. Null while it is switched off. */
+  /** The sitemap: the home page, App download page, 使用教學 and every 名片頁 its driver let be found. Null while it is switched off. */
   async sitemap(): Promise<string | null> {
     const site = await this.site();
     if (!site.allowIndexing || !site.sitemapEnabled || !site.canonicalOrigin) return null;
@@ -73,6 +73,7 @@ export class SearchPageService {
       '<?xml version="1.0" encoding="UTF-8"?>',
       '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
       url(`${site.canonicalOrigin}/`),
+      url(`${site.canonicalOrigin}/download/`),
       ...[guidePath(), ...GUIDES.map((guide) => guidePath(guide.slug))].map((path) => url(`${site.canonicalOrigin}${path}`)),
       ...pages.map((page) => url(`${site.canonicalOrigin}/p/${page.code}`, page.updatedAt)),
       '</urlset>',

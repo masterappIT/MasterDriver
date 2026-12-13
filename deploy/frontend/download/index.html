@@ -1,0 +1,502 @@
+<!doctype html>
+<!-- MasterDriver 司機幫 App 下載頁（https://masterdriverapp.masterappinc.com/download/）。
+     參考 dualplate 下載頁實作，所有資源與下載位址均使用絕對路徑（/download/...、/favicon.svg 等），
+     不論以 /download 或 /download/ 打開皆不會出現相對路徑失效。
+     徽章為 Apple、Google 官方原圖無損 PNG（/download/badges/），配合 color-scheme: only light 防止 Android 瀏覽器深色模式反色。 -->
+<html lang="zh-Hant-HK">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>MasterDriver 司機幫 App｜跨境司機派單、接單、新單即時推播</title>
+<meta name="description" content="MasterDriver 司機幫手機 App：常駐登入免重驗證，接單池新單、客人詢價與行程變更鎖屏即時通知，過關斷網仍可查看近期行程。">
+<link rel="canonical" href="https://masterdriverapp.masterappinc.com/download/">
+<!-- 分享預覽：預設用方形圖，從 iPhone 分享到微信時中間不會被裁切；
+     WhatsApp、Facebook、iMessage、Telegram、LINE 等預覽機器人由 nginx 轉去 /download/preview.html 拿寬版圖（deploy/frontend/web.conf）。
+     兩個檔案的標題與描述須保持一致。 -->
+<meta property="og:site_name" content="MasterDriver 司機幫">
+<meta property="og:type" content="website">
+<meta property="og:locale" content="zh_HK">
+<meta property="og:title" content="MasterDriver 司機幫 App｜跨境司機派單、接單、新單即時推播">
+<meta property="og:description" content="MasterDriver 司機幫手機 App：常駐登入免重驗證，接單池新單、客人詢價與行程變更鎖屏即時通知，過關斷網仍可查看近期行程。">
+<meta property="og:url" content="https://masterdriverapp.masterappinc.com/download/">
+<meta property="og:image" content="https://masterdriverapp.masterappinc.com/download/share-square.jpg">
+<meta property="og:image:width" content="600">
+<meta property="og:image:height" content="600">
+<meta property="og:image:alt" content="MasterDriver 司機幫 App 圖示：iPhone、Android 手機 App">
+<meta name="twitter:card" content="summary">
+<meta name="color-scheme" content="only light">
+<meta name="theme-color" content="#EDF2F7">
+<!-- App Store 正式上架取得 App ID 後取消註解，在 iPhone Safari 頂部顯示「在 App Store 打開」橫額：
+<meta name="apple-itunes-app" content="app-id=YOUR_APP_ID, app-argument=https://masterdriverapp.masterappinc.com/">
+-->
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png">
+<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
+<script>
+  // 按手機語言顯示：繁體（zh-Hant、zh-HK、zh-MO、zh-TW）、簡體（其他 zh）、其他語言顯示英文。
+  // 只看第一個（即裝置）語言；網址加 ?lang=zh-Hant / zh-Hans / en 可指定（測試用）。
+  // 分享預覽與搜尋引擎讀到的是寫在檔案裏的繁體內容。
+  (function () {
+    var m = location.search.match(/[?&]lang=([^&]+)/)
+    var l = (m ? decodeURIComponent(m[1]) : ((navigator.languages && navigator.languages[0]) || navigator.language || '')).toLowerCase()
+    var lang = !l ? 'zh-Hant' : !/^zh/.test(l) ? 'en' : /hans/.test(l) ? 'zh-Hans' : /hant|-hk|-mo|-tw/.test(l) ? 'zh-Hant' : 'zh-Hans'
+    document.documentElement.lang = lang === 'zh-Hant' ? 'zh-Hant-HK' : lang
+    document.documentElement.setAttribute('data-lang', lang)
+    window.MasterBoxChat = window.MasterBoxChat || []
+    window.MasterBoxChat.push(['setLocale', lang])
+  })()
+</script>
+<style>
+  :root {
+    color-scheme: only light;
+    --primary: #1F5FD6; --primary-deep: #1749A8; --teal: #0E9F9A; --gold: #E6A206;
+    --paper: #EDF2F7; --card: #FFFFFF; --ink: #142033; --ink-2: #556579; --ink-3: #8F9DB0; --rule: #D3DCE7;
+    --stage: 288px; --icon: 200px; --scale: .1953125; /* 200 / 1024 */
+    --badge: 48px; /* 徽章可見高度；Apple 規定螢幕上最小 40 */
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body {
+    min-height: 100vh; min-height: 100svh; display: flex; flex-direction: column;
+    background:
+      radial-gradient(640px 420px at 16% 12%, rgba(31, 95, 214, .11), transparent 70%),
+      radial-gradient(560px 420px at 86% 84%, rgba(14, 159, 154, .10), transparent 72%),
+      var(--paper);
+    color: var(--ink);
+    font-family: -apple-system, "PingFang TC", "Microsoft JhengHei", "Noto Sans TC", sans-serif;
+    -webkit-font-smoothing: antialiased; -webkit-tap-highlight-color: transparent;
+  }
+  html[data-lang="zh-Hans"] body { font-family: -apple-system, "PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif; }
+  html[data-lang="en"] body { font-family: -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+  main {
+    flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 24px;
+    padding: 32px 24px calc(48px + 8vh);
+  }
+
+  /* 圖示舞台：淡紋圈＋Option D 白玉琉璃海藍 M 雲 App 圖示 */
+  .stage { position: relative; width: var(--stage); height: var(--stage); margin: -16px 0; display: grid; place-items: center; }
+  .guilloche { position: absolute; inset: 0; width: 100%; height: 100%; opacity: .075; }
+  .icon {
+    position: relative; width: var(--icon); height: var(--icon); overflow: hidden;
+    border-radius: 22.37%;
+    background: linear-gradient(135deg, #FFFFFF 0%, #F0F5FD 58%, #E2F3F2 100%);
+    box-shadow: 0 14px 34px rgba(20, 32, 51, .11), inset 0 0 0 1px rgba(255, 255, 255, .92);
+    -webkit-mask-image: -webkit-radial-gradient(white, black);
+  }
+  .art { position: absolute; left: 0; top: 0; width: 1024px; height: 1024px; transform: scale(var(--scale)); transform-origin: 0 0; }
+  .icon-svg { display: block; width: 1024px; height: 1024px; }
+  .shine { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+  .band {
+    position: absolute; top: -220px; left: -520px; width: 200px; height: 1500px; opacity: 0;
+    background: linear-gradient(90deg, rgba(255,255,255,0), rgba(255,255,255,.55) 50%, rgba(255,255,255,0));
+  }
+
+  /* 雙層進場與流光動畫：M 雲與金航線交會合位，之後每 4.2 秒輕掃一道琉璃反光 */
+  .play .cloud-group { animation: cloud-move .92s both; }
+  .play .ribbon-group { animation: ribbon-move .92s both; }
+  .play.icon { animation: settle .26s ease-out .78s both; }
+  .play .jewel { animation: glint .38s ease-out .82s both; }
+  .play .band { animation: sweep 4.2s ease-in-out 1.08s infinite; }
+  @keyframes cloud-move {
+    0%, 10% { transform: translate(0, 0); animation-timing-function: cubic-bezier(.2, .8, .3, 1); }
+    42% { transform: translate(-26px, -30px); animation-timing-function: cubic-bezier(.34, 1.56, .64, 1); }
+    100% { transform: translate(0, 0); }
+  }
+  @keyframes ribbon-move {
+    0%, 10% { transform: translate(0, 0); animation-timing-function: cubic-bezier(.2, .8, .3, 1); }
+    42% { transform: translate(32px, 28px); animation-timing-function: cubic-bezier(.34, 1.56, .64, 1); }
+    100% { transform: translate(0, 0); }
+  }
+  @keyframes settle { 0%, 100% { transform: scale(1); } 40% { transform: scale(.975); } }
+  @keyframes glint { 0%, 100% { filter: brightness(1); } 35% { filter: brightness(1.45); } }
+  @keyframes sweep {
+    0% { opacity: 1; transform: translateX(0) rotate(22deg); }
+    18% { opacity: 1; transform: translateX(1650px) rotate(22deg); }
+    18.5%, 100% { opacity: 0; transform: translateX(1650px) rotate(22deg); }
+  }
+
+  /* 名稱與說明（英文優先品牌層級：MasterDriver 司機幫） */
+  .intro { text-align: center; max-width: 500px; }
+  h1 { margin: 0; font-size: 24px; line-height: 32px; font-weight: 800; color: var(--ink); letter-spacing: .01em; }
+  .intro p { margin: 8px 0 0; font-size: 14px; line-height: 22px; color: var(--ink-2); }
+  .intro p span { display: inline-block; }
+
+  /* 下載按鈕：桌面一行三個，提示在安卓按鈕下面 */
+  .downloads { display: flex; align-items: center; justify-content: center; gap: 24px; padding-bottom: 40px; }
+  .badge { display: block; height: var(--badge); border-radius: 8px; }
+  .badge img { display: block; width: auto; height: 100%; }
+  .badge:focus-visible, .apk:focus-visible { outline: 2px solid var(--primary); outline-offset: 3px; }
+  a.badge { transition: transform .12s ease-out; }
+  a.badge:active { transform: scale(.98); }
+  /* Google Play 官方圖上下各有透明邊：以原圖 1/4 大小顯示，可見部分高 48 */
+  .badge.google img { height: calc(var(--badge) * 250 / 192); margin: calc(var(--badge) * -29 / 192) 0; }
+  html[data-lang="en"] .badge.google img { height: calc(var(--badge) * 250 / 168); margin: calc(var(--badge) * -41 / 168); }
+  .badge.off { opacity: .35; cursor: not-allowed; user-select: none; }
+  .apk {
+    display: inline-flex; align-items: center; gap: 10px; height: 48px; padding: 0 20px 0 16px;
+    background: var(--card); border: 1px solid var(--rule); border-radius: 8px;
+    box-shadow: 0 4px 14px rgba(20, 32, 51, .05);
+    color: var(--ink); text-decoration: none; transition: border-color .12s ease-out, transform .12s ease-out, box-shadow .12s ease-out;
+  }
+  .apk:hover { border-color: var(--primary); box-shadow: 0 6px 18px rgba(31, 95, 214, .12); }
+  .apk:active { transform: scale(.98); }
+  .apk img { width: 28px; height: auto; }
+  .apk small { display: block; font-size: 12px; line-height: 16px; color: var(--ink-2); }
+  .apk strong { display: block; font-size: 16px; line-height: 20px; font-weight: 700; }
+  /* 提示掛在安卓按鈕下面置中，不撐寬按鈕之間的距離 */
+  .apk-wrap { position: relative; }
+  .hint { position: absolute; top: 100%; left: 50%; transform: translateX(-50%); margin: 10px 0 0; font-size: 12px; line-height: 17px; color: var(--ink-2); text-align: center; white-space: nowrap; }
+  .hint span { display: block; }
+
+  footer { padding: 0 24px 32px; text-align: center; font-size: 12px; line-height: 18px; color: var(--ink-3); }
+  footer p { margin: 0; }
+
+  /* 手機：商店徽章一行兩個，安卓按鈕佔整行 */
+  @media (max-width: 600px) {
+    :root { --stage: 236px; --icon: 160px; --scale: .15625; /* 160 / 1024 */ }
+    main { padding: 24px 24px max(88px, calc(32px + 6vh)); }
+    .downloads { display: grid; grid-template-columns: auto auto; column-gap: 24px; row-gap: 16px; padding-bottom: 0; }
+    html[data-lang="en"] .downloads { column-gap: 14px; }
+    .apk-wrap { grid-column: 1 / -1; }
+    .apk { display: flex; justify-content: center; }
+    .hint { position: static; transform: none; margin: 10px -12px 0; white-space: normal; }
+    .intro p span { display: block; }
+    .hint span { display: inline; }
+    footer { padding-bottom: max(24px, env(safe-area-inset-bottom)); }
+  }
+  /* 小手機（寬 360 等）：兩個徽章一行放不下 48 高，縮到官方最小 40 */
+  @media (max-width: 374px) {
+    :root { --badge: 40px; }
+    main { padding-left: 16px; padding-right: 16px; }
+    .downloads, html[data-lang="en"] .downloads { column-gap: 12px; }
+    .apk { height: 44px; }
+    .intro p span { display: inline; }
+  }
+  /* 手機橫放、矮視窗：縮小圖示，下載按鈕留在第一屏 */
+  @media (max-height: 520px) and (min-width: 601px) {
+    :root { --stage: 176px; --icon: 128px; --scale: .125; /* 128 / 1024 */ }
+    main { gap: 16px; padding-top: 16px; padding-bottom: 24px; }
+    .stage { margin: -12px 0; }
+    footer { padding-bottom: 16px; }
+  }
+
+  /* 徽章等語言判斷後才填圖片地址；沒有地址時不佔位（不執行程式時改顯示 noscript 內的繁體徽章） */
+  .badge img:not([src]) { display: none; }
+
+  /* 彈窗打開時收起客服按鈕，免得擋住彈窗底部的按鈕 */
+  body.modal-open [data-masterbox-chat], body.modal-open [data-masterbox-chat-preview] { display: none !important; }
+
+  /* 彈窗共用：遮罩＋內容；打開時主內容設為 inert */
+  .overlay { position: fixed; inset: 0; z-index: 10; display: flex; align-items: center; justify-content: center;
+    background: rgba(14, 24, 42, .56); opacity: 0; transition: opacity .2s ease-out; }
+  .overlay.show { opacity: 1; }
+  .overlay[hidden] { display: none; }
+  .part { display: inline-block; }
+  .num { flex: none; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%;
+    background: var(--primary); color: #fff; font-size: 13px; line-height: 1; font-weight: 700; }
+
+  /* ① 微信、QQ 內按 APK：提示改用瀏覽器打開，箭嘴指向畫面右上角 */
+  #wx-guide { display: block; background: rgba(14, 24, 42, .93); }
+  #wx-guide[hidden] { display: none; }
+  .wx-arrow { position: absolute; top: 4px; right: 16px; width: 160px; height: 160px; }
+  .wx-body { position: absolute; top: 176px; left: 32px; right: 32px; display: flex; flex-direction: column; gap: 20px; color: #fff; }
+  .wx-body h2 { margin: 0; font-size: 22px; line-height: 30px; font-weight: 700; }
+  .wx-body p { margin: 6px 0 0; font-size: 15px; line-height: 22px; color: rgba(255, 255, 255, .82); }
+  .wx-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 14px; }
+  .wx-steps li { display: flex; align-items: center; gap: 12px; font-size: 17px; line-height: 24px; font-weight: 700; }
+  .wx-steps .num { width: 28px; height: 28px; background: var(--gold); color: var(--ink); font-size: 15px; }
+  .btn-ghost { align-self: flex-start; width: 120px; height: 44px; border: 1px solid rgba(255, 255, 255, .72); border-radius: 8px;
+    background: transparent; color: #fff; font: inherit; font-size: 15px; font-weight: 700; cursor: pointer; }
+
+  /* ② 下載後的安裝步驟：桌面置中彈窗（附手機二維碼），手機底部彈出 */
+  .sheet { display: flex; flex-direction: column; gap: 16px; width: 520px; max-width: calc(100vw - 32px); max-height: calc(100vh - 32px);
+    overflow: auto; padding: 28px 32px; background: var(--card); border-radius: 16px; box-shadow: 0 14px 36px rgba(20, 32, 51, .2);
+    transform: translateY(8px); transition: transform .2s ease-out; }
+  .overlay.show .sheet { transform: none; }
+  .handle { display: none; }
+  .sheet-head h2 { margin: 0; font-size: 20px; line-height: 28px; font-weight: 700; color: var(--ink); }
+  .sheet-head p { margin: 6px 0 0; font-size: 14px; line-height: 22px; color: var(--ink-2); }
+  .steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 14px; }
+  .steps li { display: flex; gap: 12px; }
+  .steps .num { margin-top: -1px; }
+  .steps strong { display: block; font-size: 15px; line-height: 22px; color: var(--ink); }
+  .steps small { display: block; font-size: 13px; line-height: 20px; color: var(--ink-2); }
+  .pc-qr { display: none; align-items: center; gap: 16px; padding: 16px; background: #FFF5DC; border-radius: 10px; }
+  .pc-qr img { flex: none; width: 96px; height: 96px; border-radius: 6px; }
+  .pc-qr strong { display: block; font-size: 15px; line-height: 22px; color: var(--ink); }
+  .pc-qr p { margin: 4px 0 0; font-size: 13px; line-height: 20px; color: var(--ink-2); }
+  @media (min-width: 601px) and (hover: hover) and (pointer: fine) { .pc-qr { display: flex; } }
+  .btn { height: 48px; border: 0; border-radius: 8px; background: var(--primary); color: #fff; font: inherit; font-size: 16px; font-weight: 700; cursor: pointer; }
+  .btn:focus-visible, .btn-ghost:focus-visible, .redo:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px; }
+  .redo { align-self: center; margin-top: -6px; font-size: 14px; line-height: 20px; color: var(--primary); }
+  @media (max-width: 600px) {
+    .overlay:not(#wx-guide) { align-items: flex-end; }
+    .sheet { width: 100%; max-width: none; max-height: 90vh; padding: 12px 24px max(24px, env(safe-area-inset-bottom));
+      border-radius: 18px 18px 0 0; transform: translateY(100%); }
+    .handle { display: block; align-self: center; width: 36px; height: 4px; border-radius: 2px; background: var(--rule); }
+  }
+  @media (min-width: 601px) { .wx-body { left: auto; right: 86px; top: 196px; width: 400px; } }
+  @media (prefers-reduced-motion: reduce) {
+    .play .cloud-group, .play .ribbon-group, .play.icon, .play .jewel, .play .band { animation: none; }
+    a.badge, .apk, .overlay, .sheet { transition: none; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <div class="stage">
+    <svg class="guilloche" viewBox="0 0 560 560" aria-hidden="true"><path fill="none" stroke="#1F5FD6" stroke-width="1"/></svg>
+    <div class="icon" id="icon" role="img" aria-label="MasterDriver 司機幫 App 圖示">
+      <div class="art">
+        <svg class="icon-svg" viewBox="0 0 1024 1024" fill="none" aria-hidden="true">
+          <defs>
+            <radialGradient id="md-wash" cx="20%" cy="18%" r="62%">
+              <stop offset="0%" stop-color="#1F5FD6" stop-opacity="0.14"/>
+              <stop offset="100%" stop-color="#1F5FD6" stop-opacity="0"/>
+            </radialGradient>
+            <linearGradient id="md-gold" x1="184" y1="738" x2="848" y2="582" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#F5B014" stop-opacity="0.24"/>
+              <stop offset="35%" stop-color="#F5B014"/>
+              <stop offset="100%" stop-color="#D98800"/>
+            </linearGradient>
+            <linearGradient id="md-cloud" x1="2" y1="4" x2="48" y2="36" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#1749A8"/>
+              <stop offset="52%" stop-color="#1F5FD6"/>
+              <stop offset="100%" stop-color="#0E9F9A"/>
+            </linearGradient>
+          </defs>
+          <rect width="1024" height="1024" fill="url(#md-wash)"/>
+          <g class="ribbon-group">
+            <path d="M184 712C312 818 586 828 824 622C838 609 854 627 841 644C630 886 326 876 174 726C167 719 175 704 184 712Z" fill="url(#md-gold)"/>
+            <circle class="jewel" cx="858" cy="578" r="18" fill="#E6A206"/>
+          </g>
+          <g class="cloud-group">
+            <g transform="translate(212 240) scale(12)">
+              <path d="M30.1289 0C23.6396 0 17.9743 3.24391 14.5237 8.13551C6.43779 8.34147 0 14.9323 0 23.0678C0 31.3062 6.6953 38 14.9357 38C15.0387 38 15.1417 38 15.2447 38H29.9743C30.0258 38 30.0774 38 30.1289 38C30.1804 38 30.2319 38 30.2834 38H30.4379C40.7898 37.8455 49.1332 29.4011 49.1332 19C49.1332 8.49595 40.6353 0 30.1289 0ZM13.0816 27.8049L8.9614 26.5176L17.2533 12.3577L21.3735 13.645L13.0816 27.8049ZM16.2232 26.5176L24.5151 12.3577L28.6353 13.645L20.3434 27.8049L16.2232 26.5176ZM37.6482 30.5339L34.9186 32.0786L32.1889 30.5339V27.393L33.7855 26.4661V17.0949L27.5537 27.8049L23.4336 26.5176L31.7254 12.3577L35.8456 13.645H36.1031V26.5176L37.6997 27.4444V30.5339H37.6482Z" fill="#1749A8" fill-opacity="0.13"/>
+            </g>
+            <g transform="translate(212 222) scale(12)">
+              <path d="M30.1289 0C23.6396 0 17.9743 3.24391 14.5237 8.13551C6.43779 8.34147 0 14.9323 0 23.0678C0 31.3062 6.6953 38 14.9357 38C15.0387 38 15.1417 38 15.2447 38H29.9743C30.0258 38 30.0774 38 30.1289 38C30.1804 38 30.2319 38 30.2834 38H30.4379C40.7898 37.8455 49.1332 29.4011 49.1332 19C49.1332 8.49595 40.6353 0 30.1289 0ZM13.0816 27.8049L8.9614 26.5176L17.2533 12.3577L21.3735 13.645L13.0816 27.8049ZM16.2232 26.5176L24.5151 12.3577L28.6353 13.645L20.3434 27.8049L16.2232 26.5176ZM37.6482 30.5339L34.9186 32.0786L32.1889 30.5339V27.393L33.7855 26.4661V17.0949L27.5537 27.8049L23.4336 26.5176L31.7254 12.3577L35.8456 13.645H36.1031V26.5176L37.6997 27.4444V30.5339H37.6482Z" fill="url(#md-cloud)"/>
+              <path class="jewel" d="M33.56 28.16V29.76L34.94 30.56L36.32 29.76V28.16L34.94 27.36L33.56 28.16Z" fill="#F5B014"/>
+            </g>
+          </g>
+        </svg>
+        <div class="shine"><div class="band"></div></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="intro">
+    <h1 data-t="brand">MasterDriver 司機幫</h1>
+    <p data-t="sub"><span class="part">有單就派，有空就接。</span><span class="part">新單與預約鎖屏即時通知，過關斷網也能看行程。</span></p>
+  </div>
+
+  <div class="downloads">
+    <!-- App Store 尚未正式上架：灰掉、不可按；上架後改成 <a class="badge" href="https://apps.apple.com/app/id…"> -->
+    <span class="badge off" id="apple-badge-wrap" aria-disabled="true" title="App Store 即將上架">
+      <img id="apple-badge" alt="App Store（即將上架）">
+      <noscript><img src="/download/badges/app-store-zh-hk.png" alt="App Store（即將上架）"></noscript>
+    </span>
+    <!-- Google Play 尚未正式上架：灰掉、不可按；上架後改成 <a class="badge google" href="https://play.google.com/store/apps/details?id=com.masterappinc.masterdriver"> -->
+    <span class="badge google off" id="google-badge" aria-disabled="true" title="Google Play 即將上架">
+      <img id="google-img" alt="Google Play（即將上架）">
+      <noscript><img src="/download/badges/google-play-zh-hk.png" alt="Google Play（即將上架）"></noscript>
+    </span>
+    <!-- Android APK 由主機 /srv/apps/masterdriver/download/masterdriver.apk 掛載輸出 -->
+    <div class="apk-wrap">
+      <a class="apk" href="/download/masterdriver.apk" download>
+        <img src="/download/badges/android-head.svg" alt="">
+        <span><small>Download from our server</small><strong>Android APK</strong></span>
+      </a>
+      <p class="hint" data-t="hint"><span class="part">App Store 與 Google Play 即將上架，</span><span class="part">Android 請先下載 APK</span></p>
+    </div>
+  </div>
+</main>
+
+<!-- ① 在微信、QQ 內按「Android APK」時出現 -->
+<div class="overlay" id="wx-guide" hidden role="dialog" aria-modal="true" aria-labelledby="wx-title">
+  <svg class="wx-arrow" viewBox="0 0 160 160" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M10 150 Q140 150 140 16"/><path d="M131 27 L140 16 L149 27"/>
+  </svg>
+  <div class="wx-body">
+    <div>
+      <h2 id="wx-title" data-t="wxTitle">Android 手機請在瀏覽器下載</h2>
+      <p data-t="wxLead">微信、QQ 內不能直接下載 APK。</p>
+    </div>
+    <ol class="wx-steps">
+      <li><span class="num">1</span><span data-t="wx1">點右上角「…」</span></li>
+      <li><span class="num">2</span><span data-t="wx2">選「在瀏覽器打開」</span></li>
+      <li><span class="num">3</span><span data-t="wx3">在瀏覽器按「Android APK」下載</span></li>
+    </ol>
+    <button type="button" class="btn-ghost" data-close data-t="ok">知道了</button>
+  </div>
+</div>
+
+<!-- ② 在一般瀏覽器按「Android APK」後出現 -->
+<div class="overlay" id="install" hidden role="dialog" aria-modal="true" aria-labelledby="in-title">
+  <div class="sheet">
+    <div class="handle" aria-hidden="true"></div>
+    <div class="pc-qr">
+      <img src="/download/qr-download.svg" loading="lazy" alt="下載頁二維碼" data-t-alt="qrAlt">
+      <div>
+        <strong data-t="pcTitle">電腦不能安裝 Android App</strong>
+        <p data-t="pcText"><span class="part">用手機掃描二維碼，直接在手機下載。</span><span class="part">電腦下載的 APK 要再傳到手機才能安裝。</span></p>
+      </div>
+    </div>
+    <div class="sheet-head">
+      <h2 id="in-title" data-t="inTitle">安裝 Android App</h2>
+      <p data-t="inLead"><span class="part">下載已開始。App 不是從應用商店下載，</span><span class="part">手機會提示風險，照以下三步完成安裝。</span></p>
+    </div>
+    <ol class="steps">
+      <li><span class="num">1</span><div><strong data-t="s1">下載時選「仍然下載」</strong><small data-t="s1d">瀏覽器提示檔案可能有害時，選擇保留檔案。</small></div></li>
+      <li><span class="num">2</span><div><strong data-t="s2">打開檔案，允許「安裝未知應用程式」</strong><small data-t="s2d"><span class="part">手機要求權限時按「設定」，</span><span class="part">開啟「允許此來源」後返回安裝。</span></small></div></li>
+      <li><span class="num">3</span><div><strong data-t="s3">安全提示時選「仍要安裝」</strong><small data-t="s3d"><span class="part">如出現 Play Protect 或手機安全檢查，</span><span class="part">按「更多詳情」再選「仍要安裝」。</span></small></div></li>
+    </ol>
+    <button type="button" class="btn" data-close data-t="ok">知道了</button>
+    <a class="redo" href="/download/masterdriver.apk" download data-t="redo">沒有開始下載？重新下載</a>
+  </div>
+</div>
+
+<footer>
+  <p>© 2026 IM MASTER INC. LIMITED. All rights reserved.</p>
+  <p data-t="byline">MasterDriver 司機幫 · by MasterApp</p>
+</footer>
+
+<script>
+  // 防偽底紋：兩圈正弦波錯相交織
+  (function () {
+    var c = 280, d = ''
+    function ring(R, A, f, ph, n) {
+      for (var i = 0; i <= n; i++) {
+        var t = 2 * Math.PI * i / n, r = R + A * Math.sin(f * t + ph)
+        d += (i ? 'L' : 'M') + (c + r * Math.cos(t)).toFixed(1) + ' ' + (c + r * Math.sin(t)).toFixed(1)
+      }
+      d += 'Z'
+    }
+    for (var j = 0; j < 12; j++) ring(160, 22, 14, j * Math.PI / 6, 224)
+    for (var k = 0; k < 12; k++) ring(238, 16, 22, k * Math.PI / 6, 264)
+    document.querySelector('.guilloche path').setAttribute('d', d)
+  })()
+  // 三語文字對照表（圖片與資源一律採 /download/... 絕對路徑）
+  ;(function () {
+    var ALL = {
+      'zh-Hant': {
+        brand: 'MasterDriver 司機幫',
+        sub: ['有單就派，有空就接。', '新單與預約鎖屏即時通知，過關斷網也能看行程。'],
+        hint: ['App Store 與 Google Play 即將上架，', 'Android 請先下載 APK'],
+        apple: ['/download/badges/app-store-zh-hk.png', 'App Store（即將上架）', 'App Store 即將上架'],
+        google: ['/download/badges/google-play-zh-hk.png', 'Google Play（即將上架）', 'Google Play 即將上架'],
+        icon: 'MasterDriver 司機幫 App 圖示', qrAlt: '下載頁二維碼',
+        byline: 'MasterDriver 司機幫 · by MasterApp',
+        wxTitle: 'Android 手機請在瀏覽器下載', wxLead: '微信、QQ 內不能直接下載 APK。',
+        wx1: '點右上角「…」', wx2: '選「在瀏覽器打開」', wx3: '在瀏覽器按「Android APK」下載', ok: '知道了',
+        pcTitle: '電腦不能安裝 Android App', pcText: ['用手機掃描二維碼，直接在手機下載。', '電腦下載的 APK 要再傳到手機才能安裝。'],
+        inTitle: '安裝 Android App', inLead: ['下載已開始。App 不是從應用商店下載，', '手機會提示風險，照以下三步完成安裝。'],
+        s1: '下載時選「仍然下載」', s1d: '瀏覽器提示檔案可能有害時，選擇保留檔案。',
+        s2: '打開檔案，允許「安裝未知應用程式」', s2d: ['手機要求權限時按「設定」，', '開啟「允許此來源」後返回安裝。'],
+        s3: '安全提示時選「仍要安裝」', s3d: ['如出現 Play Protect 或手機安全檢查，', '按「更多詳情」再選「仍要安裝」。'],
+        redo: '沒有開始下載？重新下載'
+      },
+      'zh-Hans': {
+        title: 'MasterDriver 司机帮 App｜跨境司机派单、接单、新单即时推送',
+        brand: 'MasterDriver 司机帮',
+        sub: ['有单就派，有空就接。', '新单与预约锁屏即时通知，过关断网也能看行程。'],
+        hint: ['App Store 与 Google Play 即将上架，', 'Android 请先下载 APK'],
+        apple: ['/download/badges/app-store-zh-cn.png', 'App Store（即将上架）', 'App Store 即将上架'],
+        google: ['/download/badges/google-play-zh-cn.png', 'Google Play（即将上架）', 'Google Play 即将上架'],
+        icon: 'MasterDriver 司机帮 App 图标', qrAlt: '下载页二维码',
+        byline: 'MasterDriver 司机帮 · by MasterApp',
+        wxTitle: 'Android 手机请在浏览器下载', wxLead: '微信、QQ 内不能直接下载 APK。',
+        wx1: '点右上角“…”', wx2: '选“在浏览器打开”', wx3: '在浏览器按“Android APK”下载', ok: '知道了',
+        pcTitle: '电脑不能安装 Android App', pcText: ['用手机扫描二维码，直接在手机下载。', '电脑下载的 APK 要再传到手机才能安装。'],
+        inTitle: '安装 Android App', inLead: ['下载已开始。App 不是从应用商店下载，', '手机会提示风险，按以下三步完成安装。'],
+        s1: '下载时选“仍然下载”', s1d: '浏览器提示文件可能有害时，选择保留文件。',
+        s2: '打开文件，允许“安装未知应用”', s2d: ['手机要求权限时按“设置”，', '开启“允许此来源”后返回安装。'],
+        s3: '安全提示时选“仍要安装”', s3d: ['如出现 Play Protect 或手机安全检查，', '按“更多详情”再选“仍要安装”。'],
+        redo: '没有开始下载？重新下载'
+      },
+      en: {
+        title: 'MasterDriver App | Cross-boundary driver dispatch, claiming & instant alerts',
+        brand: 'MasterDriver',
+        sub: ['Dispatch and claim cross-boundary trips in one tap,', 'with instant lock-screen alerts and offline trip access.'],
+        hint: ['App Store & Google Play coming soon —', 'Android users can download the APK'],
+        apple: ['/download/badges/app-store-en.png', 'App Store (coming soon)', 'App Store coming soon'],
+        google: ['/download/badges/google-play-en.png', 'Google Play (coming soon)', 'Google Play coming soon'],
+        icon: 'MasterDriver app icon', qrAlt: 'QR code for the download page',
+        byline: 'MasterDriver · by MasterApp',
+        wxTitle: 'Please download on Android in your browser', wxLead: 'The APK can\'t be downloaded inside WeChat or QQ.',
+        wx1: 'Tap … at the top right', wx2: 'Choose Open in Browser', wx3: 'Tap Android APK in the browser', ok: 'Got it',
+        pcTitle: 'Android apps can\'t be installed on a computer', pcText: ['Scan the QR code to download on your phone.', 'An APK downloaded on a computer must be copied to the phone to install.'],
+        inTitle: 'Install the Android app', inLead: ['Your download has started.', 'Because the app isn\'t from an app store, your phone will show warnings.', 'Follow these three steps.'],
+        s1: 'When downloading, choose Download anyway', s1d: 'If the browser warns the file may be harmful, keep the file.',
+        s2: 'Open the file and allow Install unknown apps', s2d: 'When asked for permission, tap Settings, turn on Allow from this source, then go back and install.',
+        s3: 'If a security warning appears, choose Install anyway', s3d: 'If Play Protect or your phone\'s security check appears, tap More details, then Install anyway.',
+        redo: 'Download didn\'t start? Try again'
+      }
+    }
+    var lang = document.documentElement.getAttribute('data-lang'), en = lang === 'en'
+    var T = ALL[lang] || ALL['zh-Hant']
+    if (T.title) document.title = T.title
+    Array.prototype.forEach.call(document.querySelectorAll('[data-t]'), function (el) {
+      var v = T[el.getAttribute('data-t')]
+      if (v == null) return
+      if (typeof v === 'string') { el.textContent = v; return }
+      el.textContent = ''
+      v.forEach(function (p, i) {
+        if (i && en) el.appendChild(document.createTextNode(' '))
+        var sp = document.createElement('span'); sp.className = 'part'; sp.textContent = p; el.appendChild(sp)
+      })
+    })
+    Array.prototype.forEach.call(document.querySelectorAll('[data-t-alt]'), function (el) { el.alt = T[el.getAttribute('data-t-alt')] })
+    var a = document.getElementById('apple-badge'); a.src = T.apple[0]; a.alt = T.apple[1]
+    var aw = document.getElementById('apple-badge-wrap'); if (aw && T.apple[2]) aw.title = T.apple[2]
+    var gi = document.getElementById('google-img'); gi.src = T.google[0]; gi.alt = T.google[1]
+    var gb = document.getElementById('google-badge'); if (gb && T.google[2]) gb.title = T.google[2]
+    document.getElementById('icon').setAttribute('aria-label', T.icon)
+  })()
+  // 下載 APK：在微信、QQ 內改顯示「在瀏覽器打開」指引；在一般瀏覽器讓下載照常開始，再彈出安裝步驟
+  ;(function () {
+    var current = null, last = null
+    var reduce = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches
+    var page = [document.querySelector('main'), document.querySelector('footer')]
+    function open(id) {
+      if (current) return
+      current = document.getElementById(id); last = document.activeElement
+      current.hidden = false
+      page.forEach(function (el) { el.inert = true })
+      document.body.style.overflow = 'hidden'; document.body.classList.add('modal-open')
+      requestAnimationFrame(function () { requestAnimationFrame(function () { if (current) current.classList.add('show') }) })
+      current.querySelector('[data-close]').focus({ preventScroll: true })
+    }
+    function close() {
+      if (!current) return
+      var el = current; current = null
+      el.classList.remove('show')
+      page.forEach(function (p) { p.inert = false })
+      document.body.style.overflow = ''; document.body.classList.remove('modal-open')
+      setTimeout(function () { el.hidden = true }, reduce ? 0 : 200)
+      if (last && last.focus) last.focus({ preventScroll: true })
+    }
+    document.addEventListener('click', function (e) {
+      if (current && (e.target === current || e.target.closest('[data-close]'))) close()
+    })
+    document.addEventListener('keydown', function (e) {
+      if (!current) return
+      if (e.key === 'Escape') { close(); return }
+      if (e.key !== 'Tab') return
+      var f = current.querySelectorAll('button, a[href]'), first = f[0], lastF = f[f.length - 1]
+      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); lastF.focus() }
+      else if (!e.shiftKey && document.activeElement === lastF) { e.preventDefault(); first.focus() }
+    })
+    document.querySelector('.apk').addEventListener('click', function (e) {
+      // 微信（含企業微信）和 QQ 內建瀏覽器；QQ 瀏覽器 App（MQQBrowser，沒有「 QQ/」）可以直接下載
+      if (/MicroMessenger|\sQQ\//i.test(navigator.userAgent)) { e.preventDefault(); open('wx-guide'); return }
+      setTimeout(function () { open('install') }, 300)
+    })
+  })()
+  window.addEventListener('load', function () { document.getElementById('icon').classList.add('play') })
+</script>
+<!-- 客服對話小工具（MasterBox）：右下角浮動按鈕，非同步載入，不影響頁面顯示；按鈕離底 76px 不擋頁尾 -->
+<script src="https://masterboxapp.masterappinc.com/c/widget.js" data-link="tSUBL-vltmvYVArtvkzXCZxd" data-offset-y="76" data-src="download" async></script>
+</body>
+</html>

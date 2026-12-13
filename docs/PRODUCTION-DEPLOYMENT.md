@@ -43,7 +43,7 @@ Cloud Run 原網址（`*.run.app`）已隨服務刪除，不能再用。
 
 ## 架構
 
-HostKVM 伺服器上的位置是 `/srv/apps/masterdriver/`（`compose.yaml`、`app.env`、`media/`、`logs/`），設定檔都在本倉庫 `deploy/hostkvm/`。
+HostKVM 伺服器上的位置是 `/srv/apps/masterdriver/`（`compose.yaml`、`app.env`、`media/`、`download/`、`logs/`），設定檔都在本倉庫 `deploy/hostkvm/`。其中 `download/masterdriver.apk` 存放已簽章 Android APK（不入 Git 與映像），唯讀掛進 `web-a`／`web-b` 容器的 `/srv/apk` 供 `/download/masterdriver.apk` 下載（需在伺服器重跑一次 `setup.sh` 套用最新 `compose.yaml` 後生效）。
 
 ```mermaid
 flowchart TB

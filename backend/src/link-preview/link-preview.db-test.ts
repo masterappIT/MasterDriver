@@ -258,6 +258,7 @@ test('search engines: nothing is indexed until the admin allows it, and a 名片
   assert.match(guide.html, /<h1>特價車｜MasterDriver 司機幫使用教學<\/h1>/);
   assert.match(guide.html, /<a href="https:\/\/md.example\/guide\/dispatch">出單派到群<\/a>/);
   assert.equal((await pages.page('/guide/nope')).indexable, false, 'an unknown guide is not a page');
+  assert.ok((await pages.sitemap())!.includes('<loc>https://md.example/download/</loc>'));
   assert.ok((await pages.sitemap())!.includes('<loc>https://md.example/guide</loc>'));
   assert.ok((await pages.sitemap())!.includes('<loc>https://md.example/guide/deal</loc>'));
 

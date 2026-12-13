@@ -35,7 +35,8 @@ docker network inspect data >/dev/null 2>&1 || { printf 'The shared "data" netwo
 docker network inspect edge >/dev/null 2>&1 || { printf 'The shared "edge" network is missing.\n' >&2; exit 2; }
 
 # Directories. The files belong to the API container's user (node, uid 1000).
-install -d -m 755 /srv/apps "$APP" "$APP/logs"
+# $APP/download holds the signed Android APK (masterdriver.apk), mounted read-only into web-a/web-b.
+install -d -m 755 /srv/apps "$APP" "$APP/logs" "$APP/download"
 install -d -m 700 "$APP/secrets" "$APP/backups" "$APP/predeploy"
 install -d -m 750 -o 1000 -g 1000 "$APP/media"
 

@@ -1,10 +1,11 @@
 import vue from '@vitejs/plugin-vue';
 import { defineConfig } from 'vite';
+import { downloadPagePlugin } from './scripts/download-page-plugin.mjs';
 
 export default defineConfig(({ mode }) => {
   const isNativeBuild = mode === 'app' || process.env.VITE_APP_NATIVE === '1';
   return {
-    plugins: [vue()],
+    plugins: isNativeBuild ? [vue()] : [vue(), downloadPagePlugin()],
     define: isNativeBuild
       ? {
           'import.meta.env.VITE_APP_NATIVE': JSON.stringify('1'),

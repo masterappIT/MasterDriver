@@ -52,7 +52,7 @@ shared/（跨端契約與驗證） ──▶ web/（Vue 3 + Vite 唯一業務畫
 
 1. **發行管道**
    - **iOS**：以香港公司主體（`IM MASTER INC. LIMITED`）全區上架 **Apple App Store（包含中國大陸、香港、澳門及海外地區）**；類別定位為商務／效率工具（非網約車叫車平台）。
-   - **Android**：上架 **Google Play（香港、澳門及海外地區）**，並於**官網提供已簽章 Android APK 直接下載**（在微信內點下載時自動提示「請點右上角在瀏覽器打開下載」，見 [PLAN.md](./PLAN.md) 第八節）。
+   - **Android**：上架 **Google Play（香港、澳門及海外地區）**，並於獨立靜態下載頁 **`https://masterdriverapp.masterappinc.com/download/` 提供已簽章 Android APK（`/download/masterdriver.apk`）直接下載**（主機 `/srv/apps/masterdriver/download/masterdriver.apk` 唯讀掛載至前端容器 `/srv/apk:ro`；在微信／QQ 內點下載時自動彈出右上角「在瀏覽器打開」引導，一般瀏覽器彈出三步安裝指引與電腦二維碼，見 [PLAN.md](./PLAN.md) 第八節）。
 2. **推播送達邊界**
    - **iPhone（含在內地網路漫遊或連內地 Wi‑Fi／5G）**：Apple **APNs 在中國內地並未封鎖**，系統級鎖屏推播在港澳與內地皆可直接送達。
    - **Android**：有 Google Play Services（GMS）的港版／國際版手機（在香港網路或漫遊回香港 IP 時）可經 **FCM** 收到背景鎖屏推播；無 GMS 的純國行 Android 手機在內地網路下無法收 FCM 背景推播（接華為／小米／OPPO／vivo 廠商通道需內地主體與 ICP 備案，第一版不做），但在 App 開啟前景／背景存活期間仍會透過現有 SSE `/api/notifications/stream` 即時收通知並響提示音。

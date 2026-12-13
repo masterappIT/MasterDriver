@@ -27,6 +27,13 @@ x-frontend: &frontend
   # nginx stops gracefully (SIGQUIT): open requests, notification streams included (90 s), finish first.
   stop_grace_period: 100s
 
+x-web: &web
+  <<: *frontend
+  volumes:
+    - /srv/apps/masterdriver/api-upstream.conf:/etc/nginx/conf.d/api-upstream.conf:ro
+    # Signed Android APK (/srv/apps/masterdriver/download/masterdriver.apk), served at /download/masterdriver.apk.
+    - /srv/apps/masterdriver/download:/srv/apk:ro
+
 services:
   api-a:
     <<: *api
@@ -37,11 +44,11 @@ services:
     image: ${API_B_IMAGE:-masterdriver-unset}
     container_name: masterdriver-api-b
   web-a:
-    <<: *frontend
+    <<: *web
     image: ${WEB_A_IMAGE:-masterdriver-unset}
     container_name: masterdriver-web-a
   web-b:
-    <<: *frontend
+    <<: *web
     image: ${WEB_B_IMAGE:-masterdriver-unset}
     container_name: masterdriver-web-b
   admin-a:
