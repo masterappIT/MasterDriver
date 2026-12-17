@@ -5,6 +5,7 @@ import mark from '../assets/brand/masterdriver-mark-light.svg';
 import AppIcon from '../components/AppIcon.vue';
 import SignInForm from '../components/SignInForm.vue';
 import { language, setLanguage, t } from '../i18n';
+import { isNativeApp } from '../native';
 
 // #3b7de6 is the exact top-bar hex verified in iOS 26 Safari (see BrandPanel.vue, commit f6eaee0)
 // so Safari paints its status bar & Dynamic Island region in the exact same blue with white icons.
@@ -142,7 +143,7 @@ function done() {
       <div class="login__sheet-body">
         <header class="login__heading">
           <h1>{{ sent ? t('輸入驗證碼') : t('手機號碼登入') }}</h1>
-          <p>{{ sent ? t('請輸入簡訊收到的 6 位數字驗證碼') : t('選擇所屬地區，新號碼驗證後自動建立帳號') }}</p>
+          <p>{{ sent ? t('請輸入簡訊收到的 6 位數字驗證碼') : t(isNativeApp ? '新號碼驗證後自動建立帳號' : '選擇所屬地區，新號碼驗證後自動建立帳號') }}</p>
         </header>
 
         <SignInForm @step="sent = $event" @signed-in="done" />

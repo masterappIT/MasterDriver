@@ -4,6 +4,7 @@ import { RouterLink } from 'vue-router';
 import { api, errorText, loadSession, rememberToken } from '../api';
 import { t } from '../i18n';
 import AppIcon from './AppIcon.vue';
+import { isNativeApp } from '../native';
 
 const emit = defineEmits<{ signedIn: []; step: [sent: boolean] }>();
 
@@ -43,11 +44,21 @@ watch(sent, (value) => emit('step', value));
 const COUNTRY_ORDER: CountryCode[] = ['+852', '+86', '+853'];
 const closedAreas = ref<CountryCode[]>([]);
 const areaClosed = computed(() => closedAreas.value.includes(countryCode.value));
+/** Whether the open areas have been loaded (or failed to load) from the server. */
+const areasLoaded = ref(false);
+/**
+ * The App shows only the areas that can sign in now, so a closed area never appears as a dead button;
+ * once the server opens one it shows up with no App update. The web keeps every area with the note below.
+ */
+const shownRegions = computed(() =>
+  isNativeApp ? (areasLoaded.value ? REGIONS.filter((region) => !closedAreas.value.includes(region.code)) : []) : REGIONS,
+);
 /** e.g. "目前只可以用 +86 內地號碼登入，香港、澳門號碼暫未開通。" */
 const areasNote = computed(() => {
   if (!closedAreas.value.length) return '';
   const open = COUNTRY_ORDER.filter((area) => !closedAreas.value.includes(area));
   if (!open.length) return '暫時未能發送簡訊驗證碼。';
+  if (isNativeApp) return '';
   const closedNames = closedAreas.value.map((area) => AREA_NAME[area]).join('、');
   return `目前只可以用 ${open.map((area) => `${area} ${AREA_NAME[area]}`).join('、')}號碼登入，${closedNames}號碼暫未開通。`;
 });
@@ -60,6 +71,8 @@ onMounted(async () => {
     if (areaClosed.value && open) countryCode.value = open.countryCode;
   } catch {
     closedAreas.value = [];
+  } finally {
+    areasLoaded.value = true;
   }
 });
 
@@ -154,9 +167,9 @@ onBeforeUnmount(() => clearInterval(timer));
 
     <template v-if="!sent">
       <!-- Unified 3-region segmented track: one tap switches region without duplicating the +code twice. -->
-      <div class="sign-in__track" role="radiogroup" :aria-label="t('號碼地區')">
+      <div v-if="shownRegions.length > 1" class="sign-in__track" role="radiogroup" :aria-label="t('號碼地區')">
         <button
-          v-for="region in REGIONS"
+          v-for="region in shownRegions"
           :key="region.code"
           type="button"
           role="radio"
@@ -172,7 +185,8 @@ onBeforeUnmount(() => clearInterval(timer));
       </div>
 
       <!-- Tactile soft-filled phone input pod: crisp contrast on white without heavy table borders. -->
-      <div class="sign-in__pod">
+      <!-- In the App the area comes from the server, so the number field waits for it instead of flashing another code. -->
+      <div class="sign-in__pod" :style="isNativeApp && !areasLoaded ? { visibility: 'hidden' } : undefined">
         <span class="sign-in__prefix" aria-hidden="true">{{ countryCode }}</span>
         <span class="sign-in__sep" aria-hidden="true"></span>
         <input
