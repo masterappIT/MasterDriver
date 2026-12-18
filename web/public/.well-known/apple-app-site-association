@@ -5,16 +5,31 @@
       {
         "appIDs": ["YU6GT6HQJ8.com.masterappinc.masterdriver"],
         "appID": "YU6GT6HQJ8.com.masterappinc.masterdriver",
-        "paths": ["NOT /download", "NOT /download/*", "/o/*", "/app", "/app/*", "/p/*", "/d/*", "/r/*"],
+        "paths": [
+          "NOT /download",
+          "NOT /download/*",
+          "NOT /c/*",
+          "NOT /b/*",
+          "NOT /s/*",
+          "NOT /p/*",
+          "NOT /d/*",
+          "NOT /r/*",
+          "/o/*",
+          "/app",
+          "/app/*"
+        ],
         "components": [
           { "/": "/download", "exclude": true },
           { "/": "/download/*", "exclude": true },
+          { "/": "/c/*", "exclude": true },
+          { "/": "/b/*", "exclude": true },
+          { "/": "/s/*", "exclude": true },
+          { "/": "/p/*", "exclude": true },
+          { "/": "/d/*", "exclude": true },
+          { "/": "/r/*", "exclude": true },
           { "/": "/o/*" },
           { "/": "/app" },
-          { "/": "/app/*" },
-          { "/": "/p/*" },
-          { "/": "/d/*" },
-          { "/": "/r/*" }
+          { "/": "/app/*" }
         ]
       }
     ]

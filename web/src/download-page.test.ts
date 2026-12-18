@@ -57,7 +57,7 @@ test('download page HTML and preview HTML use only absolute paths and existing a
   assert.ok(!indexHtml.includes('"masterdriver.apk"'), 'APK link must be /download/masterdriver.apk');
 });
 
-test('Universal Links AASA explicitly excludes /download and /download/*', () => {
+test('Universal Links AASA explicitly excludes download and passenger/public routes and allows only driver routes', () => {
   const aasa = JSON.parse(
     readFileSync(resolve(webPublicDir, '.well-known/apple-app-site-association'), 'utf8'),
   ) as {
@@ -69,10 +69,42 @@ test('Universal Links AASA explicitly excludes /download and /download/*', () =>
     };
   };
   const detail = aasa.applinks.details[0];
-  assert.ok(detail.paths.includes('NOT /download'));
-  assert.ok(detail.paths.includes('NOT /download/*'));
+  const excluded = ['/download', '/download/*', '/c/*', '/b/*', '/s/*', '/p/*', '/d/*', '/r/*'];
+  const allowed = ['/o/*', '/app', '/app/*'];
+
   assert.deepEqual(detail.components[0], { '/': '/download', exclude: true });
   assert.deepEqual(detail.components[1], { '/': '/download/*', exclude: true });
+  for (const path of excluded) {
+    assert.ok(detail.paths.includes(`NOT ${path}`), `expected AASA paths to include NOT ${path}`);
+    assert.ok(
+      detail.components.some((c) => c['/'] === path && c.exclude === true),
+      `expected AASA components to exclude ${path}`,
+    );
+  }
+  assert.deepEqual(
+    detail.paths.filter((p) => !p.startsWith('NOT ')),
+    allowed,
+  );
+  assert.deepEqual(
+    detail.components.filter((c) => !c.exclude).map((c) => c['/']),
+    allowed,
+  );
+});
+
+test('AndroidManifest App Links intent-filter allows only /o/ and /app driver routes', () => {
+  const manifest = readFileSync(
+    resolve(repoRoot, 'app/android/app/src/main/AndroidManifest.xml'),
+    'utf8',
+  );
+  const filterMatch = manifest.match(/<intent-filter android:autoVerify="true">([\s\S]*?)<\/intent-filter>/);
+  assert.ok(filterMatch, 'expected autoVerify App Links intent-filter in AndroidManifest.xml');
+  const filterBody = filterMatch[1];
+
+  const prefixes = [...filterBody.matchAll(/android:pathPrefix="([^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(prefixes, ['/o/', '/app']);
+  for (const blocked of ['/c/', '/b/', '/s/', '/p/', '/d/', '/r/']) {
+    assert.ok(!filterBody.includes(blocked), `App Links must not intercept ${blocked}`);
+  }
 });
 
 test('Android Digital Asset Links declares com.masterappinc.masterdriver with a valid SHA-256 fingerprint', () => {

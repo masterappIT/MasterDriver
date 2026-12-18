@@ -30,8 +30,9 @@ function extractInAppPath(rawUrl: string): string | null {
   try {
     const parsed = new URL(rawUrl);
     const path = parsed.pathname || '/';
-    // Never intercept passenger-only links inside the driver App.
-    if (path.startsWith('/c/') || path.startsWith('/b/') || path.startsWith('/s/')) return null;
+    // Only handle driver-only Universal Links / App Links inside the native App;
+    // passenger & public pages (/c/, /b/, /s/, /p/, /d/, /r/, /download) stay in the browser.
+    if (path !== '/app' && !path.startsWith('/app/') && !path.startsWith('/o/')) return null;
     return `${path}${parsed.search}${parsed.hash}`;
   } catch {
     return null;

@@ -23,16 +23,13 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
-            <!-- Android App Links: open driver dispatch & profile links directly in 司機幫 (passenger /c/, /b/, /s/ stay in browser). -->
+            <!-- Android App Links: open driver dispatch & app links directly in 司機幫 (all passenger/public pages stay in browser). -->
             <intent-filter android:autoVerify="true">
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="https" android:host="masterdriverapp.masterappinc.com" android:pathPrefix="/o/" />
                 <data android:scheme="https" android:host="masterdriverapp.masterappinc.com" android:pathPrefix="/app" />
-                <data android:scheme="https" android:host="masterdriverapp.masterappinc.com" android:pathPrefix="/p/" />
-                <data android:scheme="https" android:host="masterdriverapp.masterappinc.com" android:pathPrefix="/d/" />
-                <data android:scheme="https" android:host="masterdriverapp.masterappinc.com" android:pathPrefix="/r/" />
             </intent-filter>
 
         </activity>

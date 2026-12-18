@@ -314,7 +314,7 @@ npm run billing -- --top-up --phone=+852:91234567 --amount=100 --note="轉數快
      keytool -list -v -keystore app/keys/masterdriver-release.jks -alias masterdriver
      ```
 5. **Universal Links / App Links 與正式站推播憑證（`/srv/apps/masterdriver/app.env`）**
-   - 雙端網域驗證檔位於 `web/public/.well-known/apple-app-site-association`（綁定 `YU6GT6HQJ8.com.masterappinc.masterdriver`，開放 `/o/*`、`/app`、`/app/*`、`/p/*`、`/d/*`、`/r/*`，乘客專屬 `/c/`、`/b/`、`/s/` 維持於瀏覽器開啟）與 `web/public/.well-known/assetlinks.json`，由 `deploy/frontend/web.conf` 直接以 `application/json` 回傳。
+   - 雙端網域驗證檔位於 `web/public/.well-known/apple-app-site-association`（綁定 `YU6GT6HQJ8.com.masterappinc.masterdriver`，僅開放司機專用路徑 `/o/*`、`/app`、`/app/*`，乘客公開頁（`/c/*`、`/b/*`、`/s/*`、`/p/*`、`/d/*`、`/r/*`）與 `/download*` 均顯式排除並維持於瀏覽器開啟）與 `web/public/.well-known/assetlinks.json`，由 `deploy/frontend/web.conf` 直接以 `application/json` 回傳。
    - 正式伺服器開啟鎖屏推播時，於 `/srv/apps/masterdriver/app.env` 填入：
      - iOS APNs：`APNS_KEY_ID`、`APNS_TEAM_ID=YU6GT6HQJ8`、`APNS_BUNDLE_ID=com.masterappinc.masterdriver`、`APNS_PRIVATE_KEY`（可直接填 `base64 < AuthKey_XXXXXX.p8 | tr -d '\n'` 產生的單行 base64 字串）。同一把 `.p8` 金鑰同時支援 TestFlight／App Store 正式推播與 Xcode USB 開發推播（遇 `BadDeviceToken` 自動回退另一環境重試一次）。
      - Android FCM：`FCM_PROJECT_ID`、`FCM_CLIENT_EMAIL`、`FCM_PRIVATE_KEY`（支援單行 base64 或 `\n` PEM）。
