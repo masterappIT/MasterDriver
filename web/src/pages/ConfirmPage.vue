@@ -8,7 +8,9 @@ import {
   formatVehicleTermForLocale,
 } from '@masterdriver/shared/i18n-terms';
 import { api, errorText } from '../api';
+import AppIcon from '../components/AppIcon.vue';
 import ContactLines from '../components/ContactLines.vue';
+import PhotoLightbox from '../components/PhotoLightbox.vue';
 import PlateTag from '../components/PlateTag.vue';
 import PublicLanguage from '../components/PublicLanguage.vue';
 import TripGroupJoin, { type TripGroup } from '../components/TripGroupJoin.vue';
@@ -131,6 +133,62 @@ const trip = ref<PassengerView | null>(null);
 const error = ref('');
 const busy = ref(false);
 const ended = ref<HTMLElement | null>(null);
+const lightboxOpen = ref(false);
+const lightboxPhotos = ref<string[]>([]);
+const lightboxIndex = ref(0);
+
+function openPhotos(photos: string[], index: number) {
+  if (!photos.length) return;
+  lightboxPhotos.value = photos;
+  lightboxIndex.value = index;
+  lightboxOpen.value = true;
+}
+
+const CONFIRM_STEPS = ['已安排', '已確認', '司機出發', '已完成'] as const;
+
+const driverStarted = computed(() => {
+  const view = trip.value;
+  if (!view) return false;
+  if (view.progress?.departedAt || view.progress?.arrivedAt || view.progress?.pickedUpAt) return true;
+  if (view.legs?.some((leg) => leg.progress?.departedAt || leg.progress?.arrivedAt || leg.progress?.pickedUpAt)) return true;
+  return false;
+});
+
+const voucherStep = computed(() => {
+  const view = trip.value;
+  if (!view) return 0;
+  if (view.status === 'COMPLETED') return 3;
+  if (driverStarted.value) return 2;
+  if (view.passengerConfirmedAt) return 1;
+  return 0;
+});
+
+const voucherTone = computed(() => {
+  const view = trip.value;
+  if (!view) return 'pending';
+  if (view.status === 'CANCELLED') return 'cancelled';
+  if (view.status === 'COMPLETED') return 'done';
+  if (view.passengerConfirmedAt || driverStarted.value) return 'confirmed';
+  return 'pending';
+});
+
+const voucherBandText = computed(() => {
+  const view = trip.value;
+  if (!view) return '';
+  if (view.status === 'CANCELLED') return t('行程已取消');
+  if (view.status === 'COMPLETED') return t('行程已完成');
+  if (driverStarted.value) {
+    const line = progressLine(
+      view.progress?.departedAt || view.progress?.arrivedAt || view.progress?.pickedUpAt
+        ? view.progress
+        : (view.legs?.find((l) => l.progress?.departedAt || l.progress?.arrivedAt || l.progress?.pickedUpAt)?.progress ?? view.progress),
+      clock,
+    );
+    return line ? `${t('行程已確認')} · ${t(line)}` : t('司機出發');
+  }
+  if (view.passengerConfirmedAt) return t('行程已確認');
+  return t('待你確認行程');
+});
 /** Under the driver's tag: who this is to the passenger. */
 const DRIVER_NOTE = '開車來接你的人，上車前認這輛車。';
 /** Who arranged the trip, by name: the one the fare goes to. */
@@ -227,27 +285,41 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="page confirm-page" :class="{ 'has-action-bar': Boolean(trip && !trip.passengerConfirmedAt && trip.status !== 'CANCELLED' && trip.status !== 'COMPLETED') }">
-    <div class="confirm-page__lang-row">
-      <PublicLanguage />
-    </div>
-    <LinkProblem v-if="error && !trip" :message="error" next="請聯絡為你安排行程的司機，取得新的連結。" />
-    <div v-else-if="error" class="notice error">{{ error }}</div>
-    <template v-if="trip">
-      <h1 class="confirm-page__title">
+    <div class="confirm-page__top">
+      <h1 v-if="trip" class="confirm-page__title">
         {{
           trip.dispatcherName || trip.dispatcherEnName
             ? t(`${formatDriverDisplayName(trip.dispatcherName, trip.dispatcherEnName, activeLocale(), { compact: true })} 為你安排的行程`)
             : t('你的行程')
         }}
       </h1>
-
+      <span v-else />
+      <PublicLanguage />
+    </div>
+    <LinkProblem v-if="error && !trip" :message="error" next="請聯絡為你安排行程的司機，取得新的連結。" />
+    <div v-else-if="error" class="notice error">{{ error }}</div>
+    <template v-else-if="!trip">
+      <section class="card confirm-skel">
+        <span class="skeleton" style="height: 22px; width: 42%" />
+        <span class="skeleton" style="height: 30px; width: 68%" />
+        <span class="skeleton" style="height: 18px; width: 88%" />
+        <span class="skeleton" style="height: 18px; width: 76%" />
+        <span class="skeleton" style="height: 12px; width: 100%" />
+      </section>
+      <section class="card confirm-skel">
+        <span class="skeleton" style="height: 20px; width: 32%" />
+        <span class="skeleton" style="height: 26px; width: 54%" />
+        <span class="skeleton" style="height: 36px; width: 72%" />
+      </section>
+    </template>
+    <template v-if="trip">
       <div v-if="trip.status === 'CANCELLED'" class="notice error">{{ t('這個行程已取消，如有疑問請聯絡為你安排的司機。') }}</div>
       <div v-if="trip.status === 'COMPLETED'" ref="ended" class="confirm-page__ended">
         <strong>{{ t('行程已完成') }}</strong>
         <span class="confirm-page__ended-trip">{{ t(`${pickup(trip.pickupAt)}　${trip.origin} ${trip.roundTrip && trip.legs && isReversed(trip.legs.map((leg) => ({ origin: leg.origin ?? '', destination: leg.destination ?? '' }))) ? '往返' : '至'} ${trip.destination}`) }}</span>
         <span>{{ t('多謝乘搭。遺留物品或其他問題，請聯絡為你安排的人。') }}</span>
       </div>
-      <p v-else-if="trip.passengerConfirmedAt" class="notice confirm-page__done">
+      <p v-else-if="trip.status !== 'CANCELLED' && trip.passengerConfirmedAt" class="notice confirm-page__done">
         {{
           trip.confirmedByDispatcher
             ? t(`${arrangerNotice} 已於 ${shortTime(trip.passengerConfirmedAt)} 幫你確認行程。`)
@@ -259,16 +331,37 @@ onBeforeUnmount(() => {
       <template v-if="trip.status === 'COMPLETED'" />
       <!-- 往返: one price; each leg's time and places, and who drives. -->
       <template v-else-if="trip.roundTrip && trip.legs">
-        <section class="card">
-          <p class="confirm-page__transfer confirm-page__round-title">{{ t('往返行程') }}</p>
-          <div v-for="leg in trip.legs" :key="leg.legIndex" class="confirm-page__round-leg">
-            <p class="confirm-page__label confirm-page__round-name">{{ t(leg.legIndex === 1 ? '去程' : '回程') }}</p>
-            <div class="confirm-page__time">{{ pickup(leg.pickupAt ?? trip.pickupAt) }}</div>
-            <RoutePoints :origin="leg.origin ?? ''" :destination="leg.destination ?? ''" :waypoints="leg.legIndex === 1 ? trip.waypoints : []" />
-            <p v-if="leg.flightNo" class="confirm-page__leg-flight">{{ t(`航班：${leg.flightNo}`) }}</p>
+        <section class="card confirm-voucher">
+          <div class="confirm-voucher__band" :class="`confirm-voucher__band--${voucherTone}`">
+            <span class="confirm-voucher__band-lead">
+              <span v-if="voucherTone === 'pending'" class="pulse-dot" aria-hidden="true" />
+              <span>{{ voucherBandText }}</span>
+            </span>
+            <AppIcon :name="voucherTone === 'confirmed' ? 'shield' : voucherTone === 'cancelled' ? 'cancel' : 'clock'" :size="16" />
           </div>
-          <p class="confirm-page__load">{{ t(loadLine(trip.passengers, trip.luggage, trip.vehicleType)) }}</p>
-          <div v-if="trip.price" class="confirm-page__price"><span>{{ t('費用（來回）') }}</span><strong>{{ money(trip.price) }}</strong></div>
+          <div class="confirm-voucher__body">
+            <p class="confirm-page__transfer confirm-page__round-title">{{ t('往返行程') }}</p>
+            <div v-for="leg in trip.legs" :key="leg.legIndex" class="confirm-page__round-leg">
+              <p class="confirm-page__label confirm-page__round-name">{{ t(leg.legIndex === 1 ? '去程' : '回程') }}</p>
+              <div class="confirm-page__time">{{ pickup(leg.pickupAt ?? trip.pickupAt) }}</div>
+              <RoutePoints :origin="leg.origin ?? ''" :destination="leg.destination ?? ''" :waypoints="leg.legIndex === 1 ? trip.waypoints : []" />
+              <p v-if="leg.flightNo" class="confirm-page__leg-flight confirm-page__flight-pill">
+                <AppIcon name="flight" :size="14" />
+                <span>{{ t(`航班：${leg.flightNo}`) }}</span>
+              </p>
+            </div>
+            <p class="confirm-page__load">{{ t(loadLine(trip.passengers, trip.luggage, trip.vehicleType)) }}</p>
+            <div v-if="trip.status !== 'CANCELLED'" class="confirm-steps" :aria-label="t('進度')">
+              <div v-for="(label, idx) in CONFIRM_STEPS" :key="label" class="confirm-steps__item" :class="{ 'is-done': idx <= voucherStep }">
+                <span class="confirm-steps__bar" />
+                <span class="confirm-steps__label">{{ t(label) }}</span>
+              </div>
+            </div>
+            <template v-if="trip.price">
+              <div class="voucher-divider" aria-hidden="true" />
+              <div class="confirm-page__price"><span>{{ t('費用（來回）') }}</span><strong>{{ money(trip.price) }}</strong></div>
+            </template>
+          </div>
         </section>
         <section v-for="{ leg, label } in roundTripDrivers" :key="leg.legIndex" class="card">
           <span class="role-tag role-tag--teal">{{ t(label) }}</span>
@@ -282,7 +375,16 @@ onBeforeUnmount(() => {
               <PlateTag :hk="leg.driver.hkPlate" :macau="leg.driver.macauPlate" :mainland="leg.driver.mainlandPlate" />
             </div>
             <div v-if="leg.driver.photos.length" class="confirm-page__photos">
-              <img v-for="photo in leg.driver.photos" :key="photo" :src="mediaUrl(photo)" :alt="t('司機的車')" loading="lazy" />
+              <button
+                v-for="(photo, pIdx) in leg.driver.photos"
+                :key="photo"
+                type="button"
+                class="confirm-page__photo-btn pressable"
+                :aria-label="t('點圖看大圖')"
+                @click="openPhotos(leg.driver.photos, pIdx)"
+              >
+                <img :src="mediaUrl(photo)" :alt="t('司機的車')" loading="lazy" />
+              </button>
             </div>
             <ContactLines :phones="leg.driver.phones" />
           </div>
@@ -291,13 +393,36 @@ onBeforeUnmount(() => {
       </template>
       <!-- 接駁: one trip and one price; the passenger only needs to know the car changes on the way. -->
       <template v-else-if="trip.legs && trip.legs.length > 1">
-        <section class="card">
-          <div class="confirm-page__time">{{ pickup(trip.pickupAt) }}</div>
-          <RoutePoints :origin="trip.origin" :destination="trip.destination" :waypoints="trip.waypoints" />
-          <p class="confirm-page__load">{{ t(loadLine(trip.passengers, trip.luggage, trip.vehicleType)) }}</p>
-          <p v-if="trip.flightNo" class="confirm-page__load">{{ t(`航班：${trip.flightNo}`) }}</p>
-          <p class="confirm-page__transfer">{{ t('接駁行程：中途會換車，由兩位司機接送。') }}</p>
-          <div v-if="trip.price" class="confirm-page__price"><span>{{ t('費用') }}</span><strong>{{ money(trip.price) }}</strong></div>
+        <section class="card confirm-voucher">
+          <div class="confirm-voucher__band" :class="`confirm-voucher__band--${voucherTone}`">
+            <span class="confirm-voucher__band-lead">
+              <span v-if="voucherTone === 'pending'" class="pulse-dot" aria-hidden="true" />
+              <span>{{ voucherBandText }}</span>
+            </span>
+            <AppIcon :name="voucherTone === 'confirmed' ? 'shield' : voucherTone === 'cancelled' ? 'cancel' : 'clock'" :size="16" />
+          </div>
+          <div class="confirm-voucher__body">
+            <div class="confirm-page__time">{{ pickup(trip.pickupAt) }}</div>
+            <RoutePoints :origin="trip.origin" :destination="trip.destination" :waypoints="trip.waypoints" />
+            <div class="confirm-page__pill-row">
+              <span class="confirm-page__info-pill">{{ t(loadLine(trip.passengers, trip.luggage, trip.vehicleType)) }}</span>
+              <span v-if="trip.flightNo" class="confirm-page__flight-pill">
+                <AppIcon name="flight" :size="14" />
+                <span>{{ t(`航班：${trip.flightNo}`) }}</span>
+              </span>
+            </div>
+            <p class="confirm-page__transfer">{{ t('接駁行程：中途會換車，由兩位司機接送。') }}</p>
+            <div v-if="trip.status !== 'CANCELLED'" class="confirm-steps" :aria-label="t('進度')">
+              <div v-for="(label, idx) in CONFIRM_STEPS" :key="label" class="confirm-steps__item" :class="{ 'is-done': idx <= voucherStep }">
+                <span class="confirm-steps__bar" />
+                <span class="confirm-steps__label">{{ t(label) }}</span>
+              </div>
+            </div>
+            <template v-if="trip.price">
+              <div class="voucher-divider" aria-hidden="true" />
+              <div class="confirm-page__price"><span>{{ t('費用') }}</span><strong>{{ money(trip.price) }}</strong></div>
+            </template>
+          </div>
         </section>
         <template v-for="leg in trip.legs" :key="leg.legIndex">
           <section class="card">
@@ -312,7 +437,16 @@ onBeforeUnmount(() => {
                 <PlateTag :hk="leg.driver.hkPlate" :macau="leg.driver.macauPlate" :mainland="leg.driver.mainlandPlate" />
               </div>
               <div v-if="leg.driver.photos.length" class="confirm-page__photos">
-                <img v-for="photo in leg.driver.photos" :key="photo" :src="mediaUrl(photo)" :alt="t('司機的車')" loading="lazy" />
+                <button
+                  v-for="(photo, pIdx) in leg.driver.photos"
+                  :key="photo"
+                  type="button"
+                  class="confirm-page__photo-btn pressable"
+                  :aria-label="t('點圖看大圖')"
+                  @click="openPhotos(leg.driver.photos, pIdx)"
+                >
+                  <img :src="mediaUrl(photo)" :alt="t('司機的車')" loading="lazy" />
+                </button>
               </div>
               <ContactLines :phones="leg.driver.phones" />
             </div>
@@ -322,27 +456,50 @@ onBeforeUnmount(() => {
       </template>
 
       <template v-else>
-        <section class="card">
-          <!-- 「按小時計」: the passenger may not know the word 包鐘. -->
-          <span v-if="trip.charter" class="leg-tag">{{ t(`包鐘 ${charterHours(trip.charter.minutes)}（按小時計）`) }}</span>
-          <div class="confirm-page__time">{{ trip.charter ? t(`${pickup(trip.pickupAt)} 起`) : pickup(trip.pickupAt) }}</div>
-          <RoutePoints :origin="trip.origin" :destination="trip.destination" :waypoints="trip.waypoints" :charter="Boolean(trip.charter)" />
-          <p class="confirm-page__load">{{ t(loadLine(trip.passengers, trip.luggage, trip.vehicleType)) }}</p>
-          <p v-if="trip.flightNo" class="confirm-page__load">{{ t(`航班：${trip.flightNo}`) }}</p>
-          <!-- 包鐘: until when, and how 超時 and 另計 are paid, as the person who arranged it set them. -->
-          <CharterRules
-            v-if="trip.charter"
-            :minutes="trip.charter.minutes"
-            :start="trip.pickupAt"
-            :hourly="trip.charter.hourly"
-            :total="trip.price"
-            :overtime-hourly="trip.charter.overtimeHourly"
-            :overtime-unit-minutes="trip.charter.overtimeUnitMinutes"
-            :overtime-grace-minutes="trip.charter.overtimeGraceMinutes"
-            :extras="trip.charter.extras"
-          />
-          <div v-if="trip.price" class="confirm-page__price">
-            <span>{{ trip.charter ? t(`費用（${charterHours(trip.charter.minutes)}）`) : t('費用') }}</span><strong>{{ money(trip.price) }}</strong>
+        <section class="card confirm-voucher">
+          <div class="confirm-voucher__band" :class="`confirm-voucher__band--${voucherTone}`">
+            <span class="confirm-voucher__band-lead">
+              <span v-if="voucherTone === 'pending'" class="pulse-dot" aria-hidden="true" />
+              <span>{{ voucherBandText }}</span>
+            </span>
+            <AppIcon :name="voucherTone === 'confirmed' ? 'shield' : voucherTone === 'cancelled' ? 'cancel' : 'clock'" :size="16" />
+          </div>
+          <div class="confirm-voucher__body">
+            <!-- 「按小時計」: the passenger may not know the word 包鐘. -->
+            <span v-if="trip.charter" class="leg-tag confirm-voucher__charter-tag">{{ t(`包鐘 ${charterHours(trip.charter.minutes)}（按小時計）`) }}</span>
+            <div class="confirm-page__time">{{ trip.charter ? t(`${pickup(trip.pickupAt)} 起`) : pickup(trip.pickupAt) }}</div>
+            <RoutePoints :origin="trip.origin" :destination="trip.destination" :waypoints="trip.waypoints" :charter="Boolean(trip.charter)" />
+            <div class="confirm-page__pill-row">
+              <span class="confirm-page__info-pill">{{ t(loadLine(trip.passengers, trip.luggage, trip.vehicleType)) }}</span>
+              <span v-if="trip.flightNo" class="confirm-page__flight-pill">
+                <AppIcon name="flight" :size="14" />
+                <span>{{ t(`航班：${trip.flightNo}`) }}</span>
+              </span>
+            </div>
+            <!-- 包鐘: until when, and how 超時 and 另計 are paid, as the person who arranged it set them. -->
+            <CharterRules
+              v-if="trip.charter"
+              :minutes="trip.charter.minutes"
+              :start="trip.pickupAt"
+              :hourly="trip.charter.hourly"
+              :total="trip.price"
+              :overtime-hourly="trip.charter.overtimeHourly"
+              :overtime-unit-minutes="trip.charter.overtimeUnitMinutes"
+              :overtime-grace-minutes="trip.charter.overtimeGraceMinutes"
+              :extras="trip.charter.extras"
+            />
+            <div v-if="trip.status !== 'CANCELLED'" class="confirm-steps" :aria-label="t('進度')">
+              <div v-for="(label, idx) in CONFIRM_STEPS" :key="label" class="confirm-steps__item" :class="{ 'is-done': idx <= voucherStep }">
+                <span class="confirm-steps__bar" />
+                <span class="confirm-steps__label">{{ t(label) }}</span>
+              </div>
+            </div>
+            <template v-if="trip.price">
+              <div class="voucher-divider" aria-hidden="true" />
+              <div class="confirm-page__price">
+                <span>{{ trip.charter ? t(`費用（${charterHours(trip.charter.minutes)}）`) : t('費用') }}</span><strong>{{ money(trip.price) }}</strong>
+              </div>
+            </template>
           </div>
         </section>
 
@@ -358,7 +515,16 @@ onBeforeUnmount(() => {
               <PlateTag :hk="trip.driver.hkPlate" :macau="trip.driver.macauPlate" :mainland="trip.driver.mainlandPlate" />
             </div>
             <div v-if="trip.driver.photos.length" class="confirm-page__photos">
-              <img v-for="photo in trip.driver.photos" :key="photo" :src="mediaUrl(photo)" :alt="t('司機的車')" loading="lazy" />
+              <button
+                v-for="(photo, pIdx) in trip.driver.photos"
+                :key="photo"
+                type="button"
+                class="confirm-page__photo-btn pressable"
+                :aria-label="t('點圖看大圖')"
+                @click="openPhotos(trip.driver.photos, pIdx)"
+              >
+                <img :src="mediaUrl(photo)" :alt="t('司機的車')" loading="lazy" />
+              </button>
             </div>
             <ContactLines :phones="trip.driver.phones" />
           </div>
@@ -428,19 +594,129 @@ onBeforeUnmount(() => {
         <button class="button block large" type="button" :disabled="busy" @click="confirm">{{ busy ? t('確認中…') : t('確認行程') }}</button>
       </div>
     </template>
+    <PhotoLightbox :photos="lightboxPhotos" :start-index="lightboxIndex" :open="lightboxOpen" alt="司機的車" @close="lightboxOpen = false" />
   </div>
 </template>
 
 <style scoped>
-.confirm-page__lang-row {
+.confirm-page__top {
   display: flex;
-  justify-content: flex-end;
-  margin-bottom: var(--space-xs);
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  margin-bottom: var(--space-md);
 }
 .confirm-page__title {
-  margin: var(--space-sm) 0 var(--space-lg);
-  font-size: 20px;
-  text-wrap: balance;
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--color-label);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.confirm-skel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+}
+.confirm-voucher {
+  padding: 0;
+  overflow: hidden;
+}
+.confirm-voucher__band {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  padding: var(--space-sm) var(--space-lg);
+  font-size: var(--font-caption);
+  font-weight: 700;
+}
+.confirm-voucher__band-lead {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-sm);
+  min-width: 0;
+}
+.confirm-voucher__band--pending {
+  background: var(--color-gold-tint);
+  color: var(--color-gold-ink);
+}
+.confirm-voucher__band--confirmed {
+  background: var(--status-confirmed-tint);
+  color: var(--status-confirmed);
+}
+.confirm-voucher__band--done {
+  background: var(--color-divider);
+  color: var(--color-label);
+}
+.confirm-voucher__band--cancelled {
+  background: var(--color-error-tint);
+  color: var(--color-error);
+}
+.confirm-voucher__body {
+  padding: var(--space-lg);
+}
+.confirm-voucher__charter-tag {
+  margin-bottom: var(--space-sm);
+}
+.confirm-page__pill-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+  margin-top: var(--space-lg);
+}
+.confirm-page__info-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px var(--space-sm);
+  border-radius: var(--radius-pill);
+  background: var(--color-divider);
+  color: var(--color-label);
+  font-size: var(--font-caption);
+  font-weight: 600;
+}
+.confirm-page__flight-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px var(--space-sm);
+  border-radius: var(--radius-pill);
+  background: var(--color-tint);
+  color: var(--color-primary-dark);
+  font-size: var(--font-caption);
+  font-weight: 700;
+}
+.confirm-steps {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: var(--space-xs);
+  margin-top: var(--space-md);
+}
+.confirm-steps__item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  text-align: center;
+}
+.confirm-steps__bar {
+  width: 100%;
+  height: 5px;
+  border-radius: var(--radius-pill);
+  background: var(--color-divider);
+}
+.confirm-steps__item.is-done .confirm-steps__bar {
+  background: var(--color-primary);
+}
+.confirm-steps__label {
+  font-size: 12px;
+  color: var(--color-text-muted);
+  font-weight: 500;
+}
+.confirm-steps__item.is-done .confirm-steps__label {
+  color: var(--color-text);
+  font-weight: 700;
 }
 .confirm-page__done {
   font-weight: 600;
@@ -469,14 +745,22 @@ onBeforeUnmount(() => {
   margin-bottom: var(--space-sm);
   overflow-x: auto;
 }
-.confirm-page__photos img {
+.confirm-page__photo-btn {
   flex: 1 1 0;
   min-width: 96px;
   max-width: 100%;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-input);
+  overflow: hidden;
+  background: var(--color-tint);
+  cursor: pointer;
+}
+.confirm-page__photo-btn img {
+  display: block;
+  width: 100%;
   aspect-ratio: 4 / 3;
   object-fit: cover;
-  border-radius: var(--radius-input);
-  background: var(--color-tint);
 }
 .confirm-page__no-plate {
   margin: var(--space-xs) 0 var(--space-sm);

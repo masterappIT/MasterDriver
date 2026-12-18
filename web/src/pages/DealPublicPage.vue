@@ -5,6 +5,7 @@ import { formatPassengerPhone, isValidPassengerPhone, passengerPhoneErrorText } 
 import { api, errorText } from '../api';
 import { DEAL_STATE, dealLimits, dealTime, type PublicDeal } from '../deal';
 import CarpoolCarCard from '../components/CarpoolCar.vue';
+import DateTimeSheet from '../components/DateTimeSheet.vue';
 import PageBack from '../components/PageBack.vue';
 import PhoneField from '../components/PhoneField.vue';
 import PublicLanguage from '../components/PublicLanguage.vue';
@@ -113,20 +114,37 @@ onMounted(load);
       <PublicLanguage class="deal-public__lang" />
     </div>
     <div v-if="error" class="notice error">{{ error }}</div>
+    <template v-else-if="!deal">
+      <section class="card deal-public__skel">
+        <span class="skeleton" style="height: 22px; width: 38%" />
+        <span class="skeleton" style="height: 26px; width: 78%" />
+        <span class="skeleton" style="height: 28px; width: 48%" />
+      </section>
+      <section class="card deal-public__skel">
+        <span class="skeleton" style="height: 180px; width: 100%; border-radius: 12px" />
+        <span class="skeleton" style="height: 22px; width: 46%" />
+      </section>
+    </template>
 
     <template v-if="deal">
       <h1 class="deal-public__title">{{ t('特價車') }}</h1>
-      <section class="card deal-public__trip">
-        <span v-if="!open" class="deal-public__state">{{ t(DEAL_STATE[deal.state].passenger) }}</span>
-        <strong class="deal-public__time">{{ isEnglish() ? dealTime(deal) : t(dealTime(deal)) }}</strong>
-        <div class="deal-public__route">{{ isEnglish() ? `${deal.origin} → ${deal.destination}` : t(`${deal.origin} 至 ${deal.destination}`) }}</div>
-        <div class="deal-public__price">
-          <strong>{{ t(`包車 ${money(deal.price)}`) }}</strong>
-          <s v-if="deal.originalPrice">{{ t(`原價 ${money(deal.originalPrice)}`) }}</s>
+      <section class="card deal-public__voucher">
+        <div class="deal-public__band" :class="open ? 'deal-public__band--open' : 'deal-public__band--closed'">
+          <span v-if="open" class="pulse-dot" aria-hidden="true" />
+          <span>{{ t(DEAL_STATE[deal.state].passenger) }}</span>
         </div>
-        <p v-if="dealLimits(deal)" class="deal-public__line">{{ isEnglish() ? dealLimits(deal) : t(dealLimits(deal)) }}</p>
-        <p v-if="deal.pickupUntil" class="deal-public__line">{{ t('在這個時段內，你自己選出發時間') }}</p>
-        <p v-if="deal.notes" class="deal-public__note">{{ isEnglish() ? deal.notes : t(deal.notes) }}</p>
+        <div class="deal-public__trip">
+          <strong class="deal-public__time">{{ isEnglish() ? dealTime(deal) : t(dealTime(deal)) }}</strong>
+          <div class="deal-public__route">{{ isEnglish() ? `${deal.origin} → ${deal.destination}` : t(`${deal.origin} 至 ${deal.destination}`) }}</div>
+          <p v-if="dealLimits(deal)" class="deal-public__line">{{ isEnglish() ? dealLimits(deal) : t(dealLimits(deal)) }}</p>
+          <p v-if="deal.pickupUntil" class="deal-public__line">{{ t('在這個時段內，你自己選出發時間') }}</p>
+          <p v-if="deal.notes" class="deal-public__note">{{ isEnglish() ? deal.notes : t(deal.notes) }}</p>
+          <div class="voucher-divider deal-public__divider" aria-hidden="true" />
+          <div class="deal-public__price">
+            <strong>{{ t(`包車 ${money(deal.price)}`) }}</strong>
+            <s v-if="deal.originalPrice">{{ t(`原價 ${money(deal.originalPrice)}`) }}</s>
+          </div>
+        </div>
       </section>
 
       <section class="card">
@@ -145,17 +163,14 @@ onMounted(load);
           {{ deal.autoAccept ? t('送出就訂到，整部車給你這一組。不用註冊，也不用先付款。') : t('送出後等司機確認，整部車給你這一組。不用註冊，也不用先付款。') }}
         </p>
         <div v-if="formError" class="notice error">{{ formError }}</div>
-        <label v-if="deal.pickupUntil" class="line-field">
-          <span>{{ t('出發時間（香港時間）') }}</span>
-          <input
-            v-model="form.pickupAt"
-            class="line-input"
-            type="datetime-local"
-            :min="earliest"
-            :max="toLocalInput(new Date(deal.pickupUntil))"
-            required
-          />
-        </label>
+        <DateTimeSheet
+          v-if="deal.pickupUntil"
+          v-model="form.pickupAt"
+          label="出發時間（香港時間）"
+          :min="earliest"
+          :max="toLocalInput(new Date(deal.pickupUntil))"
+          required
+        />
         <div class="deal-public__pair">
           <label class="line-field">
             <span>{{ t('人數') }}</span>
@@ -211,19 +226,40 @@ onMounted(load);
 .deal-public__title {
   margin: var(--space-sm) 0 var(--space-md);
 }
+.deal-public__skel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+}
+.deal-public__voucher {
+  padding: 0;
+  overflow: hidden;
+}
+.deal-public__band {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  padding: var(--space-sm) var(--space-lg);
+  font-size: var(--font-caption);
+  font-weight: 700;
+}
+.deal-public__band--open {
+  background: var(--status-confirmed-tint);
+  color: var(--status-confirmed);
+}
+.deal-public__band--closed {
+  background: var(--color-divider);
+  color: var(--color-text-secondary);
+}
 .deal-public__trip {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: var(--space-xs);
+  padding: var(--space-lg);
 }
-.deal-public__state {
-  padding: 2px var(--space-sm);
-  border-radius: var(--radius-pill);
-  background: var(--color-divider);
-  color: var(--color-text-secondary);
-  font-size: var(--font-caption);
-  font-weight: 700;
+.deal-public__divider {
+  align-self: stretch;
 }
 .deal-public__time {
   font-size: var(--font-body-large);

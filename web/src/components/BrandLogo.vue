@@ -14,7 +14,7 @@ const LOGOS = {
   },
 } as const;
 
-withDefaults(defineProps<{ name: keyof typeof LOGOS; size?: number; label?: string }>(), { size: 22 });
+withDefaults(defineProps<{ name: keyof typeof LOGOS; size?: number; label?: string; mono?: boolean }>(), { size: 22, mono: false });
 </script>
 
 <template>
@@ -23,7 +23,7 @@ withDefaults(defineProps<{ name: keyof typeof LOGOS; size?: number; label?: stri
     :width="size"
     :height="size"
     viewBox="0 0 24 24"
-    :fill="LOGOS[name].color"
+    :fill="mono ? 'currentColor' : LOGOS[name].color"
     :role="label ? 'img' : undefined"
     :aria-label="label"
     :aria-hidden="label ? undefined : 'true'"

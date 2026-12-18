@@ -99,6 +99,17 @@ onBeforeUnmount(() => {
     </div>
     <LinkProblem v-if="error && !booking" :message="error" next="請聯絡你詢價的司機，或回到司機的名片頁重新詢價。" />
     <div v-else-if="error" class="notice error">{{ error }}</div>
+    <template v-else-if="!booking">
+      <section class="card booking__skel">
+        <span class="skeleton" style="height: 22px; width: 32%" />
+        <span class="skeleton" style="height: 28px; width: 64%" />
+        <span class="skeleton" style="height: 20px; width: 84%" />
+      </section>
+      <section class="card booking__skel">
+        <span class="skeleton" style="height: 18px; width: 40%" />
+        <span class="skeleton" style="height: 30px; width: 52%" />
+      </section>
+    </template>
 
     <template v-if="booking">
       <div v-if="justSent" class="notice booking__sent">
@@ -163,6 +174,11 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.booking__skel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+}
 .booking__head {
   display: flex;
   align-items: center;

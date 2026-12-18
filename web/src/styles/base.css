@@ -181,10 +181,12 @@ h2 {
   cursor: pointer;
   background: var(--color-primary);
   color: var(--color-on-primary);
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.14s ease, opacity 0.14s ease;
 }
 
-.button:active {
+.button:active:not(:disabled) {
   background: var(--color-primary-dark);
+  transform: scale(0.97);
 }
 
 .button:disabled {
@@ -521,6 +523,10 @@ input[type='checkbox'].switch:checked::after {
   font-size: var(--font-label);
   color: var(--color-label);
   cursor: pointer;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.14s ease, opacity 0.14s ease;
+}
+.chip:active:not(:disabled) {
+  transform: scale(0.97);
 }
 
 /* A chip that is switched on: the filter in use. */
@@ -622,4 +628,98 @@ input[type='checkbox'].switch:checked::after {
   font-size: var(--font-caption);
   font-weight: 600;
   white-space: nowrap;
+}
+
+/* Native tactile press feedback on interactive cards and custom pressables. */
+a.card,
+button.card,
+.pressable {
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.14s ease, opacity 0.14s ease;
+}
+a.card:active,
+button.card:active:not(:disabled),
+.pressable:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+/* Pure-CSS skeleton shimmer (zero JS overhead, WeChat friendly). */
+@keyframes md-shimmer {
+  0% {
+    background-position: -220% 0;
+  }
+  100% {
+    background-position: 220% 0;
+  }
+}
+.skeleton {
+  display: block;
+  border-radius: 10px;
+  background: linear-gradient(
+    90deg,
+    rgba(211, 220, 231, 0.55) 25%,
+    rgba(255, 255, 255, 0.92) 50%,
+    rgba(211, 220, 231, 0.55) 75%
+  );
+  background-size: 220% 100%;
+  animation: md-shimmer 1.35s ease-in-out infinite;
+}
+
+/* Subtle pulsing dot for urgent 即時 or pending confirmation cues. */
+@keyframes md-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(1.25);
+  }
+}
+.pulse-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
+  animation: md-pulse 1.6s ease-in-out infinite;
+}
+
+/* Boarding-pass / voucher dashed separator with circular side notches. */
+.voucher-divider {
+  position: relative;
+  height: 1px;
+  margin: var(--space-md) calc(var(--space-lg) * -1);
+  border-top: 1px dashed var(--color-border);
+}
+.voucher-divider::before,
+.voucher-divider::after {
+  content: '';
+  position: absolute;
+  top: -8px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--color-background);
+}
+.voucher-divider::before {
+  left: -8px;
+}
+.voucher-divider::after {
+  right: -8px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton,
+  .pulse-dot {
+    animation: none;
+  }
+  .button,
+  .chip,
+  a.card,
+  button.card,
+  .pressable {
+    transition: none;
+  }
 }

@@ -5,6 +5,7 @@ import { COUNTRY_CODES, formatPassengerPhone, isValidPassengerPhone, passengerPh
 import type { PublicLocale } from '@masterdriver/shared/i18n-terms';
 import { api, ApiError, errorText, session } from '../api';
 import BottomSheet from '../components/BottomSheet.vue';
+import BrandLogo from '../components/BrandLogo.vue';
 import ContactLines from '../components/ContactLines.vue';
 import JourneyLegs from '../components/JourneyLegs.vue';
 import CarpoolParties, { type CarpoolOnOrder } from '../components/CarpoolParties.vue';
@@ -225,6 +226,23 @@ const cancelQuestion = computed(() =>
 const clock = (iso: string) => shortTime(iso).split(' ')[1] ?? '';
 /** What the driver reported so far, in one line. */
 const progressText = computed(() => progressLine(order.value?.progress, clock));
+const showExecStepper = computed(() => {
+  const o = order.value;
+  if (!o || o.carpool) return false;
+  return o.status === 'ASSIGNED' || o.status === 'COMPLETED';
+});
+const execSteps = computed(() => {
+  const o = order.value;
+  if (!o) return [];
+  const p = o.progress;
+  const done = o.status === 'COMPLETED';
+  return [
+    { key: 'assigned', label: '已接單', at: o.claimedAt ? clock(o.claimedAt) : '', reached: true },
+    { key: 'departed', label: '已出發', at: p?.departedAt ? clock(p.departedAt) : '', reached: Boolean(p?.departedAt || p?.arrivedAt || p?.pickedUpAt || done) },
+    { key: 'arrived', label: '已到上車點', at: p?.arrivedAt ? clock(p.arrivedAt) : '', reached: Boolean(p?.arrivedAt || p?.pickedUpAt || done) },
+    { key: 'completed', label: '已完成', at: o.completedAt ? clock(o.completedAt) : '', reached: done },
+  ];
+});
 /** The one who drives it (the driver, or the dispatcher on 這單我自己做) reports the next step. */
 const drivesIt = computed(() => order.value?.status === 'ASSIGNED' && (!isDispatcher.value || selfDriven.value));
 const nextProgress = computed(() => {
@@ -895,19 +913,48 @@ watch(id, () => {
 
 <template>
   <div class="page">
-    <PageBack :title="t('訂單詳情')" :fallback="isDispatcher ? '/app/orders?tab=dispatched' : '/app/orders'" />
+    <PageBack :title="t('訂單詳情')" :fallback="isDispatcher && !ownTrip ? '/app/orders?tab=dispatched' : '/app/orders'" />
     <div v-if="error" class="notice error">{{ error }}</div>
     <div v-else-if="offlineAt" class="notice" role="status">
       {{ t(`離線顯示（上次更新於 ${shortTime(offlineAt)}），連線後自動更新`) }}
     </div>
+    <template v-if="!order && !error">
+      <section class="card detail__skel">
+        <span class="skeleton" style="height: 20px; width: 42%" />
+        <span class="skeleton" style="height: 28px; width: 70%" />
+        <span class="skeleton" style="height: 18px; width: 90%" />
+      </section>
+      <section class="card detail__skel">
+        <span class="skeleton" style="height: 18px; width: 34%" />
+        <span class="skeleton" style="height: 44px; width: 100%; border-radius: 999px" />
+      </section>
+    </template>
 
     <div v-if="order" class="detail__body">
       <!-- Where the order stands: 已出單, 有人接, 乘客確認. -->
-      <ol v-if="order.status !== 'CANCELLED' && !ownTrip && !doneForDriver" class="detail__steps" style="order: 1" :aria-label="t('進度')">
+      <ol v-if="order.status !== 'CANCELLED' && !ownTrip && !doneForDriver && order.status === 'OPEN'" class="detail__steps" style="order: 1" :aria-label="t('進度')">
         <li class="done">{{ t('已出單') }}</li>
         <li :class="{ done: order.claimedAt }">{{ order.driverDeleted ? t('司機已刪除') : order.driver?.name ? t(`${order.driver.name} 接單`) : t('有人接') }}</li>
         <li :class="{ done: order.passengerConfirmedAt }">{{ t('乘客確認') }}</li>
       </ol>
+      <!-- Driver execution 4-step progress card (已接單 → 已出發 → 已到上車點 → 已完成). -->
+      <section v-if="showExecStepper" class="card detail__exec" style="order: 1" :aria-label="t('行程進度')">
+        <div class="detail__exec-head">
+          <span class="section-label detail__exec-title">{{ t('行程進度') }}</span>
+          <span v-if="order.progress?.pickedUpAt && order.status !== 'COMPLETED'" class="detail__exec-picked">{{ t(`${clock(order.progress.pickedUpAt)} 乘客已上車`) }}</span>
+          <span v-else-if="order.passengerConfirmedAt && order.status !== 'COMPLETED'" class="detail__exec-confirmed">{{ t('乘客已確認') }}</span>
+        </div>
+        <ol class="detail__exec-steps">
+          <li v-for="(step, idx) in execSteps" :key="step.key" :class="{ 'is-done': step.reached, 'is-complete': order.status === 'COMPLETED' && step.reached }">
+            <span class="detail__exec-circle">
+              <AppIcon v-if="step.reached" name="tick" :size="16" />
+              <template v-else>{{ idx + 1 }}</template>
+            </span>
+            <span class="detail__exec-label">{{ t(step.label) }}</span>
+            <small v-if="step.at" class="detail__exec-time">{{ step.at }}</small>
+          </li>
+        </ol>
+      </section>
 
       <section v-if="cancelledForDriver" class="card detail__ended" style="order: 0">
         <strong>{{ t('這張單已取消') }}</strong>
@@ -1287,14 +1334,14 @@ watch(id, () => {
             <!-- One main button: the app this page is most likely open next to. -->
             <div class="detail__stack" :class="{ 'detail__stack--whatsapp-first': !inWeChat }">
               <button class="button" :class="{ outline: !inWeChat }" type="button" @click="copy(order.share.dispatch.wechat, '已複製，回到微信群長按輸入框貼上')">
-                <AppIcon name="copy" :size="18" />{{ t('複製到微信群') }}
+                <BrandLogo name="wechat" :size="18" :mono="inWeChat" />{{ t('複製到微信群') }}
               </button>
               <button class="button" :class="{ outline: inWeChat }" type="button" @click="copy(order.share.dispatch.whatsapp, '已複製，回到 WhatsApp 群長按輸入框貼上')">
-                <AppIcon name="copy" :size="18" />{{ t('複製到 WhatsApp') }}
+                <BrandLogo name="whatsapp" :size="18" :mono="!inWeChat" />{{ t('複製到 WhatsApp') }}
               </button>
             </div>
             <a v-if="!inWeChat" class="detail__wa" :href="whatsappLink(t(order.share.dispatch.whatsapp))" target="_blank" rel="noopener">
-              {{ t('直接用 WhatsApp 傳送') }}
+              <BrandLogo name="whatsapp" :size="16" /><span>{{ t('直接用 WhatsApp 傳送') }}</span>
             </a>
             <label v-if="order.status === 'OPEN'" class="detail__switch detail__divided">
               <span>
@@ -1710,6 +1757,85 @@ watch(id, () => {
   display: flex;
   flex-direction: column;
 }
+.detail__skel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+}
+.detail__exec {
+  margin-bottom: var(--space-md);
+}
+.detail__exec-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  margin-bottom: var(--space-sm);
+}
+.detail__exec-title {
+  margin: 0;
+}
+.detail__exec-picked,
+.detail__exec-confirmed {
+  padding: 2px var(--space-sm);
+  border-radius: var(--radius-pill);
+  background: var(--status-confirmed-tint);
+  color: var(--status-confirmed);
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.detail__exec-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: var(--space-xs);
+  text-align: center;
+}
+.detail__exec-steps li {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+}
+.detail__exec-circle {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--color-divider);
+  color: var(--color-text-muted);
+  font-size: 12px;
+  font-weight: 800;
+}
+.detail__exec-steps li.is-done .detail__exec-circle {
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+}
+.detail__exec-steps li.is-complete .detail__exec-circle {
+  background: var(--status-confirmed);
+  color: var(--color-on-primary);
+}
+.detail__exec-label {
+  font-size: 12px;
+  color: var(--color-text-muted);
+  font-weight: 500;
+  line-height: 1.25;
+}
+.detail__exec-steps li.is-done .detail__exec-label {
+  color: var(--color-text);
+  font-weight: 700;
+}
+.detail__exec-time {
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
 .detail__now {
   margin-left: var(--space-sm);
   vertical-align: middle;
@@ -1934,7 +2060,10 @@ watch(id, () => {
   gap: var(--space-sm);
 }
 .detail__wa {
-  display: block;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   margin-top: var(--space-md);
   text-align: center;
   font-size: var(--font-label);

@@ -3,6 +3,7 @@ import { computed } from 'vue';
 import { loadLine, money, pickup } from '../format';
 import { t } from '../i18n';
 import { journeyRoute, journeyTag, legLabel, legName, plateRequirement, type Journey, type PlateRegion } from '../journey';
+import { needsSettlement, showUnpaidTag } from '../order-accounting';
 import StatusBadge from './StatusBadge.vue';
 import { charterHours } from '@masterdriver/shared/charter';
 
@@ -65,16 +66,24 @@ function legState(leg: Journey['legs'][number]) {
 </script>
 
 <template>
-  <RouterLink :to="role === 'pool' && !mineInPool ? `/o/${order.code}` : `/app/orders/${order.id}`" class="card order-card">
+  <RouterLink
+    :to="role === 'pool' && !mineInPool ? `/o/${order.code}` : `/app/orders/${order.id}`"
+    class="card order-card"
+    :class="{ 'order-card--urgent': order.immediate && status === 'OPEN' }"
+  >
     <div class="order-card__top">
       <!-- 即時單 still open: its time is when it went out, so it reads 現在出發 like the claim page. -->
       <strong class="order-card__time">
-        {{ order.immediate && order.status === 'OPEN' ? t('現在出發') : pickup(order.pickupAt) }}<span v-if="order.immediate" class="now-tag order-card__now">{{ t('即時') }}</span>
+        {{ order.immediate && order.status === 'OPEN' ? t('現在出發') : pickup(order.pickupAt) }}<span v-if="order.immediate" class="now-tag order-card__now"><span v-if="status === 'OPEN'" class="pulse-dot order-card__pulse" aria-hidden="true" />{{ t('即時') }}</span>
       </strong>
       <span v-if="role === 'pool' && order.driverPrice && !whole" class="order-card__price">{{ money(order.driverPrice) }}</span>
       <StatusBadge v-else-if="role !== 'pool'" :status="status" :confirmed="Boolean(order.passengerConfirmedAt)" />
     </div>
-    <div class="order-card__route">{{ whole ? t(journeyRoute(whole)) : t(`${order.origin} 至 ${order.destination}`) }}</div>
+    <div v-if="whole" class="order-card__route">{{ t(journeyRoute(whole)) }}</div>
+    <ol v-else class="order-card__route-list">
+      <li class="order-card__stop order-card__stop--origin">{{ t(order.origin) }}</li>
+      <li class="order-card__stop order-card__stop--dest">{{ t(order.destination) }}</li>
+    </ol>
     <div class="order-card__meta">
       <span>{{ t(load) }}</span>
       <span v-if="!whole && order.requiredPlates?.length" class="gold-tag">{{ t(plateRequirement(order.requiredPlates)) }}</span>
@@ -82,8 +91,8 @@ function legState(leg: Journey['legs'][number]) {
       <span v-if="whole" class="leg-tag">{{ t(journeyTag(whole)) }}</span>
       <span v-else-if="order.journey" class="leg-tag">{{ t(order.journey.kind === 'ROUND_TRIP' ? `往返 ${legLabel(order.journey)}` : `接駁 ${legLabel(order.journey)}`) }}</span>
       <span v-if="order.charter" class="leg-tag">{{ t(`包鐘 ${charterHours(order.charter.minutes)}`) }}</span>
-      <span v-if="role === 'dispatched' && status === 'COMPLETED' && !order.paidAt" class="gold-tag">{{ t('未收款') }}</span>
-      <span v-if="!whole && order.status === 'COMPLETED' && !order.settledAt && !order.selfDrive && !order.driverDeleted" class="gold-tag">{{ t('未結清') }}</span>
+      <span v-if="showUnpaidTag(order, role)" class="gold-tag">{{ t('未收款') }}</span>
+      <span v-if="role !== 'pool' && needsSettlement(order, role)" class="gold-tag">{{ t('未結清') }}</span>
     </div>
     <!-- 接駁 and 往返: one line per leg, so the card says which leg still needs a driver. -->
     <ul v-if="whole" class="order-card__legs">
@@ -107,6 +116,7 @@ function legState(leg: Journey['legs'][number]) {
         <span v-if="order.driverPrice" class="order-card__foot-price">{{ money(order.driverPrice) }}</span>
       </template>
       <template v-else-if="mineInPool">{{ t('你出的單，其他司機看到的就是這樣') }}</template>
+      <template v-else-if="role === 'claimed' && order.selfDrive">{{ t('你自己做') }}</template>
       <template v-else>
         {{ order.dispatcherName ? t(`${order.dispatcherName} 出的單`) : t('出單者沒有留名') }}
         <span v-if="role === 'claimed' && order.driverPrice" class="order-card__foot-price">{{ money(order.driverPrice) }}</span>
@@ -137,9 +147,19 @@ function legState(leg: Journey['legs'][number]) {
   color: var(--color-text);
   margin-bottom: var(--space-md);
 }
+.order-card--urgent {
+  border-left: 4px solid var(--color-gold);
+}
 .order-card__now {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   margin-left: var(--space-sm);
   vertical-align: middle;
+}
+.order-card__pulse {
+  width: 6px;
+  height: 6px;
 }
 .order-card__top {
   display: flex;
@@ -153,14 +173,54 @@ function legState(leg: Journey['legs'][number]) {
 }
 .order-card__price {
   color: var(--color-gold-ink);
-  font-size: var(--font-body-large);
-  font-weight: 700;
+  font-size: 20px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 .order-card__route {
   font-size: var(--font-body-large);
   font-weight: 600;
   overflow-wrap: anywhere;
+}
+.order-card__route-list {
+  position: relative;
+  margin: 2px 0;
+  padding: 0 0 0 18px;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.order-card__route-list::before {
+  content: '';
+  position: absolute;
+  left: 3.5px;
+  top: 11px;
+  bottom: 11px;
+  border-left: 1.5px dotted var(--color-border);
+}
+.order-card__stop {
+  position: relative;
+  font-size: var(--font-body);
+  font-weight: 700;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.order-card__stop::before {
+  content: '';
+  position: absolute;
+  left: -18px;
+  top: 6px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+.order-card__stop--origin::before {
+  background: var(--color-route-origin);
+}
+.order-card__stop--dest::before {
+  background: var(--color-route-destination);
 }
 .order-card__meta {
   display: flex;

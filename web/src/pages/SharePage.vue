@@ -5,6 +5,7 @@ import { splitPassengerPhone } from '@masterdriver/shared/phone';
 import type { PublicLocale } from '@masterdriver/shared/i18n-terms';
 import { api, errorText } from '../api';
 import AppIcon from '../components/AppIcon.vue';
+import BrandLogo from '../components/BrandLogo.vue';
 import GroupText from '../components/GroupText.vue';
 import { copyText, inWeChat, whatsappChat, whatsappLink } from '../device';
 import PageBack from '../components/PageBack.vue';
@@ -141,15 +142,15 @@ onMounted(async () => {
         <GroupText :text="order.share.dispatch.wechat" :link-note="t('藍色是這張單的搶單連結，會和文字一起複製')" />
         <div class="share__buttons" :class="{ 'share__buttons--whatsapp-first': !inWeChat }">
           <button class="button" :class="{ outline: !inWeChat }" type="button" @click="copy(order.share.dispatch.wechat, '已複製，回到微信群長按輸入框貼上')">
-            <AppIcon name="copy" :size="18" />{{ t('複製到微信群') }}
+            <BrandLogo name="wechat" :size="18" :mono="inWeChat" />{{ t('複製到微信群') }}
           </button>
           <button class="button" :class="{ outline: inWeChat }" type="button" @click="copy(order.share.dispatch.whatsapp, '已複製，回到 WhatsApp 群長按輸入框貼上')">
-            <AppIcon name="copy" :size="18" />{{ t('複製到 WhatsApp') }}
+            <BrandLogo name="whatsapp" :size="18" :mono="!inWeChat" />{{ t('複製到 WhatsApp') }}
           </button>
         </div>
         <!-- WhatsApp cannot be opened from inside WeChat, so the link only shows elsewhere. -->
         <a v-if="!inWeChat" class="share__wa" :href="whatsappLink(t(order.share.dispatch.whatsapp))" target="_blank" rel="noopener">
-          {{ t('直接用 WhatsApp 傳送') }}
+          <BrandLogo name="whatsapp" :size="16" /><span>{{ t('直接用 WhatsApp 傳送') }}</span>
         </a>
       </section>
 
@@ -188,7 +189,7 @@ onMounted(async () => {
           target="_blank"
           rel="noopener"
         >
-          {{ t('直接用 WhatsApp 傳給乘客') }}
+          <BrandLogo name="whatsapp" :size="16" /><span>{{ t('直接用 WhatsApp 傳給乘客') }}</span>
         </a>
       </section>
 
@@ -331,7 +332,10 @@ onMounted(async () => {
   cursor: pointer;
 }
 .share__wa {
-  display: block;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   margin-top: var(--space-md);
   text-align: center;
   font-size: var(--font-label);

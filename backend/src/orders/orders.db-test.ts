@@ -1046,3 +1046,54 @@ test('包鐘: the prices an hour make the totals; hours and prices change by the
   await rejectsWith(ctx.orders.updateTrip(dispatcher, plain.id, { charterMinutes: 480 }), 'NOT_A_CHARTER');
   await rejectsWith(ctx.orders.updatePrices(dispatcher, plain.id, { driverHourly: { amount: 250, currency: 'HKD' } }), 'NOT_A_CHARTER');
 });
+
+test('order list boundaries separate self-driven trips from dispatched orders and expose per-leg settledAt', async () => {
+  const dispatcher = await createDriver(ctx, '派單師傅');
+  const other = await createDriver(ctx, '接單師傅');
+
+  // 1. Single-leg selfDrive: in claimed, excluded from dispatched by default, included with includeSelfDrive=1.
+  const own = await ctx.orders.create(dispatcher, { ...sampleOrder, selfDrive: true });
+  assert.deepEqual(
+    (await ctx.orders.list(dispatcher, { role: 'claimed' })).map((o) => o.id),
+    [own.id],
+  );
+  assert.deepEqual(await ctx.orders.list(dispatcher, { role: 'dispatched' }), []);
+  assert.deepEqual(
+    (await ctx.orders.list(dispatcher, { role: 'dispatched', includeSelfDrive: '1' })).map((o) => o.id),
+    [own.id],
+  );
+
+  // 2. Reopen (改派) moves the single-leg selfDrive order out of claimed and into dispatched.
+  await ctx.orders.reopen(dispatcher, own.id);
+  assert.deepEqual(await ctx.orders.list(dispatcher, { role: 'claimed' }), []);
+  assert.deepEqual(
+    (await ctx.orders.list(dispatcher, { role: 'dispatched' })).map((o) => o.id),
+    [own.id],
+  );
+
+  // 3. Pure self-driven 2-leg round-trip: in claimed, excluded from dispatched.
+  const ownRoundTrip = await ctx.orders.create(dispatcher, { ...roundTripOrder, selfDrive: true });
+  assert.equal((await ctx.orders.list(dispatcher, { role: 'claimed' })).length, 2);
+  assert.equal(
+    (await ctx.orders.list(dispatcher, { role: 'dispatched' })).some((o) => o.id === ownRoundTrip.id),
+    false,
+  );
+  assert.equal(
+    (await ctx.orders.list(dispatcher, { role: 'dispatched', includeSelfDrive: '1' })).some((o) => o.id === ownRoundTrip.id),
+    true,
+  );
+
+  // 4. Hybrid 2-leg transfer (leg 1 selfDrive, leg 2 claimed by other & completed): stays in dispatched with leg 2 settledAt.
+  const hybrid = await ctx.orders.create(dispatcher, { ...transferOrder, transfer: { ...transferOrder.transfer, selfDriveLeg: 1 } });
+  const leg2 = hybrid.journey!.legs[1];
+  await ctx.orders.claim(leg2.code, other);
+  await ctx.orders.complete(dispatcher, leg2.id!);
+
+  const dispatchedBefore = (await ctx.orders.list(dispatcher, { role: 'dispatched' })).find((o) => o.id === hybrid.id);
+  assert.ok(dispatchedBefore, 'hybrid transfer remains visible in dispatched');
+  assert.equal(dispatchedBefore.journey?.legs[1].settledAt, null);
+
+  await ctx.orders.setSettlement(dispatcher, leg2.id!, { settled: true });
+  const dispatchedAfter = (await ctx.orders.list(dispatcher, { role: 'dispatched' })).find((o) => o.id === hybrid.id);
+  assert.ok(dispatchedAfter?.journey?.legs[1].settledAt, 'dispatcher sees updated leg 2 settledAt');
+});

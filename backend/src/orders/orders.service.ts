@@ -301,9 +301,25 @@ export class OrdersService {
   }
 
   async list(userId: string, query: OrderListQuery) {
+    const notSelfDriven: Prisma.OrderWhereInput = {
+      OR: [{ claimedById: null }, { claimedById: { not: userId } }],
+    };
+    const where: Prisma.OrderWhereInput =
+      query.role === 'dispatched'
+        ? query.includeSelfDrive
+          ? { dispatcherId: userId, OR: [{ journeyId: null }, { legIndex: 1 }] }
+          : {
+              dispatcherId: userId,
+              OR: [
+                { journeyId: null, ...notSelfDriven },
+                { legIndex: 1, journeyLegs: { some: notSelfDriven } },
+              ],
+            }
+        : { claimedById: userId };
     const orders = await this.prisma.order.findMany({
-      // A 接駁 order is listed once for its dispatcher, by its first leg; a driver sees the leg they took.
-      where: query.role === 'dispatched' ? { dispatcherId: userId, OR: [{ journeyId: null }, { legIndex: 1 }] } : { claimedById: userId },
+      // A 接駁/往返 order is listed once for its dispatcher, by its first leg; a driver sees each leg they drive.
+      // By default, "我出的" excludes orders driven entirely by the dispatcher themselves.
+      where,
       orderBy: { pickupAt: 'desc' },
       take: LIST_LIMIT,
       include: orderInclude,

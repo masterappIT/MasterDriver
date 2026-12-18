@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { api, ApiError, errorText, session } from '../api';
 import AdBanner from '../components/AdBanner.vue';
+import AppIcon from '../components/AppIcon.vue';
 import HomeFlightCard, { type TripFlightShortcut } from '../components/HomeFlightCard.vue';
 import NotificationBell from '../components/NotificationBell.vue';
 import { type OrderSummary } from '../components/OrderCard.vue';
@@ -57,8 +58,6 @@ function closeGuide() {
   }
 }
 
-const live = (order: Listed) => order.status === 'OPEN' || order.status === 'ASSIGNED';
-
 /** The end of tomorrow in Hong Kong (UTC+8), where these trips run. */
 const endOfTomorrow = computed(() => {
   const local = new Date(now.value.getTime() + 8 * 60 * 60 * 1000);
@@ -99,13 +98,17 @@ const tripFlights = computed<TripFlightShortcut[]>(() => {
   return items;
 });
 
-/** How the orders they put out stand: waiting for a driver, taken, confirmed by the passenger. */
+/** How the orders they put out stand (whole-order status for multi-leg): waiting for a driver, taken, confirmed. */
 const sent = computed(() => {
-  const mine = dispatched.value.filter((order) => live(order) && !order.selfDrive);
+  const statusOf = (order: Listed) => order.journey?.status ?? order.status;
+  const mine = dispatched.value.filter((order) => {
+    const st = statusOf(order);
+    return (st === 'OPEN' || st === 'ASSIGNED') && (!order.selfDrive || Boolean(order.journey?.legs.some((leg) => !leg.selfDrive)));
+  });
   return {
-    open: mine.filter((order) => order.status === 'OPEN').length,
-    taken: mine.filter((order) => order.status === 'ASSIGNED' && !order.passengerConfirmedAt).length,
-    confirmed: mine.filter((order) => order.status === 'ASSIGNED' && order.passengerConfirmedAt).length,
+    open: mine.filter((order) => statusOf(order) === 'OPEN').length,
+    taken: mine.filter((order) => statusOf(order) === 'ASSIGNED' && !order.passengerConfirmedAt).length,
+    confirmed: mine.filter((order) => statusOf(order) === 'ASSIGNED' && order.passengerConfirmedAt).length,
   };
 });
 const sentTotal = computed(() => sent.value.open + sent.value.taken + sent.value.confirmed);
@@ -183,24 +186,23 @@ onBeforeUnmount(() => {
       {{ t(`離線顯示（上次更新於 ${shortTime(offlineAt)}），連線後自動更新`) }}
     </div>
 
-    <!-- Only when something is waiting; each line goes where it is handled. -->
-    <section v-if="waiting" class="card home__waiting">
-      <h2 class="home__label">{{ t('待處理') }}</h2>
-      <RouterLink v-if="unread.bookings" to="/app/bookings" class="home__row">
-        <span>{{ t(`${unread.bookings} 個客人詢價等你報價`) }}</span>
-        <span class="home__go">{{ t('查看') }}</span>
+    <!-- Only when something is waiting; compact strip so the next trip stays above the fold. -->
+    <section v-if="waiting" class="home__waiting" role="status">
+      <RouterLink v-if="unread.bookings" to="/app/bookings" class="home__row pressable">
+        <span class="home__row-lead"><span class="pulse-dot" aria-hidden="true" />{{ t(`${unread.bookings} 個客人詢價等你報價`) }}</span>
+        <span class="home__go">{{ t('查看') }}<AppIcon name="chevron" :size="16" /></span>
       </RouterLink>
-      <RouterLink v-if="unread.deals" to="/app/deals" class="home__row">
-        <span>{{ t(`${unread.deals} 組特價車預約等你處理`) }}</span>
-        <span class="home__go">{{ t('查看') }}</span>
+      <RouterLink v-if="unread.deals" to="/app/deals" class="home__row pressable">
+        <span class="home__row-lead"><span class="pulse-dot" aria-hidden="true" />{{ t(`${unread.deals} 組特價車預約等你處理`) }}</span>
+        <span class="home__go">{{ t('查看') }}<AppIcon name="chevron" :size="16" /></span>
       </RouterLink>
-      <RouterLink v-if="unread.carpools" to="/app/carpools" class="home__row">
-        <span>{{ t(`${unread.carpools} 個拼車報位等你確認`) }}</span>
-        <span class="home__go">{{ t('查看') }}</span>
+      <RouterLink v-if="unread.carpools" to="/app/carpools" class="home__row pressable">
+        <span class="home__row-lead"><span class="pulse-dot" aria-hidden="true" />{{ t(`${unread.carpools} 個拼車報位等你確認`) }}</span>
+        <span class="home__go">{{ t('查看') }}<AppIcon name="chevron" :size="16" /></span>
       </RouterLink>
-      <RouterLink v-if="unread.support" to="/support" class="home__row">
-        <span>{{ t('客服回覆了你') }}</span>
-        <span class="home__go">{{ t('查看') }}</span>
+      <RouterLink v-if="unread.support" to="/support" class="home__row pressable">
+        <span class="home__row-lead"><span class="pulse-dot" aria-hidden="true" />{{ t('客服回覆了你') }}</span>
+        <span class="home__go">{{ t('查看') }}<AppIcon name="chevron" :size="16" /></span>
       </RouterLink>
     </section>
 
@@ -218,30 +220,73 @@ onBeforeUnmount(() => {
       {{ t(`每出一張單扣 ${money(fee.feePerOrder)} 點數，取消會退回。目前餘額 ${money(balance)}。`) }}
     </p>
 
-    <section class="card">
-      <h2 class="home__label">{{ t('今天和明天的行程') }}</h2>
-      <RouterLink v-for="order in myTrips" :key="order.code" :to="`/app/orders/${order.id}`" class="home__trip">
-        <div class="home__trip-top">
-          <strong>{{ pickup(order.pickupAt) }}</strong>
-          <span v-if="timeUntil(order.pickupAt, now)" class="home__until">{{ t(timeUntil(order.pickupAt, now) ?? '') }}</span>
+    <template v-if="!loaded && !error && myTrips.length === 0">
+      <div class="skeleton home__skel-hero" />
+      <div class="home__skel-own">
+        <div class="skeleton" />
+        <div class="skeleton" />
+        <div class="skeleton" />
+      </div>
+    </template>
+    <template v-else-if="myTrips.length > 0">
+      <RouterLink :to="`/app/orders/${myTrips[0].id}`" class="home__hero-trip pressable">
+        <div class="home__hero-top">
+          <span class="home__hero-pill">
+            {{ timeUntil(myTrips[0].pickupAt, now) ? t(`下一趟・${timeUntil(myTrips[0].pickupAt, now)}`) : t('下一趟') }}
+          </span>
+          <span v-if="myTrips[0].passengerConfirmedAt" class="home__hero-ok">{{ t('乘客已確認') }}</span>
+          <span v-else-if="myTrips[0].selfDrive" class="home__hero-self">{{ t('這單你自己做') }}</span>
         </div>
-        <span class="home__route">{{ t(`${order.origin} 至 ${order.destination}`) }}</span>
-        <span v-if="!order.passengerContact && order.contactRevealAt" class="home__note">{{ t(`乘客電話 ${shortTime(order.contactRevealAt)} 顯示`) }}</span>
-        <span v-else-if="order.selfDrive" class="home__note">{{ t('這單你自己做') }}</span>
+        <strong class="home__hero-time">{{ pickup(myTrips[0].pickupAt) }}</strong>
+        <ol class="home__hero-route-list">
+          <li class="home__hero-stop home__hero-stop--origin">{{ t(myTrips[0].origin) }}</li>
+          <li class="home__hero-stop home__hero-stop--dest">{{ t(myTrips[0].destination) }}</li>
+        </ol>
+        <div class="home__hero-foot">
+          <span v-if="myTrips[0].flightNo" class="home__hero-meta">
+            <AppIcon name="flight" :size="15" />
+            <span>{{ myTrips[0].flightNo }}</span>
+          </span>
+          <span v-else-if="!myTrips[0].passengerContact && myTrips[0].contactRevealAt" class="home__hero-meta">
+            {{ t(`乘客電話 ${shortTime(myTrips[0].contactRevealAt)} 顯示`) }}
+          </span>
+          <span v-else class="home__hero-meta">{{ t('今天和明天的行程') }}</span>
+          <span class="home__hero-go">{{ t('進入詳情') }}<AppIcon name="chevron" :size="16" /></span>
+        </div>
       </RouterLink>
-      <p v-if="loaded && myTrips.length === 0" class="home__empty">{{ t('今天和明天沒有行程。在群裡看到單，點連結就能搶。') }}</p>
+
+      <section v-if="myTrips.length > 1" class="card home__more-trips">
+        <h2 class="home__label">{{ t(`接下來還有 ${myTrips.length - 1} 趟`) }}</h2>
+        <RouterLink v-for="order in myTrips.slice(1)" :key="order.code" :to="`/app/orders/${order.id}`" class="home__trip">
+          <div class="home__trip-top">
+            <strong>{{ pickup(order.pickupAt) }}</strong>
+            <span v-if="timeUntil(order.pickupAt, now)" class="home__until">{{ t(timeUntil(order.pickupAt, now) ?? '') }}</span>
+          </div>
+          <span class="home__route">{{ t(`${order.origin} 至 ${order.destination}`) }}</span>
+          <span v-if="!order.passengerContact && order.contactRevealAt" class="home__note">{{ t(`乘客電話 ${shortTime(order.contactRevealAt)} 顯示`) }}</span>
+          <span v-else-if="order.selfDrive" class="home__note">{{ t('這單你自己做') }}</span>
+        </RouterLink>
+      </section>
+    </template>
+    <section v-else class="card">
+      <h2 class="home__label">{{ t('今天和明天的行程') }}</h2>
+      <p class="home__empty">{{ t('今天和明天沒有行程。在群裡看到單，點連結就能搶。') }}</p>
     </section>
-    <!-- The driver's own customers: the 名片頁, 拼車 and 特價車, side by side under the trips, each with one line. -->
+
+    <!-- The driver's own customers: icon-medallion quick actions for 名片頁, 拼車 and 特價車. -->
     <div class="home__own">
-      <RouterLink to="/app/profile-page" class="home__own-item home__own-item--card">
+      <RouterLink to="/app/profile-page" class="card home__own-item home__own-item--card">
+        <span class="home__own-icon home__own-icon--card"><AppIcon name="card" :size="20" /></span>
         <strong>{{ t('分享名片') }}</strong>
         <span>{{ t('客人直接約你') }}</span>
       </RouterLink>
-      <RouterLink to="/app/carpools" class="home__own-item home__own-item--carpool">
+      <RouterLink to="/app/carpools" class="card home__own-item home__own-item--carpool">
+        <span class="home__own-icon home__own-icon--carpool"><AppIcon name="people" :size="20" /></span>
         <strong>{{ t('開拼車') }}</strong>
         <span>{{ t('乘客自己報位') }}</span>
       </RouterLink>
-      <RouterLink to="/app/deals" class="home__own-item home__own-item--deal">
+      <RouterLink to="/app/deals" class="card home__own-item home__own-item--deal">
+        <span class="home__own-icon home__own-icon--deal"><AppIcon name="tag" :size="20" /></span>
         <strong>{{ t('特價車') }}</strong>
         <span>{{ t('乘客直接下單') }}</span>
       </RouterLink>
@@ -249,19 +294,24 @@ onBeforeUnmount(() => {
 
     <HomeFlightCard :trip-flights="tripFlights" />
 
-    <RouterLink v-if="sentTotal" to="/app/orders?tab=dispatched" class="card home__summary">
-      <span class="home__label">{{ t('我出的單') }}</span>
-      <span class="home__counts">
-        <span><strong>{{ sent.open }}</strong>{{ t('待搶') }}</span>
-        <span><strong>{{ sent.taken }}</strong>{{ t('已接') }}</span>
-        <span><strong>{{ sent.confirmed }}</strong>{{ t('乘客已確認') }}</span>
-      </span>
-    </RouterLink>
+    <div v-if="sentTotal || (pool && pool.length)" class="home__summaries" :class="{ 'home__summaries--pair': sentTotal && pool && pool.length }">
+      <RouterLink v-if="sentTotal" to="/app/orders?tab=dispatched" class="card home__summary">
+        <span class="home__label">{{ t('我出的單') }}</span>
+        <span class="home__counts">
+          <span><strong>{{ sent.open }}</strong>{{ t('待搶') }}</span>
+          <span><strong>{{ sent.taken }}</strong>{{ t('已接') }}</span>
+          <span><strong>{{ sent.confirmed }}</strong>{{ t('已確認') }}</span>
+        </span>
+      </RouterLink>
 
-    <RouterLink v-if="pool && pool.length" to="/app/pool" class="card home__summary">
-      <span class="home__label">{{ t('接單池') }}</span>
-      <span>{{ t(pool[0].immediate ? `有 ${pool.length} 張單，有即時單` : `有 ${pool.length} 張單，最快 ${pickup(pool[0].pickupAt)} 出發`) }}</span>
-    </RouterLink>
+      <RouterLink v-if="pool && pool.length" to="/app/pool" class="card home__summary">
+        <span class="home__label">{{ t('接單池') }}</span>
+        <span class="home__pool-count">
+          <strong>{{ pool.length }}</strong>
+          <span>{{ t(pool[0].immediate ? '張可搶・有即時單' : '張可立即搶') }}</span>
+        </span>
+      </RouterLink>
+    </div>
 
     <AdBanner position="HOME" />
   </div>
@@ -326,62 +376,245 @@ onBeforeUnmount(() => {
   font-weight: 600;
 }
 .home__waiting {
+  margin-bottom: var(--space-md);
+  padding: var(--space-xs) var(--space-md);
+  border: 1px solid rgba(230, 162, 6, 0.38);
+  border-radius: 14px;
   background: var(--color-gold-tint);
-  border-color: transparent;
-}
-.home__waiting .home__label {
-  color: var(--color-gold-ink);
 }
 .home__row {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-md);
-  padding: var(--space-sm) 0;
-  color: var(--color-text);
-  font-weight: 600;
-}
-.home__row + .home__row {
-  border-top: 1px solid rgba(138, 90, 0, 0.15);
-}
-.home__go {
+  min-height: 40px;
+  padding: var(--space-xs) 0;
   color: var(--color-gold-ink);
   font-size: var(--font-label);
+  font-weight: 700;
+}
+.home__row-lead {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-sm);
+  min-width: 0;
+}
+.home__row + .home__row {
+  border-top: 1px solid rgba(138, 90, 0, 0.14);
+}
+.home__go {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  color: var(--color-gold-ink);
+  font-size: var(--font-caption);
+  font-weight: 700;
+}
+.home__skel-hero {
+  height: 152px;
+  border-radius: var(--radius-card);
+  margin-bottom: var(--space-md);
+}
+.home__skel-own {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: var(--space-sm);
+  margin-bottom: var(--space-lg);
+}
+.home__skel-own .skeleton {
+  height: 92px;
+  border-radius: var(--radius-card);
+}
+.home__hero-trip {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  margin-bottom: var(--space-md);
+  padding: var(--space-lg);
+  border: 1px solid rgba(31, 95, 214, 0.22);
+  border-top: 3px solid var(--color-primary);
+  border-radius: var(--radius-card);
+  background: linear-gradient(180deg, #ffffff 0%, #f4f8ff 100%);
+  color: var(--color-text);
+  box-shadow: 0 8px 22px rgba(20, 32, 51, 0.08);
+}
+.home__hero-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+}
+.home__hero-pill,
+.home__hero-ok,
+.home__hero-self {
+  padding: 2px var(--space-sm);
+  border-radius: var(--radius-pill);
+  font-size: var(--font-caption);
+  font-weight: 700;
+}
+.home__hero-pill {
+  background: var(--color-tint);
+  color: var(--color-primary-dark);
+}
+.home__hero-ok {
+  background: var(--status-confirmed-tint);
+  color: var(--status-confirmed);
+}
+.home__hero-self {
+  background: var(--color-gold-tint);
+  color: var(--color-gold-ink);
+}
+.home__hero-time {
+  margin-top: var(--space-xs);
+  font-size: 24px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+.home__hero-route-list {
+  position: relative;
+  margin: 4px 0 2px;
+  padding: 0 0 0 18px;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.home__hero-route-list::before {
+  content: '';
+  position: absolute;
+  left: 3.5px;
+  top: 11px;
+  bottom: 11px;
+  border-left: 1.5px dotted var(--color-border);
+}
+.home__hero-stop {
+  position: relative;
+  font-size: var(--font-body);
+  font-weight: 700;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.home__hero-stop::before {
+  content: '';
+  position: absolute;
+  left: -18px;
+  top: 6px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+.home__hero-stop--origin::before {
+  background: var(--color-route-origin);
+}
+.home__hero-stop--dest::before {
+  background: var(--color-route-destination);
+}
+.home__hero-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  margin-top: var(--space-sm);
+  padding-top: var(--space-sm);
+  border-top: 1px solid var(--color-divider);
+  font-size: var(--font-caption);
+}
+.home__hero-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--color-text-secondary);
+  font-weight: 600;
+}
+.home__hero-meta :deep(.app-icon) {
+  color: var(--color-primary);
+}
+.home__hero-go {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  color: var(--color-primary);
+  font-weight: 700;
+}
+.home__more-trips {
+  margin-bottom: var(--space-md);
 }
 .home__own {
   display: grid;
-  grid-template-columns: 1fr 1fr 1fr;
+  grid-template-columns: repeat(3, 1fr);
   gap: var(--space-sm);
   margin-bottom: var(--space-lg);
 }
 .home__own-item {
+  margin: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 2px;
-  padding: var(--space-md) var(--space-sm);
-  border-radius: var(--radius-card);
+  gap: 4px;
+  padding: var(--space-md) var(--space-xs);
   text-align: center;
+  color: var(--color-text);
 }
-.home__own-item strong {
-  font-size: 17px;
+.home__own-icon {
+  width: 38px;
+  height: 38px;
+  border-radius: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 2px;
 }
-.home__own-item span {
-  font-size: var(--font-caption);
-  font-weight: 600;
-  opacity: 0.8;
-}
-.home__own-item--card {
+.home__own-icon--card {
   background: var(--color-tint);
-  color: var(--color-primary-dark);
+  color: var(--color-primary);
 }
-.home__own-item--carpool {
+.home__own-icon--carpool {
+  background: var(--color-teal-tint);
+  color: var(--color-teal-ink);
+}
+.home__own-icon--deal {
   background: var(--color-gold-tint);
   color: var(--color-gold-ink);
 }
-.home__own-item--deal {
-  background: var(--status-confirmed-tint);
-  color: var(--status-confirmed);
+.home__own-item strong {
+  font-size: 14px;
+  line-height: 1.25;
+}
+.home__own-item span:last-child {
+  font-size: 12px;
+  color: var(--color-text-secondary);
+  font-weight: 500;
+}
+.home__summaries {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: var(--space-sm);
+  margin-bottom: var(--space-lg);
+}
+.home__summaries--pair {
+  grid-template-columns: 1fr 1fr;
+}
+.home__summary {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  padding: var(--space-md);
+  color: var(--color-text);
+}
+.home__pool-count {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+  color: var(--color-text-secondary);
+  font-size: var(--font-caption);
+}
+.home__pool-count strong {
+  color: var(--color-teal-ink);
+  font-size: 20px;
+  font-variant-numeric: tabular-nums;
 }
 .home__fee {
   margin: 0 0 var(--space-lg);
@@ -434,14 +667,15 @@ onBeforeUnmount(() => {
 }
 .home__counts {
   display: flex;
-  gap: var(--space-lg);
+  flex-wrap: wrap;
+  gap: var(--space-xs) var(--space-md);
   color: var(--color-text-secondary);
-  font-size: var(--font-label);
+  font-size: var(--font-caption);
 }
 .home__counts strong {
-  margin-right: var(--space-xs);
+  margin-right: 3px;
   color: var(--color-text);
-  font-size: 20px;
+  font-size: 18px;
   font-variant-numeric: tabular-nums;
 }
 </style>

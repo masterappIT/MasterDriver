@@ -4,6 +4,7 @@ import { copyText, inWeChat } from '../device';
 import { t } from '../i18n';
 import { mediaUrl } from '../native';
 import { toast } from '../toast';
+import BrandLogo from './BrandLogo.vue';
 
 export interface OfferedGroup {
   id: string;
@@ -38,8 +39,12 @@ async function copyLink(url: string) {
       <div v-for="group in groups" :key="group.id" class="join-groups__item">
         <strong>{{ t(title(group)) }}</strong>
         <template v-if="group.platform === 'WHATSAPP' && group.inviteUrl">
-          <button v-if="inWeChat" class="button block" type="button" @click="copyLink(group.inviteUrl)">{{ t('複製 WhatsApp 群連結') }}</button>
-          <a v-else class="button block" :href="group.inviteUrl" target="_blank" rel="noopener">{{ t('用 WhatsApp 加入') }}</a>
+          <button v-if="inWeChat" class="button block" type="button" @click="copyLink(group.inviteUrl)">
+            <BrandLogo name="whatsapp" :size="18" mono />{{ t('複製 WhatsApp 群連結') }}
+          </button>
+          <a v-else class="button block" :href="group.inviteUrl" target="_blank" rel="noopener">
+            <BrandLogo name="whatsapp" :size="18" mono />{{ t('用 WhatsApp 加入') }}
+          </a>
         </template>
         <template v-else-if="group.qrUrl">
           <img :src="mediaUrl(group.qrUrl)" :alt="t(title(group))" class="join-groups__qr" />

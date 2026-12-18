@@ -39,6 +39,8 @@ export interface JourneyLeg {
   changePending?: boolean;
   /** 司機已刪除 (dispatcher only): this leg's driver was deleted by the platform since. */
   driverDeleted?: boolean;
+  /** 已結清 (dispatcher only): when this leg's account with its driver was marked settled. */
+  settledAt?: string | null;
   /** Only for the dispatcher and this leg's driver. */
   driver?: LegDriver | null;
 }

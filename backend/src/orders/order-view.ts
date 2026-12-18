@@ -237,7 +237,13 @@ function journeyOf(order: OrderWithPeople, viewer: Viewer, contactVisible: boole
         mine: Boolean(userId && leg.claimedById === userId),
         selfDrive: leg.claimedById === order.dispatcherId,
         ...(viewer === 'dispatcher'
-          ? { id: leg.id, progress: progressOf(leg), changePending: Boolean(leg.changePendingAt), driverDeleted: isDriverDeleted(leg) }
+          ? {
+              id: leg.id,
+              progress: progressOf(leg),
+              changePending: Boolean(leg.changePendingAt),
+              driverDeleted: isDriverDeleted(leg),
+              settledAt: leg.settledAt?.toISOString() ?? null,
+            }
           : {}),
         ...(viewer !== 'other'
           ? { driver: driver && (contactVisible ? driver : { ...driver, phone: null, phones: [], wechatId: null, whatsapp: null }) }

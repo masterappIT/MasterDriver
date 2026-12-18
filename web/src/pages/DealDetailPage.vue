@@ -5,6 +5,7 @@ import type { PublicLocale } from '@masterdriver/shared/i18n-terms';
 import { api, errorText } from '../api';
 import { BOOKING_STATUS } from '../booking';
 import { DEAL_STATE, dealLimits, dealTime, type DealBookingLine, type DriverDeal } from '../deal';
+import BrandLogo from '../components/BrandLogo.vue';
 import DealCardSheet from '../components/DealCardSheet.vue';
 import GroupText from '../components/GroupText.vue';
 import PageBack from '../components/PageBack.vue';
@@ -173,12 +174,18 @@ onBeforeUnmount(() => {
         </div>
         <GroupText :text="inWeChat ? activeShare.wechat : activeShare.whatsapp" verbatim :link-note="t('乘客打開這條連結預約，不用註冊')" />
         <div class="deal__pair">
-          <button class="button" type="button" @click="copy(activeShare.wechat, '已複製，到微信貼上', true)">{{ t('複製（微信）') }}</button>
-          <button class="button outline" type="button" @click="copy(activeShare.whatsapp, '已複製，到 WhatsApp 貼上', true)">{{ t('複製（WhatsApp）') }}</button>
+          <button class="button" type="button" @click="copy(activeShare.wechat, '已複製，到微信貼上', true)">
+            <BrandLogo name="wechat" :size="18" mono />{{ t('複製（微信）') }}
+          </button>
+          <button class="button outline" type="button" @click="copy(activeShare.whatsapp, '已複製，到 WhatsApp 貼上', true)">
+            <BrandLogo name="whatsapp" :size="18" />{{ t('複製（WhatsApp）') }}
+          </button>
         </div>
         <button class="button secondary block deal__gap" type="button" @click="showCard = true">{{ t('做成分享圖') }}</button>
         <div class="deal__links">
-          <a v-if="!inWeChat" :href="whatsappLink(activeShare.whatsapp)" target="_blank" rel="noopener">{{ t('用 WhatsApp 分享') }}</a>
+          <a v-if="!inWeChat" class="deal__wa-link" :href="whatsappLink(activeShare.whatsapp)" target="_blank" rel="noopener">
+            <BrandLogo name="whatsapp" :size="16" /><span>{{ t('用 WhatsApp 分享') }}</span>
+          </a>
           <RouterLink :to="`/d/${deal.code}?lang=${shareLang}`">{{ t('看乘客看到的頁面') }}</RouterLink>
         </div>
         <p class="hint">{{ t('分享圖適合朋友圈、小紅書這些不顯示連結預覽的地方，乘客掃碼就能預約。') }}</p>
@@ -355,6 +362,11 @@ onBeforeUnmount(() => {
   gap: var(--space-sm) var(--space-lg);
   margin: var(--space-md) 0 var(--space-sm);
   font-weight: 600;
+}
+.deal__wa-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 .deal__past summary {
   font-weight: 600;

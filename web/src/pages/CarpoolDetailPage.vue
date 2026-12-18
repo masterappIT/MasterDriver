@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router';
 import { api, errorText, session } from '../api';
 import { SEAT_STATUS, carpoolLabel, carpoolTone, partyRoute, type DriverCarpool, type DriverSeat } from '../carpool';
 import BottomSheet from '../components/BottomSheet.vue';
+import BrandLogo from '../components/BrandLogo.vue';
 import GroupText from '../components/GroupText.vue';
 import PageBack from '../components/PageBack.vue';
 import TonePill from '../components/TonePill.vue';
@@ -237,10 +238,16 @@ onBeforeUnmount(() => {
           <span class="section-label">{{ t('發給乘客') }}</span>
           <GroupText :text="inWeChat ? carpool.share.wechat : carpool.share.whatsapp" :link-note="t('乘客打開這條連結報位，不用註冊')" />
           <div class="carpool__pair">
-            <button class="button" type="button" @click="copy(carpool.share.wechat, '已複製，到微信貼上')">{{ t('複製（微信）') }}</button>
-            <button class="button outline" type="button" @click="copy(carpool.share.whatsapp, '已複製，到 WhatsApp 貼上')">{{ t('複製（WhatsApp）') }}</button>
+            <button class="button" type="button" @click="copy(carpool.share.wechat, '已複製，到微信貼上')">
+              <BrandLogo name="wechat" :size="18" mono />{{ t('複製（微信）') }}
+            </button>
+            <button class="button outline" type="button" @click="copy(carpool.share.whatsapp, '已複製，到 WhatsApp 貼上')">
+              <BrandLogo name="whatsapp" :size="18" />{{ t('複製（WhatsApp）') }}
+            </button>
           </div>
-          <a v-if="!inWeChat" class="carpool__wa" :href="whatsappLink(t(carpool.share.whatsapp))" target="_blank" rel="noopener">{{ t('用 WhatsApp 分享') }}</a>
+          <a v-if="!inWeChat" class="carpool__wa" :href="whatsappLink(t(carpool.share.whatsapp))" target="_blank" rel="noopener">
+            <BrandLogo name="whatsapp" :size="16" /><span>{{ t('用 WhatsApp 分享') }}</span>
+          </a>
           <p class="hint">{{ t('有人報位或取消後，剩餘座位會變。再發一次時重新複製，文字會跟著更新。') }}</p>
           <button class="button secondary block carpool__gap" type="button" :disabled="busy" @click="act('close', '已停止報位', '停止報位後，乘客不能再報。確定？')">
             {{ t('停止報位') }}
@@ -469,7 +476,10 @@ onBeforeUnmount(() => {
   margin-top: var(--space-md);
 }
 .carpool__wa {
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   margin-top: var(--space-sm);
   font-weight: 600;
 }

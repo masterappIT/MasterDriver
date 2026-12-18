@@ -4,6 +4,7 @@ import { apiFetch } from '../api';
 import { copyText, inWeChat } from '../device';
 import { t } from '../i18n';
 import { toast } from '../toast';
+import BrandLogo from './BrandLogo.vue';
 
 export interface TripGroup {
   platform: 'WHATSAPP' | 'WECHAT';
@@ -53,8 +54,12 @@ async function copyLink(url: string) {
 <template>
   <div class="trip-group">
     <template v-if="group.platform === 'WHATSAPP' && group.inviteUrl">
-      <button v-if="inWeChat" class="button block" type="button" @click="copyLink(group.inviteUrl)">{{ t('複製 WhatsApp 群連結') }}</button>
-      <a v-else class="button block" :href="group.inviteUrl" target="_blank" rel="noopener">{{ t('用 WhatsApp 加入行程群') }}</a>
+      <button v-if="inWeChat" class="button block" type="button" @click="copyLink(group.inviteUrl)">
+        <BrandLogo name="whatsapp" :size="18" mono />{{ t('複製 WhatsApp 群連結') }}
+      </button>
+      <a v-else class="button block" :href="group.inviteUrl" target="_blank" rel="noopener">
+        <BrandLogo name="whatsapp" :size="18" mono />{{ t('用 WhatsApp 加入行程群') }}
+      </a>
     </template>
     <template v-else-if="group.qrUrl && qrObjectUrl">
       <img :src="qrObjectUrl" :alt="t('行程群二維碼')" class="trip-group__qr" />

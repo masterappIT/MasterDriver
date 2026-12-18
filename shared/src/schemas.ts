@@ -457,6 +457,7 @@ export type PoolQuery = z.infer<typeof poolQuerySchema>;
 
 export const orderListQuerySchema = z.object({
   role: z.enum(['dispatched', 'claimed']),
+  includeSelfDrive: z.enum(['1', 'true']).optional(),
 });
 export type OrderListQuery = z.infer<typeof orderListQuerySchema>;
 

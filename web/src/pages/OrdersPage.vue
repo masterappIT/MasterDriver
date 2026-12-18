@@ -5,6 +5,7 @@ import { api, errorText } from '../api';
 import AdBanner from '../components/AdBanner.vue';
 import OrderCard, { type OrderSummary } from '../components/OrderCard.vue';
 import { t } from '../i18n';
+import { isOwnWholeTrip, needsPayment, needsSettlement, orderStatusOf } from '../order-accounting';
 
 const route = useRoute();
 const router = useRouter();
@@ -15,36 +16,34 @@ const loaded = ref(false);
 
 /** Which orders to show. The page opens on those in progress, since that is what the driver acts on. */
 type Phase = 'all' | 'live' | 'done' | 'cancelled' | 'unpaid' | 'unsettled';
-const PHASES: { value: Phase; label: string; statuses: string[]; dispatchedOnly?: boolean }[] = [
+const PHASES: { value: Phase; label: string; statuses: string[] }[] = [
   { value: 'all', label: '全部', statuses: ['OPEN', 'ASSIGNED', 'COMPLETED', 'CANCELLED'] },
   { value: 'live', label: '進行中', statuses: ['OPEN', 'ASSIGNED'] },
   { value: 'done', label: '已完成', statuses: ['COMPLETED'] },
   { value: 'cancelled', label: '已取消', statuses: ['CANCELLED'] },
-  // 收款: orders the dispatcher has a driver for (or finished) but has not marked as paid.
-  { value: 'unpaid', label: '未收款', statuses: ['ASSIGNED', 'COMPLETED'], dispatchedOnly: true },
+  // 收款: orders sent to others (我出的), or wholly self-driven orders (我接的), not yet marked paid.
+  { value: 'unpaid', label: '未收款', statuses: ['ASSIGNED', 'COMPLETED'] },
   // 已結清: finished orders whose account between dispatcher and driver is not marked settled; both sides.
   { value: 'unsettled', label: '未結清', statuses: ['COMPLETED'] },
 ];
-const phases = computed(() => PHASES.filter((item) => !item.dispatchedOnly || tab.value === 'dispatched'));
+const showUnpaidFilter = computed(() => tab.value === 'dispatched' || orders.value.some((order) => isOwnWholeTrip(order)));
+const phases = computed(() => PHASES.filter((item) => item.value !== 'unpaid' || showUnpaidFilter.value));
 const phase = ref<Phase>('live');
 const shown = computed(() => {
   const statuses = PHASES.find((item) => item.value === phase.value)?.statuses ?? [];
-  return listed.value.filter(
-    (order) =>
-      statuses.includes(statusOf(order)) &&
-      (phase.value !== 'unpaid' || !order.paidAt) &&
-      (phase.value !== 'unsettled' || (!order.settledAt && !order.selfDrive && !order.driverDeleted)),
-  );
+  return listed.value.filter((order) => {
+    if (phase.value === 'unpaid') return needsPayment(order, tab.value);
+    if (phase.value === 'unsettled') return needsSettlement(order, tab.value);
+    return statuses.includes(orderStatusOf(order, tab.value));
+  });
 });
-
-/** A 接駁 order in the dispatcher's list goes by the whole order's status; a driver's leg by its own. */
-const statusOf = (order: OrderSummary) => (tab.value === 'dispatched' ? (order.journey?.status ?? order.status) : order.status);
 const listed = computed(() => orders.value);
 
 async function load() {
   error.value = '';
   try {
     orders.value = await api<OrderSummary[]>('GET', `/orders?role=${tab.value}`);
+    if (phase.value === 'unpaid' && !showUnpaidFilter.value) phase.value = 'live';
   } catch (e) {
     error.value = errorText(e);
   } finally {
@@ -58,7 +57,7 @@ function onVisible() {
 }
 
 watch(tab, (value) => {
-  if (value === 'claimed' && phase.value === 'unpaid') phase.value = 'live';
+  if (phase.value === 'unpaid' && value === 'claimed' && !showUnpaidFilter.value) phase.value = 'live';
   void router.replace({ query: { tab: value } });
   void load();
 });
