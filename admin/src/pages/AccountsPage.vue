@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref } from 'vue';
 import { api, session, type AdminRole } from '../api';
+import AdminSelect from '../components/AdminSelect.vue';
 import { ask, notify } from '../feedback';
 import { dateTime } from '../format';
 
@@ -20,9 +21,10 @@ interface Account {
 
 const ROLES: { value: AdminRole; label: string; detail: string }[] = [
   { value: 'SUPER_ADMIN', label: '超級管理員', detail: '全部權限，含後台帳號與開發模式登入' },
-  { value: 'OPERATOR', label: '營運', detail: '客服、收費控制、充值與贈送、設定' },
+  { value: 'OPERATOR', label: '營運', detail: '訂單與用戶處理、收費控制、營運觸達與系統設定' },
   { value: 'SALES', label: '銷售', detail: '只能查看，看不到乘客資料' },
 ];
+const roleOptions = ROLES.map((role) => ({ value: role.value, label: `${role.label} — ${role.detail}` }));
 const roleLabel = (role: AdminRole) => ROLES.find((item) => item.value === role)?.label ?? role;
 const ROLE_TONE: Record<AdminRole, string> = { SUPER_ADMIN: 'purple', OPERATOR: 'confirmed', SALES: '' };
 
@@ -122,8 +124,9 @@ onMounted(load);
       <button type="button" class="button" @click="openForm">新增管理員</button>
     </div>
 
-    <div v-if="loadError" class="notice error">
-      {{ loadError }} <button class="button secondary" type="button" @click="load">重試</button>
+    <div v-if="loadError" class="mt-banner is-danger">
+      <span>{{ loadError }}</span>
+      <button class="mt-action" type="button" @click="load">重試</button>
     </div>
 
     <!-- The same counts as 用戶 shows above its list. -->
@@ -203,9 +206,7 @@ onMounted(load);
         </label>
         <label class="mt-field">
           權限角色
-          <select v-model="form.role">
-            <option v-for="role in ROLES" :key="role.value" :value="role.value">{{ role.label }} — {{ role.detail }}</option>
-          </select>
+          <AdminSelect v-model="form.role" :options="roleOptions" aria-label="權限角色" block />
         </label>
         <div class="mt-form-actions">
           <button type="button" class="secondary" :disabled="saving" @click="form = null">取消</button>

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue';
 import { api } from '../api';
+import AdminSelect from '../components/AdminSelect.vue';
 import PagerBar from '../components/PagerBar.vue';
 import StatusBadge from '../components/StatusBadge.vue';
 import { dateTime, hkd, money, ORDER_STATUS } from '../format';
@@ -23,15 +24,12 @@ interface OrderRow {
   serviceFee: number | null;
   dispatcher: Person;
   claimedBy: Person | null;
-  /** Taken by a driver whose account was deleted since. */
   driverDeleted: boolean;
   claimAttempts: number;
   passengerConfirmed: boolean;
   selfDrive: boolean;
   legIndex: number | null;
-  /** TRANSFER (接駁) or ROUND_TRIP (往返); null outside a trip. */
   journeyKind: 'TRANSFER' | 'ROUND_TRIP' | null;
-  /** 包鐘: the hours booked, in minutes; null for any other order. */
   charterMinutes: number | null;
   paidAt: string | null;
   settledAt: string | null;
@@ -43,7 +41,6 @@ const error = ref('');
 const loading = ref(false);
 const rowLink = useRowLink();
 
-// The overview's cards open this page already filtered, through the same address.
 const list = useListQuery({ q: '', status: '', money: '', by: 'pickup', from: '', to: '', user: '', role: '' }, async (query) => {
   error.value = '';
   loading.value = true;
@@ -60,8 +57,24 @@ const list = useListQuery({ q: '', status: '', money: '', by: 'pickup', from: ''
 });
 const { filters } = list;
 
-/** 收款與結清, as the dispatcher marked them. Nothing to say before a driver has the order. */
-/** One mark a line, so the column stays narrow. */
+function quickFilter(patch: { status?: string; money?: string }) {
+  list.apply({ status: patch.status ?? '', money: patch.money ?? '' });
+}
+
+const ORDER_STATUS_OPTIONS = [
+  { value: '', label: '全部狀態' },
+  ...Object.entries(ORDER_STATUS).map(([value, label]) => ({ value, label })),
+];
+const MONEY_OPTIONS = [
+  { value: '', label: '收款與結清：全部' },
+  { value: 'UNPAID', label: '未收款（已有司機或已完成）' },
+  { value: 'UNSETTLED', label: '未結清（已完成、別的司機接）' },
+];
+const DATE_BY_OPTIONS = [
+  { value: 'pickup', label: '出發日期' },
+  { value: 'created', label: '出單日期' },
+];
+
 function moneyMarks(order: OrderRow): string[] {
   if (order.status === 'OPEN' || order.status === 'CANCELLED') return ['—'];
   const paid = order.paidAt ? '已收款' : '未收款';
@@ -71,128 +84,162 @@ function moneyMarks(order: OrderRow): string[] {
 </script>
 
 <template>
-  <div class="page-head">
-    <div class="page-head__title">
-      <h1>訂單</h1>
-      <span v-if="result" class="muted">{{ list.filtered.value ? '符合' : '共' }} {{ result.total }} 張</span>
+  <section class="mt-page">
+    <div class="page-head">
+      <div>
+        <div class="page-head__title">
+          <h1>訂單</h1>
+          <span v-if="result" class="muted">{{ list.filtered.value ? '符合' : '共' }} {{ result.total }} 張</span>
+        </div>
+        <p class="page-head__desc">查閱派單、搶單狀態、服務費與出單者自行標記的收款／結清記號。</p>
+      </div>
     </div>
-  </div>
-  <form class="filters" @submit.prevent="list.apply()">
-    <input v-model="filters.q" class="input orders__search" type="search" placeholder="單號、地點或手機號碼" />
-    <select v-model="filters.status" class="select" aria-label="狀態" @change="list.apply()">
-      <option value="">全部狀態</option>
-      <option v-for="(label, key) in ORDER_STATUS" :key="key" :value="key">{{ label }}</option>
-    </select>
-    <select v-model="filters.money" class="select orders__money" aria-label="收款與結清" @change="list.apply()">
-      <option value="">收款與結清：全部</option>
-      <option value="UNPAID">未收款（已有司機或已完成）</option>
-      <option value="UNSETTLED">未結清（已完成、別的司機接）</option>
-    </select>
-    <span class="filters__group">
-      <select v-model="filters.by" class="select" aria-label="日期依據" @change="(filters.from || filters.to) && list.apply()">
-        <option value="pickup">出發日期</option>
-        <option value="created">出單日期</option>
-      </select>
-      <input v-model="filters.from" class="input filters__date" type="date" aria-label="從" @change="list.apply()" />
-      <span class="muted">至</span>
-      <input v-model="filters.to" class="input filters__date" type="date" aria-label="到" @change="list.apply()" />
-    </span>
-    <button class="button secondary" type="submit">搜尋</button>
-    <button v-if="list.filtered.value" class="filters__clear" type="button" @click="list.clear()">清除篩選</button>
-  </form>
-  <!-- Opened from a user's page: only that user's orders, until this is taken off. -->
-  <p v-if="filters.user" class="filters__chip">
-    只看
-    <RouterLink :to="`/users/${filters.user}`">這位用戶</RouterLink>
-    {{ filters.role === 'dispatcher' ? '出的單' : filters.role === 'driver' ? '接的單' : '出或接的單' }}
-    <button type="button" aria-label="取消只看這位用戶" @click="list.apply({ user: '', role: '' })">取消</button>
-  </p>
-  <div v-if="error" class="notice error">{{ error }} <button class="button secondary" type="button" @click="list.goTo(list.page.value)">重試</button></div>
-  <div v-if="result" class="card table-wrap" :class="{ 'is-loading': loading }">
-    <table class="table table--links">
-      <thead>
-        <tr>
-          <th>出發時間</th>
-          <th>路線</th>
-          <th>狀態</th>
-          <th>出單者</th>
-          <th>接單司機</th>
-          <th class="num">出單價</th>
-          <th class="col-wide">收款／結清</th>
-          <th class="num col-wide">服務費</th>
-          <th class="num col-wide">搶單</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr v-for="order in result.items" :key="order.id" @click="rowLink(`/orders/${order.id}`)($event)">
-          <td class="nowrap">
-            <RouterLink :to="`/orders/${order.id}`" class="cell-title">{{ dateTime(order.pickupAt) }}</RouterLink>
-            <div class="hint">單號 {{ order.code }}</div>
-          </td>
-          <td class="orders__route">
-            {{ order.origin }} 至 {{ order.destination }}
-            <div v-if="order.charterMinutes" class="hint">包鐘 {{ order.charterMinutes / 60 }} 小時</div>
-            <div v-if="order.legIndex" class="hint">{{ order.journeyKind === 'ROUND_TRIP' ? `往返${order.legIndex === 1 ? '去程' : '回程'}` : `接駁第 ${order.legIndex} 段` }}</div>
-          </td>
-          <td class="nowrap">
-            <StatusBadge :status="order.status" :confirmed="order.passengerConfirmed" />
-            <div v-for="mark in moneyMarks(order)" :key="mark" class="narrow-only hint">{{ mark }}</div>
-          </td>
-          <td class="nowrap">
-            <RouterLink :to="`/users/${order.dispatcher.id}`" class="clip" :title="order.dispatcher.name ?? undefined">{{ order.dispatcher.name ?? '未填姓名' }}</RouterLink>
-            <div class="hint">{{ order.dispatcher.phone }}</div>
-          </td>
-          <td class="nowrap">
-            <template v-if="order.selfDrive"><span class="muted">出單者自己做</span></template>
-            <template v-else-if="order.claimedBy">
-              <RouterLink :to="`/users/${order.claimedBy.id}`" class="clip" :title="order.claimedBy.name ?? undefined">{{ order.claimedBy.name ?? '未填姓名' }}</RouterLink>
-              <div class="hint">{{ order.claimedBy.phone }}</div>
-            </template>
-            <span v-else-if="order.driverDeleted" class="muted">司機已刪除</span>
-            <span v-else class="muted">—</span>
-          </td>
-          <td class="num">
-            {{ money(order.driverPrice) }}
-            <div class="narrow-only hint">服務費 {{ hkd(order.serviceFee) }}・搶單 {{ order.claimAttempts }}</div>
-          </td>
-          <td class="nowrap col-wide">
-            <div v-for="mark in moneyMarks(order)" :key="mark">{{ mark }}</div>
-          </td>
-          <td class="num col-wide">{{ hkd(order.serviceFee) }}</td>
-          <td class="num col-wide">{{ order.claimAttempts }}</td>
-        </tr>
-        <tr v-if="result.items.length === 0" class="table__empty">
-          <td colspan="9" class="muted">
-            沒有符合的訂單。<button v-if="list.filtered.value" class="filters__clear" type="button" @click="list.clear()">清除篩選</button>
-          </td>
-        </tr>
-      </tbody>
-    </table>
-    <PagerBar :page="list.page.value" :page-size="result.pageSize" :total="result.total" @change="list.goTo" />
-  </div>
-  <p v-else-if="loading" class="card muted">載入中…</p>
-  <p class="hint">收款與結清是出單者自己的記號，平台不經手車費，也不核對。</p>
+
+    <div class="mt-chips" role="group" aria-label="訂單快篩">
+      <button type="button" class="mt-chip" :class="{ 'is-active': !filters.status && !filters.money }" @click="quickFilter({})">全部</button>
+      <button type="button" class="mt-chip" :class="{ 'is-active': filters.status === 'OPEN' && !filters.money }" @click="quickFilter({ status: 'OPEN' })">待搶</button>
+      <button type="button" class="mt-chip" :class="{ 'is-active': filters.status === 'ASSIGNED' && !filters.money }" @click="quickFilter({ status: 'ASSIGNED' })">已派</button>
+      <button type="button" class="mt-chip" :class="{ 'is-active': filters.status === 'COMPLETED' && !filters.money }" @click="quickFilter({ status: 'COMPLETED' })">已完成</button>
+      <button type="button" class="mt-chip" :class="{ 'is-active': filters.money === 'UNPAID' }" @click="quickFilter({ money: 'UNPAID' })">未收款</button>
+      <button type="button" class="mt-chip" :class="{ 'is-active': filters.money === 'UNSETTLED' }" @click="quickFilter({ money: 'UNSETTLED' })">未結清</button>
+    </div>
+
+    <div v-if="filters.user" class="mt-banner is-info">
+      <span>
+        只看
+        <RouterLink :to="`/users/${filters.user}`"><strong>這位用戶</strong></RouterLink>
+        {{ filters.role === 'dispatcher' ? '出的單' : filters.role === 'driver' ? '接的單' : '出或接的單' }}
+      </span>
+      <button type="button" class="mt-action" @click="list.apply({ user: '', role: '' })">取消篩選</button>
+    </div>
+
+    <div class="mt-panel">
+      <div class="mt-toolbar">
+        <form class="mt-filters orders__filters" @submit.prevent="list.apply()">
+          <label class="mt-search orders__search">
+            <span aria-hidden="true">⌕</span>
+            <input v-model="filters.q" type="search" placeholder="單號、地點或手機號碼" aria-label="搜尋訂單" />
+          </label>
+          <AdminSelect v-model="filters.status" :options="ORDER_STATUS_OPTIONS" aria-label="狀態" @change="list.apply()" />
+          <AdminSelect v-model="filters.money" :options="MONEY_OPTIONS" aria-label="收款與結清" @change="list.apply()" />
+          <AdminSelect v-model="filters.by" :options="DATE_BY_OPTIONS" aria-label="日期依據" @change="(filters.from || filters.to) && list.apply()" />
+          <div class="mt-date-range">
+            <input v-model="filters.from" type="date" aria-label="從" @change="list.apply()" />
+            <span class="mt-date-range__sep">至</span>
+            <input v-model="filters.to" type="date" aria-label="到" @change="list.apply()" />
+          </div>
+          <button class="button secondary orders__submit" type="submit">搜尋</button>
+          <button v-if="list.filtered.value" class="mt-clear" type="button" @click="list.clear()">清除</button>
+        </form>
+      </div>
+
+      <div v-if="error" class="mt-summary">
+        <span style="color: var(--color-danger-text)">{{ error }}</span>
+        <button class="mt-action" type="button" @click="list.goTo(list.page.value)">重試</button>
+      </div>
+
+      <div class="mt-table-wrap" :class="{ 'is-loading': loading && result }">
+        <table class="mt-table">
+          <thead>
+            <tr>
+              <th>出發時間</th>
+              <th>路線</th>
+              <th>狀態</th>
+              <th>出單者</th>
+              <th>接單司機</th>
+              <th class="num">出單價</th>
+              <th class="col-wide">收款／結清</th>
+              <th class="num col-wide">服務費</th>
+              <th class="num col-wide">搶單</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="order in result?.items ?? []" :key="order.id" class="mt-row" @click="rowLink(`/orders/${order.id}`)($event)">
+              <td class="mt-nowrap">
+                <RouterLink :to="`/orders/${order.id}`"><strong>{{ dateTime(order.pickupAt) }}</strong></RouterLink>
+                <small class="mt-muted" style="display: block">單號 {{ order.code }}</small>
+              </td>
+              <td class="orders__route">
+                {{ order.origin }} 至 {{ order.destination }}
+                <small v-if="order.charterMinutes" class="mt-muted" style="display: block">包鐘 {{ order.charterMinutes / 60 }} 小時</small>
+                <small v-if="order.legIndex" class="mt-muted" style="display: block">{{ order.journeyKind === 'ROUND_TRIP' ? `往返${order.legIndex === 1 ? '去程' : '回程'}` : `接駁第 ${order.legIndex} 段` }}</small>
+              </td>
+              <td class="mt-nowrap">
+                <StatusBadge :status="order.status" :confirmed="order.passengerConfirmed" />
+                <small v-for="mark in moneyMarks(order)" :key="mark" class="narrow-only mt-muted" style="display: block">{{ mark }}</small>
+              </td>
+              <td class="mt-nowrap">
+                <RouterLink :to="`/users/${order.dispatcher.id}`">{{ order.dispatcher.name ?? '未填姓名' }}</RouterLink>
+                <small class="mt-muted" style="display: block">{{ order.dispatcher.phone }}</small>
+              </td>
+              <td class="mt-nowrap">
+                <template v-if="order.selfDrive"><span class="mt-muted">出單者自己做</span></template>
+                <template v-else-if="order.claimedBy">
+                  <RouterLink :to="`/users/${order.claimedBy.id}`">{{ order.claimedBy.name ?? '未填姓名' }}</RouterLink>
+                  <small class="mt-muted" style="display: block">{{ order.claimedBy.phone }}</small>
+                </template>
+                <span v-else-if="order.driverDeleted" class="mt-muted">司機已刪除</span>
+                <span v-else class="mt-muted">—</span>
+              </td>
+              <td class="num mt-nowrap">
+                {{ money(order.driverPrice) }}
+                <small class="narrow-only mt-muted" style="display: block">服務費 {{ hkd(order.serviceFee) }}・搶單 {{ order.claimAttempts }}</small>
+              </td>
+              <td class="mt-nowrap col-wide">
+                <div v-for="mark in moneyMarks(order)" :key="mark">{{ mark }}</div>
+              </td>
+              <td class="num col-wide">{{ hkd(order.serviceFee) }}</td>
+              <td class="num col-wide">{{ order.claimAttempts }}</td>
+            </tr>
+            <tr v-if="result && result.items.length === 0">
+              <td colspan="9" class="mt-empty">
+                <strong>沒有符合的訂單</strong>
+                <span v-if="list.filtered.value">請調整搜尋條件或清除篩選。</span>
+              </td>
+            </tr>
+            <tr v-if="!result && loading">
+              <td colspan="9" class="mt-empty"><span>載入中…</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <PagerBar v-if="result" :page="list.page.value" :page-size="result.pageSize" :total="result.total" @change="list.goTo" />
+    </div>
+
+    <p class="hint" style="margin: 0">收款與結清是出單者自己的記號，平台不經手車費，也不核對。</p>
+  </section>
 </template>
 
 <style scoped>
-/*
- * Every filter on one line at 1280px: the search takes what the others leave, and 收款與結清 is as wide
- * as its first choice, not its longest (a longer choice shows cut, in full when the list is open).
- */
-.filters .orders__search {
-  flex: 1 1 180px;
+.orders__filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
 }
 
-.orders__money {
-  width: 170px;
-}
-
-.filters .filters__date {
-  width: 136px;
-}
-
-/* Wide enough that a route reads on two lines at most, narrow enough for nine columns in the card. */
-.orders__route {
+.orders__search {
+  flex: 1 1 150px;
   min-width: 140px;
+}
+
+.orders__filters :deep(.admin-select) {
+  min-width: 100px;
+}
+
+.orders__filters .mt-date-range input[type='date'] {
+  width: 112px;
+}
+
+.orders__submit {
+  flex-shrink: 0;
+  padding-inline: 14px;
+}
+
+.orders__route {
+  min-width: 150px;
 }
 </style>

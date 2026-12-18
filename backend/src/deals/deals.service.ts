@@ -228,6 +228,61 @@ export class DealsService {
     }));
   }
 
+  /** Platform staff view of all deals, with search and derived-state filtering. */
+  async staffListAll(query: { page: number; pageSize: number; q?: string; state?: DealState }, now = new Date()) {
+    const q = query.q?.trim();
+    const where: Prisma.DealWhereInput = q
+      ? {
+          OR: [
+            { origin: { contains: q, mode: 'insensitive' } },
+            { destination: { contains: q, mode: 'insensitive' } },
+            { code: { contains: q, mode: 'insensitive' } },
+            { driver: { phone: { contains: q } } },
+            { driver: { profile: { name: { contains: q, mode: 'insensitive' } } } },
+          ],
+        }
+      : {};
+    const rows = await this.prisma.deal.findMany({
+      where,
+      orderBy: { createdAt: 'desc' },
+      include: {
+        driver: { select: { id: true, countryCode: true, phone: true, profile: { select: { name: true } } } },
+        bookings: { select: { status: true } },
+      },
+    });
+    const mapped = rows
+      .map((row) => ({
+        id: row.id,
+        url: this.url(row.code),
+        state: dealState(row, row.bookings.filter(isActive).length, now),
+        pickupAt: row.pickupAt.toISOString(),
+        pickupUntil: row.pickupUntil?.toISOString() ?? null,
+        origin: row.origin,
+        destination: row.destination,
+        price: money(row.priceMinor, row.currency),
+        originalPrice: money(row.originalPriceMinor, row.currency),
+        bookings: row.bookings.length,
+        ordered: row.bookings.filter((booking) => booking.status === 'ORDERED').length,
+        maxBookings: row.maxBookings,
+        staffReason: row.staffReason,
+        deletedAt: row.deletedAt?.toISOString() ?? null,
+        createdAt: row.createdAt.toISOString(),
+        driver: {
+          id: row.driver.id,
+          name: row.driver.profile?.name ?? null,
+          phone: `${row.driver.countryCode} ${row.driver.phone}`,
+        },
+      }))
+      .filter((item) => !query.state || item.state === query.state);
+    const start = (query.page - 1) * query.pageSize;
+    return {
+      total: mapped.length,
+      page: query.page,
+      pageSize: query.pageSize,
+      items: mapped.slice(start, start + query.pageSize),
+    };
+  }
+
   /** 下架 after a complaint; the reason is shown to the driver. */
   async staffCancel(userId: string, id: string, reason: string, now = new Date()) {
     const found = await this.prisma.deal.findFirst({ where: { id, driverId: userId, deletedAt: null }, select: { id: true } });

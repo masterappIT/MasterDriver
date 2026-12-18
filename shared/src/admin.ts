@@ -59,14 +59,27 @@ export type PageQuery = z.infer<typeof pageQuerySchema>;
 
 /** 用戶: who the list shows besides the search. */
 export const adminUserQuerySchema = pageQuerySchema.extend({
-  status: z.enum(['DRIVER', 'NO_PROFILE', 'PAGE_PUBLISHED', 'SUSPENDED']).optional(),
+  status: z.enum(['DRIVER', 'NO_PROFILE', 'PAGE_PUBLISHED', 'PAGE_BLOCKED', 'SUSPENDED']).optional(),
 });
 export type AdminUserQuery = z.infer<typeof adminUserQuerySchema>;
 
+export const ADMIN_AUDIT_CATEGORIES = ['AUTH', 'ACCOUNTS', 'USERS', 'ORDERS', 'BILLING', 'CONTENT', 'CHANNELS', 'SETTINGS'] as const;
+export type AdminAuditCategory = (typeof ADMIN_AUDIT_CATEGORIES)[number];
+
 export const adminAuditQuerySchema = pageQuerySchema.extend({
   action: z.string().trim().max(60).optional(),
+  category: z.enum(ADMIN_AUDIT_CATEGORIES).optional(),
+  adminId: z.string().trim().max(40).optional(),
+  from: hongKongDay.optional(),
+  to: hongKongDay.optional(),
 });
 export type AdminAuditQuery = z.infer<typeof adminAuditQuerySchema>;
+
+/** 全站特價車巡檢查詢。 */
+export const adminDealQuerySchema = pageQuerySchema.extend({
+  state: z.enum(['OPEN', 'FULL', 'CLOSED', 'CANCELLED', 'EXPIRED']).optional(),
+});
+export type AdminDealQuery = z.infer<typeof adminDealQuerySchema>;
 
 /** Manual credit change: TOPUP adds (e.g. paid by 轉數快); ADJUST corrects either way. */
 /** Why staff stopped an account or cancelled an order: kept in the audit log and, for an account, with the user. */

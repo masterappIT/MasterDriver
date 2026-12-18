@@ -1,6 +1,7 @@
 import { HttpStatus, Inject, Injectable, Optional } from '@nestjs/common';
 import type {
   AdminCreditChange,
+  AdminDealQuery,
   AdminReason,
   DriverProfileInput,
   AdminOrderQuery,
@@ -65,8 +66,33 @@ export class AdminDataService {
     const today = startOfHongKongDay(now);
     // 近 7 天: today and the six Hong Kong days before it, so the order list can show the same orders by date.
     const weekAgo = new Date(today.getTime() - 6 * DAY_MS);
-    const [users, newUsers, ordersToday, ordersWeek, byStatus, claimsWeek, dispatchers, credits, fee, devLogin, freePeriods, supportWaiting, supportUnread, unpaid, unsettled, bookingsWeek, bookingsPending] =
-      await Promise.all([
+    const [
+      users,
+      newUsers,
+      ordersToday,
+      ordersWeek,
+      byStatus,
+      claimsWeek,
+      dispatchers,
+      credits,
+      fee,
+      devLogin,
+      appReview,
+      appSetting,
+      updateNotice,
+      appInterest,
+      appReleases,
+      smsFailedToday,
+      blockedPages,
+      openDeals,
+      freePeriods,
+      supportWaiting,
+      supportUnread,
+      unpaid,
+      unsettled,
+      bookingsWeek,
+      bookingsPending,
+    ] = await Promise.all([
         this.prisma.user.count(),
         this.prisma.user.count({ where: { createdAt: { gte: weekAgo } } }),
         this.prisma.order.count({ where: { createdAt: { gte: today } } }),
@@ -77,6 +103,14 @@ export class AdminDataService {
         this.prisma.creditAccount.aggregate({ _sum: { balanceMinor: true } }),
         this.commission.status(),
         this.prisma.phoneLoginDevelopmentSetting.findUnique({ where: { id: 'default' }, select: { enabled: true } }),
+        this.prisma.appReviewLoginSetting.findUnique({ where: { id: 'default' }, select: { enabled: true, countryCode: true, phone: true, expiresAt: true } }),
+        this.prisma.appSetting.findUnique({ where: { id: 'default' }, select: { announcementEnabled: true, announcementText: true } }),
+        this.prisma.updateNotice.findUnique({ where: { id: 'default' }, select: { enabled: true, version: true } }),
+        this.prisma.appInterestSurvey.findUnique({ where: { id: 'default' }, select: { enabled: true } }),
+        this.prisma.appReleaseSetting.findMany({ orderBy: { platform: 'asc' }, select: { platform: true, enabled: true, latestVersionCode: true, latestVersionName: true, minVersionCode: true } }),
+        this.prisma.smsMessage.count({ where: { createdAt: { gte: today }, status: { not: 'sent' } } }),
+        this.prisma.profilePage.count({ where: { blockedAt: { not: null } } }),
+        this.prisma.deal.count({ where: { status: 'OPEN', deletedAt: null, cancelledAt: null, closedAt: null, pickupAt: { gte: now } } }),
         this.prisma.billingPolicy.findMany({
           where: { active: true, planKey: { not: null }, startsAt: { lte: now }, OR: [{ endsAt: null }, { endsAt: { gt: now } }] },
           select: { name: true, endsAt: true },
@@ -102,6 +136,26 @@ export class AdminDataService {
       creditsOutstanding: (credits._sum.balanceMinor ?? 0) / 100,
       serviceFee: fee,
       developmentLoginEnabled: devLogin?.enabled ?? false,
+      radar: {
+        appReviewLogin: {
+          enabled: Boolean(appReview?.enabled),
+          phone: appReview?.phone ? `${appReview.countryCode} ${appReview.phone}` : '',
+          expiresAt: appReview?.expiresAt?.toISOString() ?? null,
+        },
+        announcement: {
+          enabled: Boolean(appSetting?.announcementEnabled),
+          text: appSetting?.announcementText ?? '',
+        },
+        updateNotice: {
+          enabled: Boolean(updateNotice?.enabled),
+          version: updateNotice?.version ?? 0,
+        },
+        appInterestEnabled: Boolean(appInterest?.enabled),
+        appReleases,
+        smsFailedToday,
+        blockedPages,
+        openDeals,
+      },
       /** 客服 conversations whose last message has no reply yet. */
       supportWaiting,
       /** Of those and any others, how many have a message no staff member has opened yet. */
@@ -128,6 +182,7 @@ export class AdminDataService {
       DRIVER: { profile: { isNot: null } },
       NO_PROFILE: { profile: { is: null } },
       PAGE_PUBLISHED: { profilePage: { published: true, blockedAt: null } },
+      PAGE_BLOCKED: { profilePage: { blockedAt: { not: null } } },
       SUSPENDED: { suspendedAt: { not: null } },
     };
     const where: Prisma.UserWhereInput = {
@@ -146,11 +201,12 @@ export class AdminDataService {
           }
         : {}),
     };
-    const [total, all, drivers, published, suspended, users] = await Promise.all([
+    const [total, all, drivers, published, blockedPages, suspended, users] = await Promise.all([
       this.prisma.user.count({ where }),
       this.prisma.user.count(),
       this.prisma.user.count({ where: STATUS.DRIVER }),
       this.prisma.user.count({ where: STATUS.PAGE_PUBLISHED }),
+      this.prisma.user.count({ where: STATUS.PAGE_BLOCKED }),
       this.prisma.user.count({ where: STATUS.SUSPENDED }),
       this.prisma.user.findMany({
         where,
@@ -159,7 +215,7 @@ export class AdminDataService {
         take: PAGE_SIZE,
         include: {
           profile: { select: { name: true, plateType: true, vehicleType: true, hkPlate: true, macauPlate: true, mainlandPlate: true } },
-          profilePage: { select: { published: true } },
+          profilePage: { select: { published: true, blockedAt: true } },
           creditAccount: { select: { balanceMinor: true } },
           _count: { select: { dispatchedOrders: true, claimedOrders: true } },
         },
@@ -168,7 +224,7 @@ export class AdminDataService {
     return {
       total,
       /** Counts over everyone, whatever the search: the cards above the list, each a filter. */
-      summary: { all, drivers, published, suspended },
+      summary: { all, drivers, published, blockedPages, suspended },
       page: query.page,
       pageSize: PAGE_SIZE,
       items: users.map((user) => ({
@@ -180,6 +236,7 @@ export class AdminDataService {
         plateType: user.profile?.plateType ?? null,
         vehicleType: user.profile?.vehicleType ?? null,
         pagePublished: user.profilePage?.published ?? false,
+        pageBlocked: Boolean(user.profilePage?.blockedAt),
         dispatched: user._count.dispatchedOrders,
         claimed: user._count.claimedOrders,
         credits: (user.creditAccount?.balanceMinor ?? 0) / 100,
@@ -444,6 +501,10 @@ export class AdminDataService {
   }
 
   /** The user's 特價車, newest first. */
+  listDeals(query: AdminDealQuery, now = new Date()) {
+    return this.deals.staffListAll({ page: query.page, pageSize: PAGE_SIZE, q: query.q, state: query.state }, now);
+  }
+
   async userDeals(userId: string) {
     await this.ensureUser(userId);
     return this.deals.staffList(userId);

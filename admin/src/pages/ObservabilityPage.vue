@@ -1,18 +1,10 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import { api, ApiError, can, session } from '../api';
 import { dateTime } from '../format';
 
-/**
- * 數據流監控, after Master Travel's 項目數據流 page (see docs/REUSE.md): the request flow as a
- * mind map, live events, region visits, live presence with the super admin's user list, and
- * warnings. MasterDriver adds the day's business numbers, speed and errors by area, which
- * browser people use, open 通知 streams against capacity, SMS, and the outside services.
- *
- * Live events and the mind map come from the API instance this page is connected to; every
- * number in the snapshot adds up all instances.
- */
-
+type Tab = 'health' | 'traffic' | 'flow';
 type Source = 'admin' | 'passenger' | 'driver' | 'backend' | 'service' | 'data';
 type Client = 'WECHAT' | 'WHATSAPP' | 'IOS_APP' | 'ANDROID_APP' | 'BROWSER' | 'NONE';
 
@@ -30,12 +22,10 @@ interface LiveEvent {
   region?: string;
   client?: Client;
 }
-
 interface PresenceBucket {
   count: number;
   regions: Record<string, number>;
 }
-
 interface Snapshot {
   type: 'snapshot';
   day: string;
@@ -51,7 +41,6 @@ interface Snapshot {
   streams: { open: number; capacity: number; perInstance: number };
   services: { database: { ok: boolean; ms: number | null }; storage: { ok: boolean } };
 }
-
 interface Identity {
   userId: string;
   phone: string;
@@ -60,6 +49,12 @@ interface Identity {
   region: string;
   connected: boolean;
   lastActivityAt: string | null;
+}
+interface Anomaly extends LiveEvent {
+  key: string;
+  severity: 'warning' | 'critical';
+  reason: string;
+  count: number;
 }
 
 const SOURCE_LABEL: Record<string, string> = {
@@ -100,6 +95,22 @@ const OPERATION_LABEL: Record<string, string> = {
 const SMS_PROVIDER: Record<string, string> = { SMS253: '253 雲通訊', SPUG: 'Spug 推送助手' };
 const SMS_ROUTE: Record<string, string> = { DOMESTIC: '國內（+86）', INTERNATIONAL: '國際（+852／+853）' };
 
+const route = useRoute();
+const router = useRouter();
+const TABS: { key: Tab; label: string }[] = [
+  { key: 'health', label: '健康與異常' },
+  { key: 'traffic', label: '即時在線與流量' },
+  { key: 'flow', label: '即時請求流' },
+];
+const tab = ref<Tab>(TABS.some((item) => item.key === route.query.tab) ? (route.query.tab as Tab) : 'health');
+watch(tab, (value) => void router.replace({ query: { ...route.query, tab: value } }));
+watch(
+  () => route.query.tab,
+  (value) => {
+    if (typeof value === 'string' && TABS.some((item) => item.key === value)) tab.value = value as Tab;
+  },
+);
+
 const MAX_EVENTS = 30;
 const PAGE_SIZE = 10;
 
@@ -112,17 +123,9 @@ const snapshotFailedAt = ref('');
 const clock = ref(Date.now());
 const nodeStats = ref<Record<Source, number>>({ admin: 0, passenger: 0, driver: 0, backend: 0, service: 0, data: 0 });
 const activeSource = ref<Source | ''>('');
-
-interface Anomaly extends LiveEvent {
-  key: string;
-  severity: 'warning' | 'critical';
-  reason: string;
-  count: number;
-}
 const anomalies = ref<Anomaly[]>([]);
 
-// ---------------------------------------------------------------- the mind map
-
+// ---- Mind map
 const FLOW_PATHS: Record<Source, string> = {
   admin: 'M500 280 C350 245 220 150 115 100',
   passenger: 'M500 280 C360 300 225 295 105 285',
@@ -146,7 +149,6 @@ function lightUp(event: LiveEvent) {
   moleculeTimer = setTimeout(() => (molecules.value = molecules.value.filter((entry) => Date.now() - entry.born < 2600)), 2800);
 }
 
-/** Code rain behind the map: digits only, so nothing reads as a symbol or icon. */
 const codeRain = Array.from({ length: 28 }, (_, index) => ({
   id: index,
   text: Array.from({ length: 18 + (index % 7) }, (_, character) => '0123456789ABCDEF'.charAt((index * 5 + character * 3) % 16)).join(''),
@@ -155,9 +157,6 @@ const codeRain = Array.from({ length: 28 }, (_, index) => ({
   duration: `${7 + (index % 6) * 1.1}s`,
 }));
 
-// ------------------------------------------------------------------- warnings
-
-/** As on Master Travel: failed requests and slow ones (800 ms a warning, over 2 seconds critical), grouped. */
 function detectAnomaly(event: LiveEvent) {
   if (event.type !== 'request:end' && event.type !== 'domain:end') return;
   const duration = Number(event.durationMs);
@@ -193,8 +192,7 @@ function detectAnomaly(event: LiveEvent) {
   anomalies.value = [{ ...event, key, severity, reason, count: (existing?.count ?? 0) + 1 }, ...anomalies.value.filter((entry) => entry.key !== key)].slice(0, 12);
 }
 
-// --------------------------------------------------------------------- stream
-
+// ---- Stream
 let controller: AbortController | null = null;
 let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
 let stopped = false;
@@ -213,7 +211,6 @@ function receive(item: Record<string, unknown>) {
   const event = { ...(item as unknown as LiveEvent), id: `${Date.now()}-${Math.random()}` };
   lightUp(event);
   detectAnomaly(event);
-  // Database queries light up their node only; the list keeps requests and business steps.
   if (event.type === 'data:end') return;
   events.value = [event, ...events.value].slice(0, MAX_EVENTS);
 }
@@ -264,7 +261,7 @@ async function connect() {
         try {
           receive(JSON.parse(data) as Record<string, unknown>);
         } catch {
-          /* a malformed packet is skipped */
+          /* skip malformed packet */
         }
       }
     }
@@ -272,18 +269,15 @@ async function connect() {
     if (signal.aborted) return;
   }
   if (stopped || authFailed) return;
-  // The server ends each stream after a while: reconnect at once. One that failed waits a little.
-  if (opened) {
-    void connect();
-  } else {
+  if (opened) void connect();
+  else {
     connected.value = false;
     error.value = '即時串流暫時中斷，正在重試';
     reconnectTimer = setTimeout(() => void connect(), 3000);
   }
 }
 
-// ----------------------------------------------------- the super admin's list
-
+// ---- Presence identities (super admin)
 const identities = ref<Identity[]>([]);
 const identityError = ref('');
 const identityLoading = ref(false);
@@ -315,7 +309,6 @@ onMounted(() => {
     identityTimer = setInterval(() => void loadIdentities(), 15_000);
   }
 });
-
 onBeforeUnmount(() => {
   stopped = true;
   controller?.abort();
@@ -325,8 +318,6 @@ onBeforeUnmount(() => {
   clearInterval(identityTimer);
   clearInterval(freshness);
 });
-
-// -------------------------------------------------------------- what is shown
 
 const pageCount = computed(() => Math.max(1, Math.ceil(events.value.length / PAGE_SIZE)));
 const pagedEvents = computed(() => events.value.slice((eventPage.value - 1) * PAGE_SIZE, eventPage.value * PAGE_SIZE));
@@ -340,7 +331,6 @@ const snapshotState = computed(() => {
   return clock.value - Date.parse(snapshot.value.checkedAt) > 45_000 ? '資料逾時' : '讀取正常';
 });
 
-/** 地區訪問: requests per region today, with which parts and browsers they came from. */
 const regionStats = computed(() => {
   const counts = new Map<string, { region: string; count: number; sources: Set<string> }>();
   for (const row of snapshot.value?.regions ?? []) {
@@ -351,19 +341,13 @@ const regionStats = computed(() => {
   }
   return [...counts.values()].map((item) => ({ ...item, sources: [...item.sources] })).sort((a, b) => b.count - a.count);
 });
-const regionParticles = computed(() =>
-  regionStats.value.flatMap((item) => Array.from({ length: Math.min(8, Math.max(2, Math.ceil(item.count / 2))) }, (_, index) => ({ region: item.region, index }))),
-);
-const geoParticlesVisible = computed(() => regionStats.value.some((item) => item.region !== '未知地區'));
 
-/** 地區速度與錯誤: the areas MasterDriver serves first, then the rest. */
 const areaRows = computed(() =>
   [...(snapshot.value?.areas ?? [])]
     .sort((a, b) => AREA_ORDER.indexOf(a.area) - AREA_ORDER.indexOf(b.area))
     .map((row) => ({ ...row, errorRate: row.count ? (row.errors / row.count) * 100 : 0 })),
 );
 
-/** 用甚麼打開: requests by browser, for the driver app and the passenger pages. */
 const clientRows = computed(() => {
   const rows = (Object.keys(CLIENT_LABEL) as Client[]).map((client) => {
     const of = (source: string) => snapshot.value?.clients.filter((row) => row.client === client && row.source === source).reduce((sum, row) => sum + row.count, 0) ?? 0;
@@ -427,341 +411,489 @@ const eventState = (event: LiveEvent) =>
 </script>
 
 <template>
-  <section class="project-observability">
+  <section class="mt-page">
     <div class="page-head">
       <div>
-        <h1>數據流監控</h1>
-        <p class="page-head__desc">以 Mind Map 即時呈現整個項目的請求流動</p>
+        <h1>系統監控</h1>
+        <p class="page-head__desc">預設先看異常與外部服務健康狀態；需要即時觀察流量或請求流動再切換分頁。</p>
       </div>
-      <div class="stream-status"><span :class="['status-dot', { connected }]"></span>{{ connected ? 'LIVE' : 'RECONNECTING' }}</div>
-    </div>
-
-    <div class="mind-map-stage">
-      <div class="mind-map-grid"></div>
-      <div class="mind-map-code-rain" aria-hidden="true">
-        <span
-          v-for="column in codeRain"
-          :key="column.id"
-          class="mind-map-code-column"
-          :style="{ '--rain-left': column.left, '--rain-delay': column.delay, '--rain-duration': column.duration }"
-          >{{ column.text }}</span
-        >
-      </div>
-      <svg class="mind-map-links" viewBox="0 0 1000 560" preserveAspectRatio="none" aria-hidden="true">
-        <defs>
-          <filter id="observability-glow">
-            <feGaussianBlur stdDeviation="3" result="blur" />
-            <feMerge><feMergeNode in="blur" /><feMergeNode in="SourceGraphic" /></feMerge>
-          </filter>
-          <linearGradient id="flow-cyan">
-            <stop stop-color="#35e5ff" stop-opacity="0" />
-            <stop offset=".5" stop-color="#35e5ff" />
-            <stop offset="1" stop-color="#35e5ff" stop-opacity="0" />
-          </linearGradient>
-        </defs>
-        <path v-for="(path, source) in FLOW_PATHS" :key="source" class="map-link" :d="path" />
-        <path class="map-flow" :d="FLOW_PATHS.passenger" />
-        <path class="map-flow map-flow-delay" :d="FLOW_PATHS.service" />
-        <circle class="map-packet" r="5"><animateMotion dur="2.8s" repeatCount="indefinite" :path="FLOW_PATHS.passenger" /></circle>
-        <circle class="map-packet" r="5"><animateMotion dur="3.4s" repeatCount="indefinite" :path="FLOW_PATHS.backend" /></circle>
-        <circle class="map-packet" r="5"><animateMotion dur="2.5s" repeatCount="indefinite" :path="FLOW_PATHS.data" /></circle>
-        <circle class="map-packet" r="3"><animateMotion dur="3.1s" repeatCount="indefinite" :path="FLOW_PATHS.admin" /></circle>
-        <g v-if="geoParticlesVisible" class="geo-service-particles">
-          <circle class="geo-service-particle geo-service-particle-one" r="3"><animateMotion dur="2.8s" repeatCount="indefinite" :path="FLOW_PATHS.service" /></circle>
-          <circle class="geo-service-particle geo-service-particle-two" r="2.5"><animateMotion dur="3.6s" begin="-1.2s" repeatCount="indefinite" :path="FLOW_PATHS.service" /></circle>
-          <circle class="geo-service-particle geo-service-particle-three" r="2"><animateMotion dur="4.2s" begin="-2.4s" repeatCount="indefinite" :path="FLOW_PATHS.service" /></circle>
-        </g>
-        <circle v-for="molecule in molecules" :key="molecule.id" :class="['event-molecule', { 'is-error': molecule.error }]" r="5">
-          <animateMotion dur="1.4s" repeatCount="1" fill="freeze" :path="molecule.path" keyPoints="1;0" keyTimes="0;1" calcMode="linear" />
-        </circle>
-      </svg>
-
-      <article class="mind-node node-core">
-        <svg class="node-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4" /><circle cx="12" cy="12" r="9" /></svg>
-        <b>MASTERDRIVER</b>
-        <small>LIVE PROJECT FLOW</small>
-        <strong>{{ events.length }} / {{ MAX_EVENTS }} EVENTS</strong>
-      </article>
-      <article :class="['mind-node node-admin', { 'is-active': activeSource === 'admin' }]">
-        <svg class="node-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2" /><path d="M8 20h8M12 16v4" /></svg>
-        <b>ADMIN</b><small>管理後台</small><strong>{{ nodeStats.admin }} EVENTS</strong>
-      </article>
-      <article :class="['mind-node node-passenger', { 'is-active': activeSource === 'passenger' }]">
-        <svg class="node-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4" /><path d="M4 21c0-4 4-6 8-6s8 2 8 6" /></svg>
-        <b>PASSENGER</b><small>乘客頁</small><strong>{{ nodeStats.passenger }} EVENTS</strong>
-      </article>
-      <article :class="['mind-node node-driver', { 'is-active': activeSource === 'driver' }]">
-        <svg class="node-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 16l1.5-5h11L19 16M4 16h16v3H4zM7 19v2M17 19v2" /></svg>
-        <b>DRIVER</b><small>司機端</small><strong>{{ nodeStats.driver }} EVENTS</strong>
-      </article>
-      <article :class="['mind-node node-api', { 'is-active': activeSource === 'backend' }]">
-        <svg class="node-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" /></svg>
-        <b>API GATEWAY</b><small>NestJS</small><strong>{{ nodeStats.backend }} EVENTS</strong>
-      </article>
-      <article :class="['mind-node node-service', { 'is-active': activeSource === 'service' }]">
-        <svg class="node-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3" /><path d="M9 12l2 2 4-4" /></svg>
-        <b>DOMAIN SERVICE</b><small>業務服務</small><strong>{{ nodeStats.service }} EVENTS</strong>
-      </article>
-      <article :class="['mind-node node-data', { 'is-active': activeSource === 'data' }]">
-        <svg class="node-icon" viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="6" rx="7" ry="3" /><path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3" /></svg>
-        <b>DATA LAYER</b><small>Prisma / PostgreSQL</small><strong>{{ nodeStats.data }} EVENTS</strong>
-      </article>
-    </div>
-
-    <!-- MasterDriver: the day's business, from the records themselves. -->
-    <div class="business-panel">
-      <div class="panel-title">
-        <h3>今日業務</h3>
-        <span>{{ snapshot ? `UTC+8 ${snapshot.day}　全站` : '等待資料' }}</span>
-      </div>
-      <div class="business-grid">
-        <div class="business-metric"><strong>{{ snapshot?.business.orders ?? '—' }}</strong><small>出單</small></div>
-        <div class="business-metric"><strong>{{ snapshot?.business.claimsWon ?? '—' }}</strong><small>搶到</small></div>
-        <div class="business-metric"><strong>{{ snapshot?.business.claimsLost ?? '—' }}</strong><small>慢了一步</small></div>
-        <div class="business-metric"><strong>{{ snapshot?.business.confirmed ?? '—' }}</strong><small>乘客確認</small></div>
-        <div class="business-metric"><strong>{{ snapshot?.business.completed ?? '—' }}</strong><small>完成</small></div>
-        <div class="business-metric"><strong>{{ snapshot?.business.cancelled ?? '—' }}</strong><small>取消</small></div>
-        <div class="business-metric"><strong>{{ snapshot?.business.bookings ?? '—' }}</strong><small>名片頁預約</small></div>
-        <div class="business-metric"><strong>{{ snapshot?.business.users ?? '—' }}</strong><small>新用戶</small></div>
+      <div class="obs-live">
+        <span class="obs-live__dot" :class="{ 'is-on': connected }"></span>
+        <span>{{ connected ? 'LIVE' : '重連中' }}</span>
       </div>
     </div>
 
-    <div class="telemetry-panel">
-      <div class="panel-title">
-        <h3>即時事件</h3>
-        <span>最近 {{ events.length }} / {{ MAX_EVENTS }} 筆</span>
-      </div>
-      <p class="observability-note">
-        本頁連線的那台伺服器的即時事件；保留最近 {{ MAX_EVENTS }} 筆（排除健康檢查與資料庫查詢），不代表全站總量。節點數字為本頁連線期間收到的事件次數；資料庫節點計算每一次查詢。路徑顯示路由樣式，例如 /api/c/:confirmCode，不顯示乘客的連結。
-      </p>
-      <p v-if="error" class="stream-error">{{ error }}</p>
-      <div v-if="!events.length" class="stream-empty">等待下一個 API 事件</div>
-      <div v-for="event in pagedEvents" :key="event.id" class="event-row">
-        <span :class="['event-pulse', { 'is-error': event.status === 'error' }]"></span>
-        <time>{{ time(event.timestamp) }}</time>
-        <b>{{ eventName(event) }}</b>
-        <span class="event-path">{{ event.path ?? SOURCE_LABEL[event.source] ?? 'system' }}</span>
-        <span v-if="event.durationMs != null" class="event-duration">{{ event.durationMs }} ms</span>
-        <span v-else class="event-duration"></span>
-        <span class="event-state">{{ eventState(event) }}</span>
-      </div>
-      <div v-if="events.length > PAGE_SIZE" class="event-pagination">
-        <button type="button" :disabled="eventPage <= 1" @click="eventPage -= 1">上一頁</button>
-        <span>{{ eventPage }} / {{ pageCount }}</span>
-        <button type="button" :disabled="eventPage >= pageCount" @click="eventPage += 1">下一頁</button>
-      </div>
+    <div v-if="error" class="mt-banner is-warning">{{ error }}</div>
+
+    <div class="mt-tabs" role="tablist" aria-label="系統監控分頁">
+      <button
+        v-for="item in TABS"
+        :key="item.key"
+        type="button"
+        role="tab"
+        class="mt-tab"
+        :class="{ 'is-active': tab === item.key }"
+        :aria-selected="tab === item.key"
+        @click="tab = item.key"
+      >
+        {{ item.label }}
+        <span v-if="item.key === 'health' && anomalies.length" class="mt-tab-badge">{{ anomalies.length }}</span>
+      </button>
     </div>
 
-    <!-- MasterDriver: speed and errors by area, the mainland first. -->
-    <div class="area-panel">
-      <div class="panel-title">
-        <h3>地區速度與錯誤</h3>
-        <span>今日全站，不含健康檢查</span>
-      </div>
-      <p class="observability-note">伺服器處理請求的時間，不含手機到伺服器的網路時間。錯誤指伺服器出錯（500 以上）；用戶端錯誤（400 到 499）多數是連結過期、未登入或資料不正確。</p>
-      <div class="observability-table-scroll">
-        <table class="observability-table">
-          <thead>
-            <tr><th>地區</th><th>請求</th><th>平均處理</th><th>慢（800 ms 以上）</th><th>錯誤</th><th>錯誤率</th><th>用戶端錯誤</th></tr>
-          </thead>
-          <tbody>
-            <tr v-for="row in areaRows" :key="row.area" :class="{ 'is-critical': row.errorRate >= 1 }">
-              <td>{{ AREA_LABEL[row.area] ?? row.area }}</td>
-              <td>{{ row.count }}</td>
-              <td>{{ row.averageMs == null ? '—' : `${row.averageMs} ms` }}</td>
-              <td>{{ row.slow }}</td>
-              <td>{{ row.errors }}</td>
-              <td>{{ row.errorRate.toFixed(1) }}%</td>
-              <td>{{ row.clientErrors }}</td>
-            </tr>
-            <tr v-if="!areaRows.length"><td colspan="7" class="observability-empty-cell">今天還沒有請求</td></tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
-
-    <!-- MasterDriver: where people open it, to see 紅線 2 (WeChat) in practice. -->
-    <div class="client-panel">
-      <div class="panel-title">
-        <h3>用甚麼打開</h3>
-        <span>今日請求數</span>
-      </div>
-      <p class="observability-note">按瀏覽器識別。WhatsApp 常用手機自己的瀏覽器打開連結，所以部分 WhatsApp 用戶會算進「其他瀏覽器」。</p>
-      <div class="client-grid">
-        <article v-for="row in clientRows" :key="row.client" class="client-card">
-          <b>{{ CLIENT_LABEL[row.client] }}</b>
-          <div class="client-line"><span>司機端</span><strong>{{ row.driver }}</strong><small>{{ row.driverShare }}%</small></div>
-          <div class="client-bar"><span :style="{ width: `${row.driverShare}%` }"></span></div>
-          <div class="client-line"><span>乘客頁</span><strong>{{ row.passenger }}</strong><small>{{ row.passengerShare }}%</small></div>
-          <div class="client-bar client-bar--passenger"><span :style="{ width: `${row.passengerShare}%` }"></span></div>
-        </article>
-      </div>
-    </div>
-
-    <div class="region-visit-panel">
-      <div class="panel-title">
-        <h3>地區訪問</h3>
-        <span>{{ regionStats.length }} 個地區</span>
-      </div>
-      <p class="observability-note">UTC+8 {{ snapshot?.day ?? '當日' }} 請求完成次數（含健康檢查）；非人數或獨立 IP。約每 15 秒讀取一次；IP 只用來查地區，不保存。</p>
-      <p class="observability-health">
-        地區讀取：{{ snapshotState }}<span v-if="snapshot"> · 最近檢查 {{ time(snapshot.checkedAt) }}</span>；這台伺服器最近一次寫入統計：{{
-          snapshot?.write.status === 'ok' ? '正常' : snapshot?.write.status === 'error' ? '失敗' : '尚未確認'
-        }}<span v-if="snapshot?.write.at"> · {{ time(snapshot.write.at) }}</span>
-      </p>
-      <p class="region-data-credit">IP Geolocation by <a href="https://db-ip.com" target="_blank" rel="noopener noreferrer">DB-IP</a></p>
-      <div class="region-visit-orbit">
-        <span v-for="particle in regionParticles" :key="particle.region + '-' + particle.index" class="region-particle" :style="{ '--particle-delay': particle.index * -0.35 + 's' }"></span>
-        <div class="region-visit-core">REGION<br />FLOW</div>
-      </div>
-      <div v-if="!regionStats.length" class="region-empty">{{ snapshotFailedAt ? '地區資料讀取失敗' : '等待地區訪問事件' }}</div>
-      <div v-else class="region-visit-list">
-        <div v-for="item in regionStats" :key="item.region" class="region-visit-row">
-          <div><b>{{ item.region }}</b><small>{{ item.sources.join(' · ') || '未知端別' }}</small></div>
-          <strong>{{ item.count }}</strong>
+    <!-- Tab 1: 健康與異常（預設亮色控制台，異常置頂） -->
+    <template v-if="tab === 'health'">
+      <section class="mt-card">
+        <div class="mt-card-head">
+          <div>
+            <h2>警告與異常</h2>
+            <p>本頁連線期間偵測到的失敗或慢請求（800 ms 以上為警告，2000 ms 以上為嚴重）。</p>
+          </div>
+          <div class="row">
+            <span class="mt-muted">{{ anomalies.length }} 類（最多顯示 12 類）</span>
+            <button v-if="anomalies.length" type="button" class="mt-action" @click="anomalies = []">清除畫面紀錄</button>
+          </div>
         </div>
-      </div>
-    </div>
+        <p v-if="!anomalies.length" class="mt-muted">目前沒有偵測到警告或異常。</p>
+        <div v-else class="obs-anomalies">
+          <div v-for="anomaly in anomalies" :key="anomaly.key" class="obs-anomaly" :class="`is-${anomaly.severity}`">
+            <span class="mt-status" :class="anomaly.severity === 'critical' ? 'danger' : 'warning'">
+              {{ anomaly.severity === 'critical' ? '嚴重' : '警告' }}
+            </span>
+            <div>
+              <strong>{{ anomaly.reason }} · {{ anomaly.count }} 次<span v-if="anomaly.httpStatus"> · HTTP {{ anomaly.httpStatus }}</span></strong>
+              <small class="mt-muted" style="display: block">{{ eventName(anomaly) }} · {{ anomaly.path ?? anomaly.operation ?? 'system' }}</small>
+            </div>
+            <time class="mt-muted mt-nowrap">最近 {{ time(anomaly.timestamp) }}</time>
+          </div>
+        </div>
+      </section>
 
-    <div class="presence-panel">
-      <div class="panel-title">
-        <h3>即時在線用戶</h3>
-        <span>活動 5 分鐘／連線中　全站</span>
-      </div>
-      <p class="region-data-credit">IP Geolocation by <a href="https://db-ip.com" target="_blank" rel="noopener noreferrer">DB-IP</a></p>
-      <p class="observability-note">司機以帳號計，同一人在兩台伺服器只算一次。乘客頁不用登入，以手機計，在兩台伺服器出現時可能算兩次。「目前連線」是開著 MasterDriver、收得到通知的司機。</p>
-      <div class="presence-grid">
-        <article v-for="item in presenceGroups" :key="item.key" class="presence-card">
-          <div class="presence-card-heading"><span class="presence-indicator" aria-hidden="true"></span><b>{{ item.label }}</b></div>
-          <div class="presence-metrics">
-            <div class="presence-metric"><strong>{{ item.activity.count }}</strong><small>近 5 分鐘活動</small></div>
-            <div class="presence-metric">
-              <strong>{{ item.passengerPage ? '—' : item.connections.count }}</strong><small>{{ item.passengerPage ? '乘客頁不保持連線' : '目前連線' }}</small>
-            </div>
-          </div>
-          <div class="presence-regions">
-            <div class="presence-region-group">
-              <span>活動地區</span>
-              <ul>
-                <li v-for="(count, region) in item.activity.regions" :key="region"><span>{{ region }}</span><b>{{ count }}</b></li>
-                <li v-if="!Object.keys(item.activity.regions).length" class="presence-region-empty">尚無地區資料</li>
-              </ul>
-            </div>
-            <div v-if="!item.passengerPage" class="presence-region-group">
-              <span>連線地區</span>
-              <ul>
-                <li v-for="(count, region) in item.connections.regions" :key="region"><span>{{ region }}</span><b>{{ count }}</b></li>
-                <li v-if="!Object.keys(item.connections.regions).length" class="presence-region-empty">尚無地區資料</li>
-              </ul>
-            </div>
-          </div>
+      <div class="mt-stats">
+        <article class="mt-stat">
+          <span>資料庫</span>
+          <strong :style="snapshot?.services.database.ok === false ? 'color: var(--color-danger-text)' : ''">
+            {{ !snapshot ? '—' : snapshot.services.database.ok ? `${snapshot.services.database.ms} ms` : '連不上' }}
+          </strong>
+          <small>從伺服器查詢一次的時間</small>
+        </article>
+        <article class="mt-stat">
+          <span>檔案儲存</span>
+          <strong :style="snapshot?.services.storage.ok === false ? 'color: var(--color-danger-text)' : ''">
+            {{ !snapshot ? '—' : snapshot.services.storage.ok ? '可用' : '未設定' }}
+          </strong>
+          <small>名片頁照片與媒體檔案</small>
+        </article>
+        <article class="mt-stat">
+          <span>API 伺服器</span>
+          <strong>{{ snapshot?.instances ?? '—' }} 台</strong>
+          <small>最近 45 秒有回報</small>
+        </article>
+        <article class="mt-stat">
+          <span>通知即時連線</span>
+          <strong :style="streamLoad.level === 'critical' ? 'color: var(--color-danger-text)' : streamLoad.level === 'warning' ? 'color: var(--color-warning-text)' : ''">
+            {{ snapshot?.streams.open ?? '—' }} / {{ snapshot?.streams.capacity ?? '—' }}
+          </strong>
+          <small>負載 {{ streamLoad.percent }}%（HostKVM 伺服器）</small>
         </article>
       </div>
 
-      <div v-if="can.superAdmin()" class="presence-identity-panel">
-        <div class="panel-title">
-          <h3>司機訪問明細</h3>
-          <span>僅超級管理員可見 · 每 15 秒更新</span>
+      <section class="mt-card">
+        <div class="mt-card-head">
+          <div>
+            <h2>今日簡訊通道狀態</h2>
+            <p>如果失敗多於成功，請立即前往「簡訊與登入」檢查餘額與通道連線。</p>
+          </div>
+          <RouterLink to="/settings/login?tab=history">前往簡訊與登入</RouterLink>
         </div>
-        <p class="observability-note">只顯示近 5 分鐘有活動或目前連線的司機；乘客頁不用登入，不列個人。地區按最近一次請求或連線的 IP 推算，可能因內網、代理或定位資料顯示為未知。</p>
-        <p v-if="identityError" class="stream-error">{{ identityError }}</p>
-        <p v-else-if="identityLoading && !identities.length" class="stream-empty">正在載入用戶明細</p>
-        <div class="presence-identity-scroll">
-          <table class="presence-identity-table">
+        <div class="mt-table-wrap">
+          <table class="mt-table">
             <thead>
-              <tr><th>司機</th><th>登入號碼</th><th>打開方式</th><th>訪問地區</th><th>狀態</th><th>最近活動</th></tr>
+              <tr><th>簡訊通道</th><th>帳號</th><th class="num">今日送出</th><th class="num">今日失敗</th><th>最近一次送出</th></tr>
             </thead>
             <tbody>
-              <tr v-if="!identities.length"><td colspan="6" class="presence-identity-empty">目前沒有活動或連線的司機</td></tr>
-              <tr v-for="user in identities" :key="user.userId">
-                <td><RouterLink :to="`/users/${user.userId}`">{{ user.name ?? '未填資料' }}</RouterLink></td>
-                <td>{{ user.phone }}</td>
-                <td>{{ CLIENT_LABEL[user.client] }}</td>
-                <td>{{ user.region || '未知地區' }}</td>
-                <td>{{ user.connected ? '連線中' : '近 5 分鐘活動' }}</td>
-                <td>{{ user.lastActivityAt ? time(user.lastActivityAt) : '—' }}</td>
+              <tr v-for="row in smsRows" :key="`${row.provider}-${row.route}`">
+                <td>{{ SMS_PROVIDER[row.provider] ?? row.provider }}</td>
+                <td>{{ SMS_ROUTE[row.route] ?? row.route }}</td>
+                <td class="num">{{ row.sent }}</td>
+                <td class="num" :style="row.failed > 0 ? 'color: var(--color-danger-text); font-weight: 700' : ''">{{ row.failed }}</td>
+                <td class="mt-nowrap">{{ row.lastSent ? dateTime(row.lastSent) : '—' }}</td>
+              </tr>
+              <tr v-if="!smsRows.length">
+                <td colspan="5" class="mt-empty"><span>今天還沒有發過簡訊</span></td>
               </tr>
             </tbody>
           </table>
         </div>
-      </div>
-    </div>
+      </section>
 
-    <!-- MasterDriver: 通知 streams against what the API can hold. -->
-    <div :class="['capacity-panel', `is-${streamLoad.level}`]">
-      <div class="panel-title">
-        <h3>通知即時連線</h3>
-        <span>全站</span>
-      </div>
-      <div class="capacity-numbers">
-        <strong>{{ snapshot?.streams.open ?? '—' }}</strong>
-        <span>/ 約 {{ snapshot?.streams.capacity ?? '—' }}</span>
-        <small>{{ streamLoad.percent }}%</small>
-      </div>
-      <div class="capacity-bar"><span :style="{ width: `${Math.min(100, streamLoad.percent)}%` }"></span></div>
-      <p class="observability-note">
-        每個開著 MasterDriver 的司機佔伺服器一個連線。上限按目前在線的 {{ snapshot?.instances ?? '—' }} 台伺服器、每台 {{ snapshot?.streams.perInstance ?? 80 }} 個計算；正式環境最多 3 台。到 70% 時要考慮調高 Cloud Run 的並行數或台數，否則其他請求會開始變慢。
-      </p>
-    </div>
-
-    <!-- MasterDriver: SMS and the services the platform depends on. -->
-    <div class="services-panel">
-      <div class="panel-title">
-        <h3>簡訊與外部服務</h3>
-        <span>{{ snapshot ? `最近檢查 ${time(snapshot.checkedAt)}` : '等待資料' }}</span>
-      </div>
-      <div class="services-grid">
-        <article :class="['service-card', snapshot?.services.database.ok === false ? 'is-down' : '']">
-          <b>資料庫</b>
-          <strong>{{ !snapshot ? '—' : snapshot.services.database.ok ? `${snapshot.services.database.ms} ms` : '連不上' }}</strong>
-          <small>從伺服器查詢一次的時間</small>
-        </article>
-        <article :class="['service-card', snapshot?.services.storage.ok === false ? 'is-down' : '']">
-          <b>檔案儲存</b>
-          <strong>{{ !snapshot ? '—' : snapshot.services.storage.ok ? '可用' : '未設定' }}</strong>
-          <small>客服圖片影片、名片頁照片</small>
-        </article>
-        <article class="service-card">
-          <b>伺服器</b>
-          <strong>{{ snapshot?.instances ?? '—' }} 台</strong>
-          <small>最近 45 秒有回報的 API 伺服器</small>
-        </article>
-      </div>
-      <div class="observability-table-scroll">
-        <table class="observability-table">
-          <thead>
-            <tr><th>簡訊通道</th><th>帳號</th><th>今日送出</th><th>今日失敗</th><th>最近一次送出</th></tr>
-          </thead>
-          <tbody>
-            <tr v-for="row in smsRows" :key="`${row.provider}-${row.route}`" :class="{ 'is-critical': row.failed > 0 && row.sent === 0 }">
-              <td>{{ SMS_PROVIDER[row.provider] ?? row.provider }}</td>
-              <td>{{ SMS_ROUTE[row.route] ?? row.route }}</td>
-              <td>{{ row.sent }}</td>
-              <td>{{ row.failed }}</td>
-              <td>{{ row.lastSent ? dateTime(row.lastSent) : '—' }}</td>
-            </tr>
-            <tr v-if="!smsRows.length"><td colspan="5" class="observability-empty-cell">還沒有發過簡訊（開發模式登入時不發簡訊）</td></tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
-
-    <div class="anomaly-panel">
-      <div class="panel-title">
-        <h3>警告與異常</h3>
-        <span>{{ anomalies.length }} 類（最多 12 類，本頁連線期間）</span>
-      </div>
-      <div v-if="!anomalies.length" class="anomaly-empty">目前沒有偵測到警告或異常</div>
-      <div v-for="anomaly in anomalies" :key="anomaly.key" :class="['anomaly-row', `is-${anomaly.severity}`]">
-        <span class="anomaly-mark">{{ anomaly.severity === 'critical' ? '嚴重' : '警告' }}</span>
-        <div>
-          <b>{{ anomaly.reason }} · {{ anomaly.count }} 次<span v-if="anomaly.httpStatus"> · HTTP {{ anomaly.httpStatus }}</span></b>
-          <small>{{ eventName(anomaly) }} · {{ anomaly.path ?? anomaly.operation ?? 'system' }}</small>
+      <section class="mt-card">
+        <div class="mt-card-head">
+          <div>
+            <h2>地區速度與錯誤</h2>
+            <p>伺服器處理時間（不含手機到伺服器的網路時間）；錯誤指 500 以上伺服器出錯。</p>
+          </div>
+          <span class="mt-muted">資料狀態：{{ snapshotState }}</span>
         </div>
-        <time>最近 {{ time(anomaly.timestamp) }}</time>
+        <div class="mt-table-wrap">
+          <table class="mt-table">
+            <thead>
+              <tr><th>地區</th><th class="num">請求</th><th class="num">平均處理</th><th class="num">慢（≥800 ms）</th><th class="num">錯誤</th><th class="num">錯誤率</th><th class="num">用戶端錯誤</th></tr>
+            </thead>
+            <tbody>
+              <tr v-for="row in areaRows" :key="row.area" :class="{ 'obs-row-critical': row.errorRate >= 1 }">
+                <td>{{ AREA_LABEL[row.area] ?? row.area }}</td>
+                <td class="num">{{ row.count }}</td>
+                <td class="num">{{ row.averageMs == null ? '—' : `${row.averageMs} ms` }}</td>
+                <td class="num">{{ row.slow }}</td>
+                <td class="num" :style="row.errors > 0 ? 'color: var(--color-danger-text); font-weight: 700' : ''">{{ row.errors }}</td>
+                <td class="num">{{ row.errorRate.toFixed(1) }}%</td>
+                <td class="num">{{ row.clientErrors }}</td>
+              </tr>
+              <tr v-if="!areaRows.length">
+                <td colspan="7" class="mt-empty"><span>今天還沒有請求</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </template>
+
+    <!-- Tab 2: 即時在線與流量（亮色控制台） -->
+    <template v-else-if="tab === 'traffic'">
+      <section class="mt-card">
+        <div class="mt-card-head">
+          <h2>今日業務快照</h2>
+          <span class="mt-muted">{{ snapshot ? `UTC+8 ${snapshot.day} 全站` : '等待資料' }}</span>
+        </div>
+        <div class="obs-business-grid">
+          <div class="obs-biz-item"><strong>{{ snapshot?.business.orders ?? '—' }}</strong><small>出單</small></div>
+          <div class="obs-biz-item"><strong>{{ snapshot?.business.claimsWon ?? '—' }}</strong><small>搶到</small></div>
+          <div class="obs-biz-item"><strong>{{ snapshot?.business.claimsLost ?? '—' }}</strong><small>慢了一步</small></div>
+          <div class="obs-biz-item"><strong>{{ snapshot?.business.confirmed ?? '—' }}</strong><small>乘客確認</small></div>
+          <div class="obs-biz-item"><strong>{{ snapshot?.business.completed ?? '—' }}</strong><small>完成</small></div>
+          <div class="obs-biz-item"><strong>{{ snapshot?.business.cancelled ?? '—' }}</strong><small>取消</small></div>
+          <div class="obs-biz-item"><strong>{{ snapshot?.business.bookings ?? '—' }}</strong><small>名片頁預約</small></div>
+          <div class="obs-biz-item"><strong>{{ snapshot?.business.users ?? '—' }}</strong><small>新用戶</small></div>
+        </div>
+      </section>
+
+      <section class="mt-card">
+        <div class="mt-card-head">
+          <div>
+            <h2>即時在線用戶</h2>
+            <p>近 5 分鐘活動與目前保持通知連線的司機（IP Geolocation by DB-IP）。</p>
+          </div>
+        </div>
+        <div class="obs-presence-grid">
+          <article v-for="item in presenceGroups" :key="item.key" class="obs-presence-card">
+            <strong>{{ item.label }}</strong>
+            <div class="obs-presence-nums">
+              <div><b>{{ item.activity.count }}</b><small>近 5 分鐘活動</small></div>
+              <div><b>{{ item.passengerPage ? '—' : item.connections.count }}</b><small>{{ item.passengerPage ? '不保持連線' : '目前連線' }}</small></div>
+            </div>
+          </article>
+        </div>
+
+        <template v-if="can.superAdmin()">
+          <h3 style="margin: 8px 0 0; font-size: 15px">司機訪問明細（僅超級管理員）</h3>
+          <p v-if="identityError" class="hint" style="color: var(--color-danger-text); margin: 0">{{ identityError }}</p>
+          <p v-else-if="identityLoading && !identities.length" class="mt-muted">載入中…</p>
+          <div class="mt-table-wrap">
+            <table class="mt-table">
+              <thead>
+                <tr><th>司機</th><th>登入號碼</th><th>打開方式</th><th>訪問地區</th><th>狀態</th><th>最近活動</th></tr>
+              </thead>
+              <tbody>
+                <tr v-if="!identities.length"><td colspan="6" class="mt-empty"><span>目前沒有活動或連線的司機</span></td></tr>
+                <tr v-for="user in identities" :key="user.userId">
+                  <td><RouterLink :to="`/users/${user.userId}`">{{ user.name ?? '未填資料' }}</RouterLink></td>
+                  <td class="mt-nowrap">{{ user.phone }}</td>
+                  <td>{{ CLIENT_LABEL[user.client] }}</td>
+                  <td>{{ user.region || '未知地區' }}</td>
+                  <td><span class="mt-status" :class="user.connected ? 'completed' : 'info'">{{ user.connected ? '連線中' : '近 5 分鐘活動' }}</span></td>
+                  <td class="mt-nowrap">{{ user.lastActivityAt ? time(user.lastActivityAt) : '—' }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </template>
+      </section>
+
+      <div class="mt-grid-2">
+        <section class="mt-card">
+          <h2>用甚麼打開（今日）</h2>
+          <div class="obs-clients">
+            <article v-for="row in clientRows" :key="row.client" class="obs-client-row">
+              <strong>{{ CLIENT_LABEL[row.client] }}</strong>
+              <div class="obs-client-bars">
+                <div class="obs-client-line">
+                  <span class="mt-muted">司機端</span>
+                  <div class="obs-bar"><span :style="{ width: `${row.driverShare}%` }"></span></div>
+                  <b>{{ row.driver }}（{{ row.driverShare }}%）</b>
+                </div>
+                <div class="obs-client-line">
+                  <span class="mt-muted">乘客頁</span>
+                  <div class="obs-bar is-passenger"><span :style="{ width: `${row.passengerShare}%` }"></span></div>
+                  <b>{{ row.passenger }}（{{ row.passengerShare }}%）</b>
+                </div>
+              </div>
+            </article>
+          </div>
+        </section>
+
+        <section class="mt-card">
+          <div class="mt-card-head">
+            <h2>地區訪問（今日）</h2>
+            <span class="mt-muted">{{ regionStats.length }} 個地區</span>
+          </div>
+          <p v-if="!regionStats.length" class="mt-muted">{{ snapshotFailedAt ? '地區資料讀取失敗' : '等待地區訪問事件' }}</p>
+          <div v-else class="obs-regions">
+            <div v-for="item in regionStats" :key="item.region" class="obs-region-row">
+              <div><strong>{{ item.region }}</strong><small class="mt-muted" style="display: block">{{ item.sources.join(' · ') }}</small></div>
+              <strong>{{ item.count }}</strong>
+            </div>
+          </div>
+        </section>
       </div>
-    </div>
+    </template>
+
+    <!-- Tab 3: 即時請求流（深色 Mind Map） -->
+    <template v-else>
+      <div class="project-observability">
+        <div class="mind-map-stage">
+          <div class="mind-map-grid"></div>
+          <div class="mind-map-code-rain" aria-hidden="true">
+            <span
+              v-for="column in codeRain"
+              :key="column.id"
+              class="mind-map-code-column"
+              :style="{ '--rain-left': column.left, '--rain-delay': column.delay, '--rain-duration': column.duration }"
+            >{{ column.text }}</span>
+          </div>
+          <svg class="mind-map-links" viewBox="0 0 1000 560" preserveAspectRatio="none" aria-hidden="true">
+            <defs>
+              <filter id="observability-glow">
+                <feGaussianBlur stdDeviation="3" result="blur" />
+                <feMerge><feMergeNode in="blur" /><feMergeNode in="SourceGraphic" /></feMerge>
+              </filter>
+            </defs>
+            <path v-for="(path, source) in FLOW_PATHS" :key="source" class="map-link" :d="path" />
+            <circle v-for="molecule in molecules" :key="molecule.id" :class="['event-molecule', { 'is-error': molecule.error }]" r="5">
+              <animateMotion dur="1.4s" repeatCount="1" fill="freeze" :path="molecule.path" keyPoints="1;0" keyTimes="0;1" calcMode="linear" />
+            </circle>
+          </svg>
+          <article class="mind-node node-core"><b>MASTERDRIVER</b><small>LIVE PROJECT FLOW</small><strong>{{ events.length }} / {{ MAX_EVENTS }}</strong></article>
+          <article :class="['mind-node node-admin', { 'is-active': activeSource === 'admin' }]"><b>ADMIN</b><small>管理後台</small><strong>{{ nodeStats.admin }}</strong></article>
+          <article :class="['mind-node node-passenger', { 'is-active': activeSource === 'passenger' }]"><b>PASSENGER</b><small>乘客頁</small><strong>{{ nodeStats.passenger }}</strong></article>
+          <article :class="['mind-node node-driver', { 'is-active': activeSource === 'driver' }]"><b>DRIVER</b><small>司機端</small><strong>{{ nodeStats.driver }}</strong></article>
+          <article :class="['mind-node node-api', { 'is-active': activeSource === 'backend' }]"><b>API GATEWAY</b><small>NestJS</small><strong>{{ nodeStats.backend }}</strong></article>
+          <article :class="['mind-node node-service', { 'is-active': activeSource === 'service' }]"><b>DOMAIN SERVICE</b><small>業務服務</small><strong>{{ nodeStats.service }}</strong></article>
+          <article :class="['mind-node node-data', { 'is-active': activeSource === 'data' }]"><b>DATA LAYER</b><small>PostgreSQL</small><strong>{{ nodeStats.data }}</strong></article>
+        </div>
+
+        <div class="telemetry-panel">
+          <div class="panel-title">
+            <h3>即時事件</h3>
+            <span>最近 {{ events.length }} / {{ MAX_EVENTS }} 筆</span>
+          </div>
+          <div v-if="!events.length" class="stream-empty">等待下一個 API 事件</div>
+          <div v-for="event in pagedEvents" :key="event.id" class="event-row">
+            <span :class="['event-pulse', { 'is-error': event.status === 'error' }]"></span>
+            <time>{{ time(event.timestamp) }}</time>
+            <b>{{ eventName(event) }}</b>
+            <span class="event-path">{{ event.path ?? SOURCE_LABEL[event.source] ?? 'system' }}</span>
+            <span v-if="event.durationMs != null" class="event-duration">{{ event.durationMs }} ms</span>
+            <span v-else class="event-duration"></span>
+            <span class="event-state">{{ eventState(event) }}</span>
+          </div>
+          <div v-if="events.length > PAGE_SIZE" class="event-pagination">
+            <button type="button" :disabled="eventPage <= 1" @click="eventPage -= 1">上一頁</button>
+            <span>{{ eventPage }} / {{ pageCount }}</span>
+            <button type="button" :disabled="eventPage >= pageCount" @click="eventPage += 1">下一頁</button>
+          </div>
+        </div>
+      </div>
+    </template>
   </section>
 </template>
 
 <style src="../styles/observability.css"></style>
+<style scoped>
+.obs-live {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border: 1px solid #e1e8f2;
+  border-radius: 999px;
+  background: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  color: #526985;
+}
+
+.obs-live__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #d74b4b;
+}
+
+.obs-live__dot.is-on {
+  background: #137044;
+}
+
+.obs-anomalies {
+  display: grid;
+  gap: 8px;
+}
+
+.obs-anomaly {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid #e1e8f2;
+  background: #f8fafd;
+}
+
+.obs-anomaly.is-critical {
+  border-color: #f0baba;
+  background: #fff7f7;
+}
+
+.obs-anomaly.is-warning {
+  border-color: #efd48a;
+  background: #fffdf5;
+}
+
+.obs-business-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  gap: 12px;
+}
+
+.obs-biz-item {
+  display: grid;
+  gap: 2px;
+  padding: 12px 14px;
+  border: 1px solid #e1e8f2;
+  border-radius: 12px;
+  background: #f8fafd;
+}
+
+.obs-biz-item strong {
+  font-size: 24px;
+  color: var(--color-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.obs-biz-item small {
+  color: var(--color-text-secondary);
+  font-size: 12px;
+}
+
+.obs-presence-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 12px;
+}
+
+.obs-presence-card {
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid #e1e8f2;
+  border-radius: 12px;
+  background: #f8fafd;
+  font-size: 13px;
+}
+
+.obs-presence-nums {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.obs-presence-nums b {
+  display: block;
+  font-size: 20px;
+  color: var(--color-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.obs-presence-nums small {
+  color: var(--color-text-muted);
+  font-size: 11px;
+}
+
+.obs-clients,
+.obs-regions {
+  display: grid;
+  gap: 8px;
+}
+
+.obs-client-row,
+.obs-region-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid #edf1f6;
+  border-radius: 10px;
+  background: #f8fafd;
+  font-size: 13px;
+}
+
+.obs-client-row {
+  display: grid;
+  gap: 8px;
+}
+
+.obs-client-bars {
+  display: grid;
+  gap: 6px;
+}
+
+.obs-client-line {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 86px;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.obs-client-line b {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: #29415f;
+}
+
+.obs-bar {
+  height: 7px;
+  border-radius: 999px;
+  background: #e1e8f2;
+  overflow: hidden;
+}
+
+.obs-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: #1769e0;
+}
+
+.obs-bar.is-passenger > span {
+  background: #137044;
+}
+
+.obs-row-critical td {
+  background: #fff7f7 !important;
+  color: #a52b2b;
+}
+</style>

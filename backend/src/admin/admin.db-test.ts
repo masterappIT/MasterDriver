@@ -246,15 +246,62 @@ test('the user list shows drivers, those without driver details, published pages
   const suspended = await createDriver(ctx, '被停用');
   await ctx.prisma.user.update({ where: { id: suspended }, data: { suspendedAt: new Date(), suspendedReason: '測試' } });
   await ctx.profilePages.update(driver, { published: true, intro: '' });
-  const ids = (status?: 'DRIVER' | 'NO_PROFILE' | 'PAGE_PUBLISHED' | 'SUSPENDED') =>
+  const ids = (status?: 'DRIVER' | 'NO_PROFILE' | 'PAGE_PUBLISHED' | 'PAGE_BLOCKED' | 'SUSPENDED') =>
     ctx.adminData.listUsers({ page: 1, status }).then((result) => result.items.map((item) => item.id).sort());
 
   assert.deepEqual(await ids('DRIVER'), [driver, suspended].sort());
   assert.deepEqual(await ids('NO_PROFILE'), [bare.id]);
   assert.deepEqual(await ids('PAGE_PUBLISHED'), [driver]);
+  assert.deepEqual(await ids('PAGE_BLOCKED'), []);
   assert.deepEqual(await ids('SUSPENDED'), [suspended]);
   assert.deepEqual((await ctx.adminData.listUsers({ page: 1, q: bare.id })).items.map((item) => item.id), [bare.id], 'found by 帳戶 ID');
-  assert.deepEqual((await ctx.adminData.listUsers({ page: 1, status: 'SUSPENDED' })).summary, { all: 3, drivers: 2, published: 1, suspended: 1 }, 'the cards count everyone');
+  assert.deepEqual((await ctx.adminData.listUsers({ page: 1, status: 'SUSPENDED' })).summary, { all: 3, drivers: 2, published: 1, blockedPages: 0, suspended: 1 }, 'the cards count everyone');
+});
+
+test('PAGE_BLOCKED filter, dashboard radar, audit filters, and global deals list', async () => {
+  const boss = await superAdmin();
+  const driver = await createDriver(ctx, '特價車司機');
+  await ctx.profilePages.update(driver, { published: true, intro: '' });
+  await ctx.adminData.blockPage(driver, { reason: '測試下架' }, boss);
+  const blocked = await ctx.adminData.listUsers({ page: 1, status: 'PAGE_BLOCKED' });
+  assert.deepEqual(blocked.items.map((item) => item.id), [driver]);
+  assert.equal(blocked.items[0].pageBlocked, true);
+  assert.equal(blocked.summary.blockedPages, 1);
+
+  await ctx.prisma.appSetting.upsert({
+    where: { id: 'default' },
+    create: { id: 'default', announcementEnabled: true, announcementText: '系統維護' },
+    update: { announcementEnabled: true, announcementText: '系統維護' },
+  });
+  await ctx.appReviewLogin.update({ enabled: true, countryCode: '+86', phone: '13800009999', code: '654321' }, 'boss');
+  await ctx.prisma.smsMessage.create({
+    data: { route: 'DOMESTIC', provider: 'SMS253', countryCode: '+86', phone: '13800001111', purpose: 'OTP', status: 'failed' },
+  });
+  const dash = await ctx.adminData.dashboard();
+  assert.equal(dash.radar.announcement.enabled, true);
+  assert.equal(dash.radar.announcement.text, '系統維護');
+  assert.equal(dash.radar.appReviewLogin.enabled, true);
+  assert.equal(dash.radar.appReviewLogin.phone, '+86 13800009999');
+  assert.equal(dash.radar.blockedPages, 1);
+  assert.equal(dash.radar.smsFailedToday, 1);
+
+  const deal = await ctx.deals.create(driver, {
+    pickupAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+    origin: '香港機場',
+    destination: '深圳灣',
+    price: 580,
+    currency: 'HKD',
+    autoAccept: false,
+  });
+  const allDeals = await ctx.adminData.listDeals({ page: 1, q: '深圳灣', state: 'OPEN' });
+  assert.equal(allDeals.total, 1);
+  assert.equal(allDeals.items[0].id, deal.id);
+  assert.equal(allDeals.items[0].driver.id, driver);
+
+  const auditRes = await ctx.audit.list({ page: 1, category: 'USERS', adminId: boss.id, q: driver });
+  assert.ok(auditRes.total >= 1);
+  assert.ok(auditRes.items.some((entry) => entry.action === 'profile-page.block'));
+  assert.ok(auditRes.admins.some((a) => a.id === boss.id));
 });
 
 test('one user\'s orders: those they put out, those they drove, or both; with a status and the money marks at once', async () => {

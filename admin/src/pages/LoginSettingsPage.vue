@@ -2,19 +2,19 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { api, can } from '../api';
-import { dateTime } from '../format';
+import AdminSelect from '../components/AdminSelect.vue';
 import OtpWaitTable, { type RouteWait } from '../components/OtpWaitTable.vue';
+import { ask, notify } from '../feedback';
+import { dateTime } from '../format';
 
 /**
- * 登入配置, laid out as Master Travel's 登入配置 (see docs/REUSE.md): one page with a tab per
- * kind of sign-in. MasterDriver has phone sign-in only: 開發模式登入, 簡訊登入 (the 253 accounts
- * for 國內 and 國際, nothing else) and Spug 推送助手 (its one setting, and which number areas send
- * through it). Each tab is one card that saves as a whole.
+ * 簡訊與登入：預設先看「發送狀態與紀錄」方便排障；「通道與路由」統一呈現號碼區分流；
+ * 「審核與開發測試」隔離高危開關，並保留開發模式登入所有既有安全規範（見
+ * .github/instructions/phone-login-development-mode.instructions.md）。
  */
-
-type Tab = 'development' | 'review' | 'sms' | 'spug';
+type Tab = 'history' | 'channels' | 'testing';
 type CountryCode = '+852' | '+86' | '+853';
-type Route = 'DOMESTIC' | 'INTERNATIONAL';
+type SmsRoute = 'DOMESTIC' | 'INTERNATIONAL';
 type Provider = 'SMS253' | 'SPUG';
 
 interface DevelopmentStatus {
@@ -22,7 +22,6 @@ interface DevelopmentStatus {
   updatedAt: string;
   updatedBy: string | null;
 }
-
 interface AppReviewStatus {
   enabled: boolean;
   countryCode: CountryCode;
@@ -31,9 +30,8 @@ interface AppReviewStatus {
   updatedAt: string;
   updatedBy: string | null;
 }
-
 interface Channel {
-  route: Route;
+  route: SmsRoute;
   provider: Provider;
   enabled: boolean;
   endpoint: string;
@@ -47,25 +45,6 @@ interface Channel {
   updatedAt: string;
   updatedBy: string | null;
 }
-
-interface Message {
-  id: string;
-  route: Route;
-  provider: Provider;
-  countryCode: string;
-  phone: string;
-  purpose: string;
-  status: string;
-  providerCode: string | null;
-  providerError: string | null;
-  createdAt: string;
-}
-
-const ROUTE: Record<Route, { tab: string; numbers: string }> = {
-  DOMESTIC: { tab: '國內簡訊', numbers: '+86 內地號碼' },
-  INTERNATIONAL: { tab: '國際簡訊', numbers: '+852 香港、+853 澳門號碼' },
-};
-
 interface Spug {
   enabled: boolean;
   endpoint: string;
@@ -77,85 +56,321 @@ interface Spug {
   updatedAt: string;
   updatedBy: string | null;
 }
+interface Message {
+  id: string;
+  route: SmsRoute;
+  provider: Provider;
+  countryCode: string;
+  phone: string;
+  purpose: string;
+  status: string;
+  providerCode: string | null;
+  providerError: string | null;
+  createdAt: string;
+}
+
+const ROUTE: Record<SmsRoute, { tab: string; numbers: string }> = {
+  DOMESTIC: { tab: '國內簡訊', numbers: '+86 內地號碼' },
+  INTERNATIONAL: { tab: '國際簡訊', numbers: '+852 香港、+853 澳門號碼' },
+};
+const ROUTES: SmsRoute[] = ['DOMESTIC', 'INTERNATIONAL'];
 const SENT_STATUS: Record<string, string> = { sent: '已送出', rejected: '被拒絕', failed: '發送失敗' };
+
+const MSG_ROUTE_OPTIONS = [
+  { value: '', label: '全部號碼區' },
+  { value: 'DOMESTIC', label: '國內（+86）' },
+  { value: 'INTERNATIONAL', label: '國際（+852／+853）' },
+];
+const MSG_PROVIDER_OPTIONS = [
+  { value: '', label: '全部供應商' },
+  { value: 'SMS253', label: '253 雲通訊' },
+  { value: 'SPUG', label: 'Spug 推送助手' },
+];
+const MSG_STATUS_OPTIONS = [
+  { value: '', label: '全部狀態' },
+  { value: 'sent', label: '已送出' },
+  { value: 'error', label: '失敗／拒絕' },
+];
+const COUNTRY_CODE_OPTIONS = [
+  { value: '+86', label: '+86 內地' },
+  { value: '+852', label: '+852 香港' },
+  { value: '+853', label: '+853 澳門' },
+];
 
 const route = useRoute();
 const router = useRouter();
-const TABS: Tab[] = ['development', 'review', 'sms', 'spug'];
-const tab = ref<Tab>(TABS.includes(route.query.tab as Tab) ? (route.query.tab as Tab) : 'development');
+const TABS: { key: Tab; label: string }[] = [
+  { key: 'history', label: '發送狀態與紀錄' },
+  { key: 'channels', label: '通道與路由設定' },
+  { key: 'testing', label: '審核與開發測試' },
+];
+const tab = ref<Tab>(TABS.some((item) => item.key === route.query.tab) ? (route.query.tab as Tab) : 'history');
 watch(tab, (value) => void router.replace({ query: { ...route.query, tab: value } }));
+watch(
+  () => route.query.tab,
+  (value) => {
+    if (typeof value === 'string' && TABS.some((item) => item.key === value)) tab.value = value as Tab;
+  },
+);
 
 const pageError = ref('');
 
-// ------------------------------------------------------------ 開發模式登入
-
+// ------------------------------------------------------------ Data
 const development = ref<DevelopmentStatus | null>(null);
-const devForm = reactive({ enabled: false, code: '' });
-const devDirty = ref(false);
-const devSaving = ref(false);
-const devError = ref('');
-const devSaved = ref('');
-const codeValid = computed(() => devForm.code === '' || /^\d{6}$/.test(devForm.code));
+const appReview = ref<AppReviewStatus | null>(null);
+const channels = ref<Channel[]>([]);
+const spug = ref<Spug | null>(null);
+const messages = ref<Message[]>([]);
+const waits = ref<{ days: number; routes: RouteWait[] } | null>(null);
+const historyLoading = ref(false);
 
-function fillDevelopment(status: DevelopmentStatus) {
-  development.value = status;
-  devForm.enabled = status.enabled;
-  devForm.code = '';
-  devDirty.value = false;
+// ------------------------------------------------------------ Tab 1: 狀態與合併紀錄
+const msgFilter = reactive({ q: '', provider: '', route: '', status: '' });
+const msgFiltered = computed(() => Boolean(msgFilter.q.trim() || msgFilter.provider || msgFilter.route || msgFilter.status));
+function clearMsgFilters() {
+  Object.assign(msgFilter, { q: '', provider: '', route: '', status: '' });
+}
+const filteredMessages = computed(() =>
+  messages.value.filter((item) => {
+    if (msgFilter.provider && item.provider !== msgFilter.provider) return false;
+    if (msgFilter.route && item.route !== msgFilter.route) return false;
+    if (msgFilter.status === 'sent' && item.status !== 'sent') return false;
+    if (msgFilter.status === 'error' && item.status === 'sent') return false;
+    if (msgFilter.q.trim()) {
+      const needle = msgFilter.q.trim();
+      if (!`${item.countryCode}${item.phone}`.includes(needle) && !item.phone.includes(needle)) return false;
+    }
+    return true;
+  }),
+);
+
+function ready253(item: Channel) {
+  return Boolean(item.enabled && item.endpoint && item.account && item.passwordConfigured);
+}
+const spugReady = computed(() => Boolean(spug.value?.enabled && spug.value.endpoint.trim() && spug.value.templateConfigured));
+
+function routeHealth(key: SmsRoute) {
+  const item = channels.value.find((c) => c.route === key);
+  if (!item) return { providerLabel: '—', ok: false, label: '載入中', detail: '' };
+  if (item.provider === 'SPUG') {
+    return {
+      providerLabel: 'Spug 推送助手',
+      ok: spugReady.value,
+      label: spugReady.value ? '已啟用' : '未就緒',
+      detail: spug.value?.lastTestMessage ? `最近檢查：${spug.value.lastTestMessage}` : '由 Spug 代發',
+    };
+  }
+  const ok = ready253(item);
+  return {
+    providerLabel: '253 雲通訊',
+    ok,
+    label: ok ? '已啟用' : '未就緒',
+    detail: item.lastTestMessage ? `最近檢查：${item.lastTestMessage}` : item.account ? `帳號：${item.account}` : '尚未設定帳號',
+  };
 }
 
-function changeDevelopment() {
-  devDirty.value = true;
-  devSaved.value = '';
-}
-
-async function saveDevelopment() {
-  if (!development.value || !devDirty.value || !codeValid.value) return;
-  const turningOn = devForm.enabled && !development.value.enabled;
-  if (turningOn && !confirm('開啟後，新的登入申請不會發簡訊，任何號碼都可用指定碼登入。只應在開發、測試或上架審核期間開啟。確定開啟？')) return;
-  devSaving.value = true;
-  devError.value = '';
+async function loadHistory() {
+  historyLoading.value = true;
   try {
-    const body: { enabled?: boolean; code?: string } = {};
-    if (devForm.enabled !== development.value.enabled) body.enabled = devForm.enabled;
-    if (devForm.code) body.code = devForm.code;
-    fillDevelopment(await api<DevelopmentStatus>('POST', '/settings/phone-login-development', body));
-    devSaved.value = `已保存 ${new Date().toLocaleTimeString('zh-HK', { hour12: false })}`;
+    [messages.value, waits.value] = await Promise.all([
+      api<Message[]>('GET', '/sms-messages'),
+      api<{ days: number; routes: RouteWait[] }>('GET', '/sms-waits').catch(() => waits.value),
+    ]);
   } catch (e) {
-    devError.value = (e as Error).message;
+    notify((e as Error).message, true);
   } finally {
-    devSaving.value = false;
+    historyLoading.value = false;
   }
 }
 
-// ------------------------------------------------------------ 商店審核測試號碼
+// ------------------------------------------------------------ Tab 2: 通道與路由
+const routeChoice = reactive<Record<SmsRoute, Provider>>({ DOMESTIC: 'SMS253', INTERNATIONAL: 'SMS253' });
+const routingSaving = ref(false);
+const routingDirty = computed(() =>
+  ROUTES.some((key) => {
+    const saved = channels.value.find((c) => c.route === key)?.provider;
+    return saved && routeChoice[key] !== saved;
+  }),
+);
+const routingWarnings = computed(() => {
+  const list: string[] = [];
+  for (const key of ROUTES) {
+    const ch = channels.value.find((c) => c.route === key);
+    if (!ch) continue;
+    if (routeChoice[key] === 'SPUG' && !spugReady.value) list.push(`${ROUTE[key].tab}選擇了 Spug，但 Spug 尚未啟用或未填好設定。`);
+    if (routeChoice[key] === 'SMS253' && !ready253(ch)) list.push(`${ROUTE[key].tab}選擇了 253，但該帳號尚未啟用或未填好設定。`);
+  }
+  return list;
+});
 
-const appReview = ref<AppReviewStatus | null>(null);
+function fillRouteChoice() {
+  for (const key of ROUTES) {
+    const ch = channels.value.find((c) => c.route === key);
+    if (ch) routeChoice[key] = ch.provider;
+  }
+}
+
+async function saveRouting() {
+  routingSaving.value = true;
+  try {
+    for (const key of ROUTES) {
+      const ch = channels.value.find((c) => c.route === key);
+      if (ch && routeChoice[key] !== ch.provider) {
+        channels.value = await api<Channel[]>('PUT', `/sms-channels/${key}`, { provider: routeChoice[key] });
+      }
+    }
+    fillRouteChoice();
+    notify('號碼區發送路由已更新');
+  } catch (e) {
+    notify((e as Error).message, true);
+  } finally {
+    routingSaving.value = false;
+  }
+}
+
+const configTarget = ref<'DOMESTIC' | 'INTERNATIONAL' | 'SPUG'>('DOMESTIC');
+type ChannelForm = { enabled: boolean; endpoint: string; account: string; password: string; template: string; testPhone: string };
+const smsForms = reactive<Record<SmsRoute, ChannelForm>>({
+  DOMESTIC: { enabled: false, endpoint: '', account: '', password: '', template: '', testPhone: '' },
+  INTERNATIONAL: { enabled: false, endpoint: '', account: '', password: '', template: '', testPhone: '' },
+});
+const smsDirty = reactive<Record<SmsRoute, boolean>>({ DOMESTIC: false, INTERNATIONAL: false });
+const smsSaving = ref(false);
+const smsTesting = ref(false);
+
+function fillChannels(list: Channel[], only?: SmsRoute) {
+  channels.value = list;
+  for (const item of list) {
+    if (only && item.route !== only) continue;
+    Object.assign(smsForms[item.route], {
+      enabled: item.enabled,
+      endpoint: item.endpoint,
+      account: item.account,
+      password: '',
+      template: item.template,
+      testPhone: item.testPhone,
+    });
+    smsDirty[item.route] = false;
+  }
+  fillRouteChoice();
+}
+
+const currentSmsChannel = computed(() =>
+  configTarget.value === 'SPUG' ? null : (channels.value.find((item) => item.route === configTarget.value) ?? null),
+);
+
+async function saveSmsRoute(key: SmsRoute) {
+  smsSaving.value = true;
+  try {
+    fillChannels(await api<Channel[]>('PUT', `/sms-channels/${key}`, { ...smsForms[key] }), key);
+    notify(`${ROUTE[key].tab}（253）設定已儲存`);
+  } catch (e) {
+    notify((e as Error).message, true);
+  } finally {
+    smsSaving.value = false;
+  }
+}
+
+async function check253(key: SmsRoute) {
+  smsTesting.value = true;
+  try {
+    const res = await api<{ message: string; channels: Channel[] }>('POST', `/sms-channels/${key}/test-connection`);
+    channels.value = res.channels;
+    notify(res.message);
+  } catch (e) {
+    notify((e as Error).message, true);
+  } finally {
+    smsTesting.value = false;
+  }
+}
+
+async function sendTest253(key: SmsRoute) {
+  if (smsDirty[key]) {
+    notify('請先儲存設定，再發送測試簡訊', true);
+    return;
+  }
+  const ok = await ask({
+    title: '發送測試簡訊',
+    text: `會真的經 253 發出一則簡訊到 ${smsForms[key].testPhone || '測試號碼'}（會產生費用）。`,
+    confirm: '發送測試',
+  });
+  if (ok === null) return;
+  smsTesting.value = true;
+  try {
+    const res = await api<{ status: string; providerError: string | null }>('POST', `/sms-channels/${key}/test-send`, {});
+    await loadHistory();
+    if (res.status === 'sent') notify('測試簡訊已送出，請檢查手機');
+    else notify(`發送失敗：${res.providerError ?? res.status}`, true);
+  } catch (e) {
+    notify((e as Error).message, true);
+  } finally {
+    smsTesting.value = false;
+  }
+}
+
+const spugForm = reactive({ enabled: false, endpoint: '', templateCode: '', testPhone: '' });
+const spugDirty = ref(false);
+const spugSaving = ref(false);
+const spugTesting = ref(false);
+
+function fillSpug(value: Spug) {
+  spug.value = value;
+  Object.assign(spugForm, { enabled: value.enabled, endpoint: value.endpoint, templateCode: '', testPhone: value.testPhone });
+  spugDirty.value = false;
+}
+
+async function saveSpug() {
+  spugSaving.value = true;
+  try {
+    fillSpug(await api<Spug>('PUT', '/sms-spug', { ...spugForm }));
+    notify('Spug 推送助手設定已儲存');
+  } catch (e) {
+    notify((e as Error).message, true);
+  } finally {
+    spugSaving.value = false;
+  }
+}
+
+async function sendTestSpug() {
+  if (spugDirty.value) {
+    notify('請先儲存 Spug 設定，再發送測試簡訊', true);
+    return;
+  }
+  const ok = await ask({
+    title: '經 Spug 發送測試簡訊',
+    text: `會真的經 Spug 發出一則簡訊到 ${spugForm.testPhone || '測試號碼'}（會產生費用）。`,
+    confirm: '發送測試',
+  });
+  if (ok === null) return;
+  spugTesting.value = true;
+  try {
+    const res = await api<{ status: string; providerError: string | null; providerCode: string | null; spug: Spug }>('POST', '/sms-spug/test-send', {});
+    fillSpug(res.spug);
+    await loadHistory();
+    if (res.status === 'sent') notify('測試簡訊已送出，請檢查手機');
+    else notify(`發送失敗：${res.providerError ?? res.providerCode ?? res.status}`, true);
+  } catch (e) {
+    notify((e as Error).message, true);
+  } finally {
+    spugTesting.value = false;
+  }
+}
+
+// ------------------------------------------------------------ Tab 3: 審核與開發測試
 const reviewForm = reactive({ enabled: false, countryCode: '+86' as CountryCode, phone: '', code: '' });
 const reviewDirty = ref(false);
 const reviewSaving = ref(false);
-const reviewError = ref('');
-const reviewSaved = ref('');
 const reviewCodeValid = computed(() => reviewForm.code === '' || /^\d{6}$/.test(reviewForm.code));
 
 function fillAppReview(status: AppReviewStatus) {
   appReview.value = status;
-  reviewForm.enabled = status.enabled;
-  reviewForm.countryCode = status.countryCode || '+86';
-  reviewForm.phone = status.phone;
-  reviewForm.code = '';
+  Object.assign(reviewForm, { enabled: status.enabled, countryCode: status.countryCode || '+86', phone: status.phone, code: '' });
   reviewDirty.value = false;
-}
-
-function changeAppReview() {
-  reviewDirty.value = true;
-  reviewSaved.value = '';
 }
 
 async function saveAppReview() {
   if (!appReview.value || !reviewDirty.value || !reviewCodeValid.value) return;
   reviewSaving.value = true;
-  reviewError.value = '';
   try {
     const body: { enabled?: boolean; countryCode?: CountryCode; phone?: string; code?: string } = {
       countryCode: reviewForm.countryCode,
@@ -164,649 +379,456 @@ async function saveAppReview() {
     };
     if (reviewForm.code) body.code = reviewForm.code;
     fillAppReview(await api<AppReviewStatus>('POST', '/settings/app-review-login', body));
-    reviewSaved.value = `已保存 ${new Date().toLocaleTimeString('zh-HK', { hour12: false })}`;
+    notify('商店審核測試號碼已儲存');
   } catch (e) {
-    reviewError.value = (e as Error).message;
+    notify((e as Error).message, true);
   } finally {
     reviewSaving.value = false;
   }
 }
 
-// --------------------------------------------------------------- 簡訊登入
+const devForm = reactive({ enabled: false, code: '' });
+const devDirty = ref(false);
+const devSaving = ref(false);
+const devCodeValid = computed(() => devForm.code === '' || /^\d{6}$/.test(devForm.code));
 
-const smsRoute = ref<Route>('DOMESTIC');
-const channels = ref<Channel[]>([]);
-const messages = ref<Message[]>([]);
-const waits = ref<{ days: number; routes: RouteWait[] } | null>(null);
-const historyLoading = ref(false);
-type ChannelForm = { enabled: boolean; endpoint: string; account: string; password: string; template: string; testPhone: string };
-const forms = reactive<Record<Route, ChannelForm>>({
-  DOMESTIC: { enabled: false, endpoint: '', account: '', password: '', template: '', testPhone: '' },
-  INTERNATIONAL: { enabled: false, endpoint: '', account: '', password: '', template: '', testPhone: '' },
-});
-const dirty = reactive<Record<Route, boolean>>({ DOMESTIC: false, INTERNATIONAL: false });
-const smsAnyDirty = computed(() => dirty.DOMESTIC || dirty.INTERNATIONAL);
-const smsSaving = ref(false);
-const smsError = ref('');
-const smsSaved = ref('');
-const action = reactive({ loading: false, message: '' });
+function fillDevelopment(status: DevelopmentStatus) {
+  development.value = status;
+  devForm.enabled = status.enabled;
+  devForm.code = '';
+  devDirty.value = false;
+}
 
-const channel = computed(() => channels.value.find((item) => item.route === smsRoute.value) ?? null);
-const form = computed(() => forms[smsRoute.value]);
-
-function fillChannels(list: Channel[], only?: Route) {
-  channels.value = list;
-  for (const item of list) {
-    if (only && item.route !== only) continue;
-    Object.assign(forms[item.route], {
-      enabled: item.enabled,
-      endpoint: item.endpoint,
-      account: item.account,
-      password: '',
-      template: item.template,
-      testPhone: item.testPhone,
+async function saveDevelopment() {
+  if (!development.value || !devDirty.value || !devCodeValid.value) return;
+  const turningOn = devForm.enabled && !development.value.enabled;
+  if (turningOn) {
+    const ok = await ask({
+      title: '開啟開發模式登入',
+      text: '開啟後，所有號碼的新登入申請都不發簡訊，並可用指定碼登入。只應在開發或內部測試期間開啟，正式上線前必須關閉。',
+      confirm: '確定開啟',
+      danger: true,
     });
-    dirty[item.route] = false;
+    if (ok === null) return;
   }
-}
-
-function changeSms() {
-  dirty[smsRoute.value] = true;
-  smsSaved.value = '';
-}
-
-/** Connection state as Master Travel shows it: 未配置, 正常, 連線失敗 or 未檢查. */
-function stateOf(configured: boolean, lastStatus: string | null, lastMessage: string | null, lastAt: string | null, unchecked: string, missing: string) {
-  if (!configured) return { key: 'not_configured', label: '未配置', message: missing };
-  if (lastStatus === 'success') return { key: 'ok', label: '正常', message: `${lastMessage ?? ''}　${dateTime(lastAt)}` };
-  if (lastStatus === 'error') return { key: 'error', label: '連線失敗', message: `${lastMessage ?? ''}　${dateTime(lastAt)}` };
-  return { key: 'unknown', label: '未檢查', message: unchecked };
-}
-
-const status = computed(() => {
-  const item = channel.value;
-  if (!item) return { key: 'unknown', label: '未檢查', message: '載入中' };
-  return stateOf(
-    Boolean(item.endpoint && item.account && item.passwordConfigured),
-    item.lastTestStatus,
-    item.lastTestMessage,
-    item.lastTestedAt,
-    '按「檢查服務連線」查詢餘額，不會發出簡訊。',
-    '填寫帳號和密碼後保存。',
-  );
-});
-
-/** Whether a route's 253 account can send, as saved; one that cannot sends no sign-in codes. */
-function ready253(item: Channel) {
-  return Boolean(item.enabled && item.endpoint && item.account && item.passwordConfigured);
-}
-
-/** The route's 253 account as typed here; it is unused while the route sends through Spug. */
-const routeOnSpug = computed(() => channel.value?.provider === 'SPUG');
-const routeReady = computed(() => {
-  const item = channel.value;
-  if (!item) return true;
-  return Boolean(form.value.enabled && form.value.endpoint && form.value.account && item.passwordConfigured);
-});
-
-const routeMessages = computed(() => messages.value.filter((item) => item.route === smsRoute.value && item.provider === 'SMS253').slice(0, 10));
-const spugMessages = computed(() => messages.value.filter((item) => item.provider === 'SPUG').slice(0, 10));
-
-async function loadHistory() {
-  historyLoading.value = true;
+  devSaving.value = true;
   try {
-    [messages.value, waits.value] = await Promise.all([
-      api<Message[]>('GET', '/sms-messages'),
-      // The figures are extra: the records still show if they cannot be read.
-      api<{ days: number; routes: RouteWait[] }>('GET', '/sms-waits').catch(() => waits.value),
-    ]);
+    const body: { enabled?: boolean; code?: string } = {};
+    if (devForm.enabled !== development.value.enabled) body.enabled = devForm.enabled;
+    if (devForm.code) body.code = devForm.code;
+    fillDevelopment(await api<DevelopmentStatus>('POST', '/settings/phone-login-development', body));
+    notify('開發模式登入設定已儲存');
   } catch (e) {
-    smsError.value = (e as Error).message;
+    notify((e as Error).message, true);
   } finally {
-    historyLoading.value = false;
+    devSaving.value = false;
   }
 }
 
-async function saveSms() {
-  smsSaving.value = true;
-  smsError.value = '';
+async function loadAll() {
+  pageError.value = '';
   try {
-    for (const key of ['DOMESTIC', 'INTERNATIONAL'] as Route[]) {
-      if (!dirty[key]) continue;
-      fillChannels(await api<Channel[]>('PUT', `/sms-channels/${key}`, { ...forms[key] }), key);
-    }
-    smsSaved.value = `已保存 ${new Date().toLocaleTimeString('zh-HK', { hour12: false })}`;
-  } catch (e) {
-    smsError.value = (e as Error).message;
-  } finally {
-    smsSaving.value = false;
-  }
-}
-
-function checkConnection() {
-  const key = smsRoute.value;
-  return runAction(async () => {
-    const result = await api<{ message: string; channels: Channel[] }>('POST', `/sms-channels/${key}/test-connection`);
-    channels.value = result.channels;
-    return result.message;
-  });
-}
-
-function sendTest() {
-  const key = smsRoute.value;
-  if (dirty[key]) {
-    action.message = '請先保存簡訊設定，再發送測試簡訊';
-    return;
-  }
-  if (!confirm('會真的發出一則簡訊到測試號碼（會產生費用）。確定發送？')) return;
-  return runAction(async () => {
-    const result = await api<{ status: string; providerError: string | null }>('POST', `/sms-channels/${key}/test-send`, {});
-    await loadHistory();
-    return result.status === 'sent' ? '測試簡訊已送出，請檢查手機' : `發送失敗：${result.providerError ?? result.status}`;
-  });
-}
-
-async function runAction(task: () => Promise<string>) {
-  action.loading = true;
-  action.message = '';
-  try {
-    action.message = await task();
-  } catch (e) {
-    action.message = (e as Error).message;
-  } finally {
-    action.loading = false;
-  }
-}
-
-watch(smsRoute, () => (action.message = ''));
-
-// --------------------------------------------------------- Spug 推送助手
-
-const spug = ref<Spug | null>(null);
-const spugForm = reactive({ enabled: false, endpoint: '', templateCode: '', testPhone: '' });
-const spugDirty = ref(false);
-const spugSaving = ref(false);
-const spugError = ref('');
-const spugSaved = ref('');
-const spugAction = reactive({ loading: false, message: '' });
-
-function fillSpug(value: Spug) {
-  spug.value = value;
-  Object.assign(spugForm, { enabled: value.enabled, endpoint: value.endpoint, templateCode: '', testPhone: value.testPhone });
-  spugDirty.value = false;
-}
-
-/** Which number areas send through Spug: ticked here, saved as each route's provider. */
-const spugUse = reactive<Record<Route, boolean>>({ DOMESTIC: false, INTERNATIONAL: false });
-const ROUTES = Object.keys(ROUTE) as Route[];
-const savedOnSpug = (key: Route) => channels.value.find((item) => item.route === key)?.provider === 'SPUG';
-const routesDirty = computed(() => ROUTES.some((key) => spugUse[key] !== savedOnSpug(key)));
-
-function fillSpugUse() {
-  for (const key of ROUTES) spugUse[key] = savedOnSpug(key);
-}
-
-function changeSpugUse() {
-  spugSaved.value = '';
-}
-
-/** Ticked areas get no codes while Spug is off or not filled in, as this form stands. */
-const spugFormReady = computed(() =>
-  Boolean(spugForm.enabled && spugForm.endpoint.trim() && (spug.value?.templateConfigured || spugForm.templateCode.trim())),
-);
-const spugWarnings = computed(() => {
-  const list: string[] = [];
-  const ticked = ROUTES.filter((key) => spugUse[key]).map((key) => ROUTE[key].tab);
-  if (ticked.length && !spugFormReady.value) list.push(`Spug 推送助手尚未啟用或未填好設定，${ticked.join('、')}會收不到驗證碼。`);
-  for (const key of ROUTES) {
-    const item = channels.value.find((row) => row.route === key);
-    if (item && !spugUse[key] && savedOnSpug(key) && !ready253(item)) {
-      list.push(`${ROUTE[key].tab}取消勾選後改用自己的 253 帳號，但該帳號尚未啟用或未填好，會收不到驗證碼。`);
-    }
-  }
-  return list;
-});
-
-function changeSpug() {
-  spugDirty.value = true;
-  spugSaved.value = '';
-}
-
-const spugStatus = computed(() => {
-  const value = spug.value;
-  if (!value) return { key: 'unknown', label: '未檢查', message: '載入中' };
-  return stateOf(
-    Boolean(value.endpoint && value.templateConfigured),
-    value.lastTestStatus,
-    value.lastTestMessage,
-    value.lastTestedAt,
-    'Spug 沒有不發簡訊的連線檢查，請用「發送測試簡訊」確認。',
-    '貼上短信驗證碼範本的調用網址後保存。',
-  );
-});
-
-/** Sets one route's provider; only `provider` is sent, so its 253 account is left as saved. */
-async function saveProvider(key: Route, provider: Provider) {
-  channels.value = await api<Channel[]>('PUT', `/sms-channels/${key}`, { provider });
-}
-
-async function saveSpug() {
-  spugSaving.value = true;
-  spugError.value = '';
-  try {
-    // Areas leaving Spug go back to 253 first, and areas joining it switch after Spug is saved,
-    // so no area is left on a Spug that is being turned off.
-    const leaving = ROUTES.filter((key) => !spugUse[key] && savedOnSpug(key));
-    const joining = ROUTES.filter((key) => spugUse[key] && !savedOnSpug(key));
-    for (const key of leaving) await saveProvider(key, 'SMS253');
-    if (spugDirty.value) fillSpug(await api<Spug>('PUT', '/sms-spug', { ...spugForm }));
-    for (const key of joining) await saveProvider(key, 'SPUG');
-    fillSpugUse();
-    spugSaved.value = `已保存 ${new Date().toLocaleTimeString('zh-HK', { hour12: false })}`;
-  } catch (e) {
-    spugError.value = (e as Error).message;
-  } finally {
-    spugSaving.value = false;
-  }
-}
-
-async function sendSpugTest() {
-  if (spugDirty.value) {
-    spugAction.message = '請先保存 Spug 設定，再發送測試簡訊';
-    return;
-  }
-  if (!confirm('會真的經 Spug 發出一則簡訊到測試號碼（會產生費用）。確定發送？')) return;
-  spugAction.loading = true;
-  spugAction.message = '';
-  try {
-    const result = await api<{ status: string; providerError: string | null; providerCode: string | null; spug: Spug }>('POST', '/sms-spug/test-send', {});
-    fillSpug(result.spug);
-    await loadHistory();
-    spugAction.message = result.status === 'sent' ? '測試簡訊已送出，請檢查手機' : `發送失敗：${result.providerError ?? result.providerCode ?? result.status}`;
-  } catch (e) {
-    spugAction.message = (e as Error).message;
-  } finally {
-    spugAction.loading = false;
-  }
-}
-
-onMounted(async () => {
-  try {
-    const [status, reviewStatus, list, spugSetting] = await Promise.all([
+    const [devRes, reviewRes, chanRes, spugRes] = await Promise.all([
       api<DevelopmentStatus>('GET', '/settings/phone-login-development'),
       api<AppReviewStatus>('GET', '/settings/app-review-login'),
       api<Channel[]>('GET', '/sms-channels'),
       api<Spug>('GET', '/sms-spug'),
     ]);
-    fillDevelopment(status);
-    fillAppReview(reviewStatus);
-    fillChannels(list);
-    fillSpug(spugSetting);
-    fillSpugUse();
+    fillDevelopment(devRes);
+    fillAppReview(reviewRes);
+    fillChannels(chanRes);
+    fillSpug(spugRes);
     await loadHistory();
   } catch (e) {
     pageError.value = (e as Error).message;
   }
-});
+}
+
+onMounted(loadAll);
 </script>
 
 <template>
-  <section class="login-settings-admin">
+  <section class="mt-page">
     <div class="page-head">
       <div>
-        <h1>登入配置</h1>
-        <p class="page-head__desc">司機以手機號碼和簡訊驗證碼登入。這裡設定驗證碼怎樣發出，以及開發、測試和上架審核時使用的指定驗證碼。</p>
+        <h1>簡訊與登入</h1>
+        <p class="page-head__desc">排查司機收不到驗證碼的問題、設定國內／國際簡訊路由與供應商，以及管理審核與開發測試登入。</p>
       </div>
     </div>
 
-    <div class="login-settings-scope">
-      <span class="badge-internal">後端第三方接入配置</span>
-      <strong>手機號碼登入</strong>
-      <span>驗證碼依號碼自動分流：+86 走國內帳號，+852、+853 走國際帳號。開發模式登入開啟時不發簡訊。<template v-if="!can.superAdmin()">只有超級管理員可以修改。</template></span>
+    <div v-if="!can.superAdmin()" class="mt-banner is-warning">
+      <span>你目前為營運角色：可查看發送狀態、紀錄與目前設定，但修改通道金鑰與測試登入限<strong>超級管理員</strong>。</span>
     </div>
 
-    <div v-if="pageError" class="login-settings-page-error error-hint">{{ pageError }}</div>
-
-    <div class="login-settings-tabs" role="tablist" aria-label="登入配置分類">
-      <button type="button" role="tab" :aria-selected="tab === 'development'" :class="{ active: tab === 'development' }" @click="tab = 'development'">開發模式登入</button>
-      <button type="button" role="tab" :aria-selected="tab === 'review'" :class="{ active: tab === 'review' }" @click="tab = 'review'">商店審核測試號碼</button>
-      <button type="button" role="tab" :aria-selected="tab === 'sms'" :class="{ active: tab === 'sms' }" @click="tab = 'sms'">簡訊登入</button>
-      <button type="button" role="tab" :aria-selected="tab === 'spug'" :class="{ active: tab === 'spug' }" @click="tab = 'spug'">Spug 推送助手</button>
+    <div v-if="pageError" class="mt-banner is-danger">
+      <span>{{ pageError }}</span>
+      <button type="button" class="mt-action" @click="loadAll">重試</button>
     </div>
 
-    <!-- 開發模式登入 -->
-    <section v-show="tab === 'development'" class="phone-login-development-settings login-settings-card" aria-labelledby="development-title">
-      <div class="login-settings-card-header">
-        <div>
-          <h3 id="development-title">開發模式登入</h3>
-          <p>獨立控制手機號碼登入的開發驗證模式，不會修改簡訊設定。</p>
+    <div class="mt-tabs" role="tablist" aria-label="簡訊與登入分類">
+      <button
+        v-for="item in TABS"
+        :key="item.key"
+        type="button"
+        role="tab"
+        class="mt-tab"
+        :class="{ 'is-active': tab === item.key }"
+        :aria-selected="tab === item.key"
+        @click="tab = item.key"
+      >
+        {{ item.label }}
+        <span v-if="item.key === 'testing' && (development?.enabled || appReview?.enabled)" class="mt-tab-badge">!</span>
+      </button>
+    </div>
+
+    <!-- Tab 1: 發送狀態與合併紀錄（預設頁） -->
+    <template v-if="tab === 'history'">
+      <div class="login-health-grid">
+        <article v-for="key in ROUTES" :key="key" class="mt-card">
+          <div class="mt-card-head">
+            <div>
+              <h3>{{ ROUTE[key].tab }}（{{ ROUTE[key].numbers }}）</h3>
+              <p>目前通道：<strong>{{ routeHealth(key).providerLabel }}</strong></p>
+            </div>
+            <span class="mt-status" :class="routeHealth(key).ok ? 'completed' : 'danger'">{{ routeHealth(key).label }}</span>
+          </div>
+          <small class="mt-muted">{{ routeHealth(key).detail }}</small>
+        </article>
+        <article class="mt-card">
+          <div class="mt-card-head">
+            <div>
+              <h3>特殊登入模式</h3>
+              <p>
+                開發模式：<strong>{{ development?.enabled ? '開啟中' : '關閉' }}</strong><br />
+                審核測試號：<strong>{{ appReview?.enabled ? `開啟（${appReview.countryCode} ${appReview.phone}）` : '關閉' }}</strong>
+              </p>
+            </div>
+            <button type="button" class="mt-action" @click="tab = 'testing'">查看</button>
+          </div>
+          <RouterLink to="/settings/security?tab=limits" class="hint">調整驗證碼頻率上限 →</RouterLink>
+        </article>
+      </div>
+
+      <div v-if="waits" class="mt-card">
+        <OtpWaitTable :days="waits.days" :routes="waits.routes" />
+      </div>
+
+      <div class="mt-panel">
+        <div class="mt-toolbar">
+          <div class="mt-filters" style="width: 100%">
+            <label class="mt-search">
+              <span aria-hidden="true">⌕</span>
+              <input v-model="msgFilter.q" type="search" placeholder="搜尋手機號碼" aria-label="搜尋手機號碼" />
+            </label>
+            <AdminSelect v-model="msgFilter.route" :options="MSG_ROUTE_OPTIONS" aria-label="篩選號碼區" />
+            <AdminSelect v-model="msgFilter.provider" :options="MSG_PROVIDER_OPTIONS" aria-label="篩選供應商" />
+            <AdminSelect v-model="msgFilter.status" :options="MSG_STATUS_OPTIONS" aria-label="篩選狀態" />
+            <button v-if="msgFiltered" type="button" class="mt-clear" @click="clearMsgFilters">清除篩選</button>
+            <button type="button" class="button secondary" :disabled="historyLoading" @click="loadHistory">
+              {{ historyLoading ? '載入中…' : '重新整理' }}
+            </button>
+          </div>
+          <span v-if="messages.length" class="mt-muted mt-nowrap">
+            {{ msgFiltered ? `符合 ${filteredMessages.length} / ` : '' }}共 {{ messages.length }} 筆
+          </span>
         </div>
-        <span class="login-method-count">手機號碼</span>
+        <div class="mt-table-wrap">
+          <table class="mt-table">
+            <thead>
+              <tr>
+                <th>時間</th>
+                <th>手機號</th>
+                <th>號碼區</th>
+                <th>供應商</th>
+                <th>用途</th>
+                <th>狀態</th>
+                <th>服務商訊息</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="item in filteredMessages" :key="item.id">
+                <td class="mt-nowrap">{{ dateTime(item.createdAt) }}</td>
+                <td class="mt-nowrap">{{ item.countryCode }} {{ item.phone }}</td>
+                <td class="mt-nowrap">{{ ROUTE[item.route].tab }}</td>
+                <td class="mt-nowrap">{{ item.provider === 'SPUG' ? 'Spug' : '253' }}</td>
+                <td class="mt-nowrap">{{ item.purpose === 'OTP' ? '登入驗證碼' : '測試' }}</td>
+                <td>
+                  <span class="mt-status" :class="item.status === 'sent' ? 'completed' : 'danger'">
+                    {{ SENT_STATUS[item.status] ?? item.status }}
+                  </span>
+                </td>
+                <td>{{ [item.providerCode, item.providerError].filter(Boolean).join(' ') || '—' }}</td>
+              </tr>
+              <tr v-if="!filteredMessages.length">
+                <td colspan="7" class="mt-empty"><strong>沒有符合的發送紀錄</strong></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
       </div>
-      <p v-if="!development && !pageError" class="phone-login-development-feedback">載入中</p>
-      <template v-if="development">
-        <div class="phone-login-development-grid">
-          <label class="phone-login-development-toggle">
-            <span>
-              <strong>司機登入</strong>
-              <small>開啟後，新的驗證碼申請不發簡訊，改為接受下面的指定驗證碼</small>
-              <em :class="development.enabled ? 'is-enabled' : 'is-disabled'">{{ development.enabled ? '目前：開啟' : '目前：關閉' }}</em>
+    </template>
+
+    <!-- Tab 2: 通道與路由設定 -->
+    <template v-else-if="tab === 'channels'">
+      <section class="mt-card">
+        <div class="mt-card-head">
+          <div>
+            <h2>號碼區發送路由</h2>
+            <p>統一決定國內與國際號碼各自使用哪個簡訊服務商。</p>
+          </div>
+        </div>
+        <div class="mt-grid-2">
+          <div v-for="key in ROUTES" :key="key" class="login-route-box">
+            <strong>{{ ROUTE[key].tab }}（{{ ROUTE[key].numbers }}）</strong>
+            <div class="mt-route-options">
+              <label class="mt-route-option" :class="{ 'is-active': routeChoice[key] === 'SMS253' }">
+                <input v-model="routeChoice[key]" type="radio" :value="'SMS253'" :disabled="!can.superAdmin()" />
+                <span>253 雲通訊</span>
+              </label>
+              <label class="mt-route-option" :class="{ 'is-active': routeChoice[key] === 'SPUG' }">
+                <input v-model="routeChoice[key]" type="radio" :value="'SPUG'" :disabled="!can.superAdmin()" />
+                <span>Spug 推送助手</span>
+              </label>
+            </div>
+          </div>
+        </div>
+        <div v-for="warning in routingWarnings" :key="warning" class="mt-banner is-warning">{{ warning }}</div>
+        <div v-if="can.superAdmin()" class="mt-save-bar">
+          <span v-if="routingDirty" class="mt-save-bar__dirty">路由有未儲存的修改</span>
+          <span v-else class="mt-save-bar__meta">切換服務商不會清空任何帳號設定</span>
+          <div class="mt-save-bar__actions">
+            <button type="button" class="button" :disabled="routingSaving || !routingDirty" @click="saveRouting">
+              {{ routingSaving ? '儲存中…' : '儲存路由' }}
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <section class="mt-card">
+        <div class="mt-card-head">
+          <h2>供應商帳號設定</h2>
+          <div class="mt-chips">
+            <button type="button" class="mt-chip" :class="{ 'is-active': configTarget === 'DOMESTIC' }" @click="configTarget = 'DOMESTIC'">253 國內</button>
+            <button type="button" class="mt-chip" :class="{ 'is-active': configTarget === 'INTERNATIONAL' }" @click="configTarget = 'INTERNATIONAL'">253 國際</button>
+            <button type="button" class="mt-chip" :class="{ 'is-active': configTarget === 'SPUG' }" @click="configTarget = 'SPUG'">Spug 推送助手</button>
+          </div>
+        </div>
+
+        <template v-if="configTarget !== 'SPUG' && currentSmsChannel">
+          <fieldset :disabled="!can.superAdmin() || smsSaving" class="login-fieldset">
+            <label class="row">
+              <input v-model="smsForms[configTarget].enabled" type="checkbox" @change="smsDirty[configTarget] = true" />
+              <span>啟用 {{ ROUTE[configTarget].tab }} 的 253 帳號</span>
+            </label>
+            <label class="field">
+              API Host（接口網址）
+              <input v-model="smsForms[configTarget].endpoint" class="input" placeholder="https://" @input="smsDirty[configTarget] = true" />
+            </label>
+            <div class="mt-grid-2">
+              <label class="field">
+                API Account（帳號）
+                <input v-model="smsForms[configTarget].account" class="input" autocomplete="off" @input="smsDirty[configTarget] = true" />
+              </label>
+              <label class="field">
+                API Password（密碼）
+                <input
+                  v-model="smsForms[configTarget].password"
+                  class="input"
+                  type="password"
+                  autocomplete="new-password"
+                  :placeholder="currentSmsChannel.passwordConfigured ? '已加密儲存；留空不變' : '必填'"
+                  @input="smsDirty[configTarget] = true"
+                />
+              </label>
+            </div>
+            <label class="field">
+              簡訊範本（必須包含 {code}）
+              <textarea v-model="smsForms[configTarget].template" class="input" rows="3" maxlength="300" @input="smsDirty[configTarget] = true" />
+            </label>
+            <label class="field">
+              測試手機號碼（含國碼，純數字）
+              <input v-model="smsForms[configTarget].testPhone" class="input" inputmode="numeric" placeholder="例如 8613800138000" @input="smsDirty[configTarget] = true" />
+            </label>
+          </fieldset>
+          <div class="mt-save-bar">
+            <span v-if="smsDirty[configTarget]" class="mt-save-bar__dirty">有未儲存的修改</span>
+            <span v-else class="mt-save-bar__meta">
+              最後修改：{{ dateTime(currentSmsChannel.updatedAt) }} {{ currentSmsChannel.updatedBy ?? '' }}
+              · 最後檢查：{{ currentSmsChannel.lastTestMessage ?? '尚未檢查' }}
             </span>
-            <input v-model="devForm.enabled" type="checkbox" :disabled="!can.superAdmin() || devSaving" @change="changeDevelopment" />
+            <div v-if="can.superAdmin()" class="mt-save-bar__actions">
+              <button type="button" class="button secondary" :disabled="smsTesting" @click="check253(configTarget)">檢查連線</button>
+              <button type="button" class="button secondary" :disabled="smsTesting" @click="sendTest253(configTarget)">發送測試簡訊</button>
+              <button type="button" class="button" :disabled="smsSaving || !smsDirty[configTarget]" @click="saveSmsRoute(configTarget)">
+                {{ smsSaving ? '儲存中…' : '儲存設定' }}
+              </button>
+            </div>
+          </div>
+        </template>
+
+        <template v-else-if="configTarget === 'SPUG' && spug">
+          <fieldset :disabled="!can.superAdmin() || spugSaving" class="login-fieldset">
+            <label class="row">
+              <input v-model="spugForm.enabled" type="checkbox" @change="spugDirty = true" />
+              <span>啟用 Spug 推送助手</span>
+            </label>
+            <label class="field">
+              接口網址
+              <input v-model="spugForm.endpoint" class="input" placeholder="https://push.spug.cc" @input="spugDirty = true" />
+            </label>
+            <div class="mt-grid-2">
+              <label class="field">
+                範本網址或編碼
+                <input
+                  v-model="spugForm.templateCode"
+                  class="input"
+                  type="password"
+                  autocomplete="new-password"
+                  :placeholder="spug.templateConfigured ? '已加密儲存；留空不變' : '貼上 /sms/… 調用網址'"
+                  @input="spugDirty = true"
+                />
+              </label>
+              <label class="field">
+                測試手機號碼（含國碼，純數字）
+                <input v-model="spugForm.testPhone" class="input" inputmode="numeric" placeholder="例如 8613800138000" @input="spugDirty = true" />
+              </label>
+            </div>
+          </fieldset>
+          <div class="mt-save-bar">
+            <span v-if="spugDirty" class="mt-save-bar__dirty">有未儲存的修改</span>
+            <span v-else class="mt-save-bar__meta">
+              最後修改：{{ dateTime(spug.updatedAt) }} {{ spug.updatedBy ?? '' }}
+              · 最後測試：{{ spug.lastTestMessage ?? '尚未測試' }}
+            </span>
+            <div v-if="can.superAdmin()" class="mt-save-bar__actions">
+              <button type="button" class="button secondary" :disabled="spugTesting" @click="sendTestSpug">發送測試簡訊</button>
+              <button type="button" class="button" :disabled="spugSaving || !spugDirty" @click="saveSpug">
+                {{ spugSaving ? '儲存中…' : '儲存 Spug 設定' }}
+              </button>
+            </div>
+          </div>
+        </template>
+      </section>
+    </template>
+
+    <!-- Tab 3: 審核與開發測試（高危隔離） -->
+    <template v-else-if="tab === 'testing'">
+      <section v-if="appReview" class="mt-card">
+        <div class="mt-card-head">
+          <div>
+            <h2>商店審核測試號碼</h2>
+            <p>專供 Apple App Store 與 Google Play 提審員登入。開啟時<strong>只有這 1 個號碼</strong>不發簡訊，其他真實司機不受影響。</p>
+          </div>
+          <span class="mt-status" :class="appReview.enabled ? 'warning' : ''">{{ appReview.enabled ? '開啟中' : '已關閉' }}</span>
+        </div>
+        <fieldset :disabled="!can.superAdmin() || reviewSaving" class="login-fieldset">
+          <label class="row">
+            <input v-model="reviewForm.enabled" type="checkbox" @change="reviewDirty = true" />
+            <span>啟用審核測試號碼</span>
           </label>
-          <label class="phone-login-development-code">
-            <span>指定驗證碼</span>
+          <div class="mt-grid-2">
+            <label class="field">
+              審核測試手機號碼
+              <div class="row" style="flex-wrap: nowrap; gap: 8px">
+                <AdminSelect
+                  v-model="reviewForm.countryCode"
+                  :options="COUNTRY_CODE_OPTIONS"
+                  aria-label="區碼"
+                  :disabled="!can.superAdmin() || reviewSaving"
+                  style="width: 118px; flex-shrink: 0"
+                  @change="reviewDirty = true"
+                />
+                <input v-model="reviewForm.phone" class="input" type="tel" inputmode="numeric" style="flex: 1" @input="reviewDirty = true" />
+              </div>
+            </label>
+            <label class="field">
+              審核指定驗證碼（6 位數字）
+              <input
+                v-model="reviewForm.code"
+                class="input"
+                type="password"
+                inputmode="numeric"
+                maxlength="6"
+                autocomplete="off"
+                placeholder="留空表示不變"
+                @input="reviewDirty = true"
+              />
+            </label>
+          </div>
+        </fieldset>
+        <div class="mt-save-bar">
+          <span v-if="!reviewCodeValid" class="mt-save-bar__dirty">指定驗證碼要是 6 位數字</span>
+          <span v-else-if="reviewDirty" class="mt-save-bar__dirty">有未儲存的修改</span>
+          <span v-else class="mt-save-bar__meta">最後修改：{{ dateTime(appReview.updatedAt) }} {{ appReview.updatedBy ?? '' }}</span>
+          <div v-if="can.superAdmin()" class="mt-save-bar__actions">
+            <button type="button" class="button" :disabled="reviewSaving || !reviewDirty || !reviewCodeValid" @click="saveAppReview">
+              {{ reviewSaving ? '儲存中…' : '儲存審核號碼' }}
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <section v-if="development" class="mt-danger-zone">
+        <div class="mt-card-head">
+          <div>
+            <h4>開發模式登入（高風險）</h4>
+            <p>開啟後，<strong>所有號碼</strong>的新驗證碼申請都不發簡訊，改為接受指定驗證碼。僅限本機開發或內部測試使用。</p>
+          </div>
+          <span class="mt-status" :class="development.enabled ? 'danger' : ''">{{ development.enabled ? '開啟中' : '已關閉' }}</span>
+        </div>
+        <fieldset :disabled="!can.superAdmin() || devSaving" class="login-fieldset">
+          <label class="row">
+            <input v-model="devForm.enabled" type="checkbox" @change="devDirty = true" />
+            <span>開啟全站開發模式登入</span>
+          </label>
+          <label class="field" style="max-width: 360px">
+            指定驗證碼（只存雜湊，永不回傳）
             <input
               v-model="devForm.code"
+              class="input"
               type="password"
               inputmode="numeric"
               maxlength="6"
               autocomplete="off"
-              placeholder="輸入新的 6 位驗證碼；留空表示不變"
-              :disabled="!can.superAdmin() || devSaving"
-              @input="changeDevelopment"
+              placeholder="輸入新的 6 位數字；留空不變"
+              @input="devDirty = true"
             />
           </label>
-        </div>
-        <ul class="phone-login-development-rules">
-          <li>開關在司機申請驗證碼的當下判斷；切換或更換指定碼，不影響已經發出的驗證碼。</li>
-          <li>指定碼只以雜湊儲存，後台與 API 都不會顯示；首次預設為 000000，開啟前請先更換。</li>
-          <li>申請頻率（「防濫用設定」）、10 分鐘有效期、5 次錯誤上限在開發模式下照常。</li>
-        </ul>
-        <div class="phone-login-development-actions">
-          <p v-if="devError" class="phone-login-development-feedback error">{{ devError }}</p>
-          <p v-else-if="!codeValid" class="phone-login-development-feedback error">指定驗證碼要是 6 位數字</p>
-          <p v-else-if="devSaved" class="phone-login-development-feedback success">{{ devSaved }}</p>
-          <p v-else-if="devDirty" class="phone-login-development-feedback">有未保存的修改</p>
-          <p v-else class="phone-login-development-feedback">最後修改：{{ dateTime(development.updatedAt) }}　{{ development.updatedBy ?? '' }}</p>
-          <button type="button" class="login-method-save" :disabled="!can.superAdmin() || !devDirty || devSaving || !codeValid" @click="saveDevelopment">
-            {{ devSaving ? '保存中' : '保存開發模式設定' }}
-          </button>
-        </div>
-      </template>
-    </section>
-
-    <!-- 商店審核測試號碼: isolated single-number bypass for Apple App Store / Google Play review -->
-    <section v-show="tab === 'review'" class="phone-login-development-settings login-settings-card" aria-labelledby="review-title">
-      <div class="login-settings-card-header">
-        <div>
-          <h3 id="review-title">商店審核測試號碼</h3>
-          <p>專供 Apple App Store 與 Google Play 提審員登入測試。開啟時<strong>只有這 1 個號碼</strong>不發簡訊並接受指定驗證碼，其他所有真實司機照常收發簡訊。</p>
-        </div>
-        <span class="login-method-count">單一號碼</span>
-      </div>
-      <p v-if="!appReview && !pageError" class="phone-login-development-feedback">載入中</p>
-      <template v-if="appReview">
-        <div class="phone-login-development-grid">
-          <label class="phone-login-development-toggle">
-            <span>
-              <strong>啟用審核測試號碼</strong>
-              <small>審核通過後可隨時關閉；完全獨立於「開發模式登入」</small>
-              <em :class="appReview.enabled ? 'is-enabled' : 'is-disabled'">{{ appReview.enabled ? '目前：開啟' : '目前：關閉' }}</em>
-            </span>
-            <input v-model="reviewForm.enabled" type="checkbox" :disabled="!can.superAdmin() || reviewSaving" @change="changeAppReview" />
-          </label>
-          <label class="phone-login-development-code">
-            <span>審核測試手機號碼</span>
-            <div style="display: flex; gap: 8px">
-              <select v-model="reviewForm.countryCode" :disabled="!can.superAdmin() || reviewSaving" style="width: 110px" @change="changeAppReview">
-                <option value="+86">+86 內地</option>
-                <option value="+852">+852 香港</option>
-                <option value="+853">+853 澳門</option>
-              </select>
-              <input
-                v-model="reviewForm.phone"
-                type="tel"
-                inputmode="numeric"
-                autocomplete="off"
-                placeholder="輸入單一審核測試號碼"
-                :disabled="!can.superAdmin() || reviewSaving"
-                style="flex: 1"
-                @input="changeAppReview"
-              />
-            </div>
-          </label>
-          <label class="phone-login-development-code">
-            <span>審核指定驗證碼</span>
-            <input
-              v-model="reviewForm.code"
-              type="password"
-              inputmode="numeric"
-              maxlength="6"
-              autocomplete="off"
-              placeholder="輸入新的 6 位驗證碼；留空表示不變"
-              :disabled="!can.superAdmin() || reviewSaving"
-              @input="changeAppReview"
-            />
-          </label>
-        </div>
-        <ul class="phone-login-development-rules">
-          <li>若港澳簡訊尚未開通，登入頁會鎖定未開通地區，請填寫已開通地區的號碼（如 +86 測試號碼，不需實體 SIM 卡）。</li>
-          <li>指定碼只存雜湊且永不回傳；申請頻率、10 分鐘有效期與 5 次錯誤上限照常生效。</li>
-        </ul>
-        <div class="phone-login-development-actions">
-          <p v-if="reviewError" class="phone-login-development-feedback error">{{ reviewError }}</p>
-          <p v-else-if="!reviewCodeValid" class="phone-login-development-feedback error">指定驗證碼要是 6 位數字</p>
-          <p v-else-if="reviewSaved" class="phone-login-development-feedback success">{{ reviewSaved }}</p>
-          <p v-else-if="reviewDirty" class="phone-login-development-feedback">有未保存的修改</p>
-          <p v-else class="phone-login-development-feedback">最後修改：{{ dateTime(appReview.updatedAt) }}　{{ appReview.updatedBy ?? '' }}</p>
-          <button type="button" class="login-method-save" :disabled="!can.superAdmin() || !reviewDirty || reviewSaving || !reviewCodeValid" @click="saveAppReview">
-            {{ reviewSaving ? '保存中' : '保存審核測試號碼' }}
-          </button>
-        </div>
-      </template>
-    </section>
-
-    <!-- 簡訊登入: the 253 accounts, and which provider each number area sends with -->
-    <div v-show="tab === 'sms'" class="login-settings-card sms-settings-card">
-      <div class="login-settings-card-header">
-        <div>
-          <h3>簡訊登入</h3>
-          <p>國內、國際各有自己的 253 雲通訊帳號，以我們報備的簽名和範本發送。密碼加密儲存，後台不會顯示。</p>
-        </div>
-        <div v-if="channel" class="login-settings-card-meta">
-          <span class="badge-internal">253 {{ smsRoute === 'DOMESTIC' ? 'Domestic' : 'International' }}</span>
-          <label class="switch" :title="form.enabled ? '253 帳號已啟用' : '253 帳號未啟用'">
-            <input v-model="form.enabled" type="checkbox" :disabled="!can.superAdmin()" @change="changeSms" />
-            <span class="slider"></span>
-          </label>
-        </div>
-      </div>
-
-      <div class="platform-tabs sms-platform-tabs" role="tablist" aria-label="簡訊帳號">
-        <button v-for="(item, key) in ROUTE" :key="key" type="button" :class="{ active: smsRoute === key }" @click="smsRoute = key">
-          {{ item.tab }}<span v-if="dirty[key]" class="platform-tab-dirty">未保存</span>
-        </button>
-      </div>
-
-      <p v-if="channel && routeOnSpug" class="sms-route-note">{{ ROUTE[smsRoute].tab }}目前不經 253 發送，這裡的帳號暫不使用。</p>
-      <p v-else-if="channel && !routeReady" class="sms-route-note sms-sender-warning">這個號碼區的 253 帳號尚未啟用或未填好，{{ ROUTE[smsRoute].numbers }}目前收不到驗證碼。</p>
-
-      <OtpWaitTable v-if="waits" :days="waits.days" :routes="waits.routes" />
-
-      <div class="sms-history">
-        <div class="sms-history-header">
-          <h4>最近發送紀錄（{{ ROUTE[smsRoute].tab }}・253）</h4>
-          <button type="button" :disabled="historyLoading" @click="loadHistory">{{ historyLoading ? '載入中' : '重新整理紀錄' }}</button>
-        </div>
-        <div class="history-table">
-          <table>
-            <thead>
-              <tr><th>發送時間</th><th>手機號</th><th>用途</th><th>狀態</th><th>服務商訊息</th></tr>
-            </thead>
-            <tbody>
-              <tr v-if="!routeMessages.length"><td colspan="5">尚無發送紀錄</td></tr>
-              <tr v-for="item in routeMessages" :key="item.id">
-                <td>{{ dateTime(item.createdAt) }}</td>
-                <td>{{ item.countryCode }} {{ item.phone }}</td>
-                <td>{{ item.purpose === 'OTP' ? '登入驗證碼' : '測試' }}</td>
-                <td>{{ SENT_STATUS[item.status] ?? item.status }}</td>
-                <td>{{ [item.providerCode, item.providerError].filter(Boolean).join(' ') || '—' }}</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-        <p class="wechat-secret-help">只記錄結果，不保存含驗證碼的簡訊內容。</p>
-      </div>
-
-      <div v-if="channel" class="sms-platform-panel">
-        <div class="sms-status-panel" :class="'status-' + status.key">
-          <div class="wechat-status-indicator"><span class="status-dot"></span><strong>{{ status.label }}</strong></div>
-          <span>{{ status.message }}</span>
-          <button type="button" class="secondary status-check-button" :disabled="action.loading || !can.superAdmin()" @click="checkConnection">
-            {{ action.loading ? '檢查中' : '檢查服務連線' }}
-          </button>
-        </div>
-
-        <div class="login-settings-form-grid sms-settings-grid">
-          <label class="col-span-2">
-            <span>API Host（接口網址）</span>
-            <input v-model="form.endpoint" placeholder="https://" :disabled="!can.superAdmin()" @input="changeSms" />
-          </label>
-          <label>
-            <span>API Account（帳號）</span>
-            <input v-model="form.account" autocomplete="off" :disabled="!can.superAdmin()" @input="changeSms" />
-          </label>
-          <label>
-            <span>API Password（密碼）</span>
-            <input
-              v-model="form.password"
-              type="password"
-              autocomplete="new-password"
-              :placeholder="channel.passwordConfigured ? '已配置則留空' : '必填'"
-              :disabled="!can.superAdmin()"
-              @input="changeSms"
-            />
-          </label>
-          <label class="col-span-2">
-            <span>簡訊範本</span>
-            <textarea v-model="form.template" rows="3" maxlength="300" placeholder="必須包含 {code}" :disabled="!can.superAdmin()" @input="changeSms"></textarea>
-          </label>
-          <label>
-            <span>測試手機號碼</span>
-            <input v-model="form.testPhone" inputmode="numeric" placeholder="含國碼，只填數字，例如 85291234567" :disabled="!can.superAdmin()" @input="changeSms" />
-          </label>
-          <div class="sms-actions">
-            <button type="button" :disabled="!can.superAdmin() || action.loading" @click="sendTest">用 253 發送測試簡訊</button>
-            <span v-if="action.message">{{ action.message }}</span>
-            <span v-else>最後修改：{{ dateTime(channel.updatedAt) }}　{{ channel.updatedBy ?? '' }}</span>
+        </fieldset>
+        <div class="mt-save-bar">
+          <span v-if="!devCodeValid" class="mt-save-bar__dirty">指定驗證碼要是 6 位數字</span>
+          <span v-else-if="devDirty" class="mt-save-bar__dirty">有未儲存的修改</span>
+          <span v-else class="mt-save-bar__meta">最後修改：{{ dateTime(development.updatedAt) }} {{ development.updatedBy ?? '' }}</span>
+          <div v-if="can.superAdmin()" class="mt-save-bar__actions">
+            <button type="button" class="button danger" :disabled="devSaving || !devDirty || !devCodeValid" @click="saveDevelopment">
+              {{ devSaving ? '儲存中…' : '儲存開發模式設定' }}
+            </button>
           </div>
         </div>
-      </div>
-    </div>
-
-    <div v-show="tab === 'sms'" class="login-settings-save-bar">
-      <span v-if="smsError" class="error-hint">{{ smsError }}</span>
-      <span v-else-if="smsSaved" class="success-hint">{{ smsSaved }}</span>
-      <span v-else-if="smsAnyDirty" class="login-settings-note">有未保存的修改</span>
-      <span v-else class="login-settings-note">簡訊設定已保存並由後端安全管理</span>
-      <button type="button" class="primary" :disabled="!can.superAdmin() || smsSaving || !smsAnyDirty" @click="saveSms">{{ smsSaving ? '保存中' : '保存簡訊設定' }}</button>
-    </div>
-
-    <!-- Spug 推送助手: one setting for both number areas, kept apart from the 253 accounts -->
-    <div v-show="tab === 'spug'" class="login-settings-card sms-settings-card">
-      <div class="login-settings-card-header">
-        <div>
-          <h3>Spug 推送助手</h3>
-          <p>用 Spug 自己已報備的簽名和官方驗證碼範本代發，不用報備我們的公司；簡訊文字不能自訂。國內、國際共用這一份設定；勾選的號碼區經這裡發送，沒勾選的用「簡訊登入」分頁裡各自的 253 帳號。</p>
-        </div>
-        <div v-if="spug" class="login-settings-card-meta">
-          <span class="badge-internal">Spug Push</span>
-          <label class="switch" :title="spugForm.enabled ? '已啟用' : '未啟用'">
-            <input v-model="spugForm.enabled" type="checkbox" :disabled="!can.superAdmin()" @change="changeSpug" />
-            <span class="slider"></span>
-          </label>
-        </div>
-      </div>
-
-      <div v-if="spug" class="sms-sender">
-        <div class="sms-sender-heading">
-          <strong>用 Spug 發送的號碼區</strong>
-          <small>改了勾選後按「保存 Spug 設定」才生效；取消勾選不會清空任何設定</small>
-        </div>
-        <div class="spug-route-options">
-          <label v-for="key in ROUTES" :key="key" :class="{ active: spugUse[key] }">
-            <input v-model="spugUse[key]" type="checkbox" :disabled="!can.superAdmin()" @change="changeSpugUse" />
-            <span>
-              <strong>{{ ROUTE[key].tab }}</strong>
-              <small>{{ ROUTE[key].numbers }}</small>
-            </span>
-          </label>
-        </div>
-        <p v-for="message in spugWarnings" :key="message" class="sms-sender-warning">{{ message }}</p>
-      </div>
-
-      <OtpWaitTable v-if="waits" :days="waits.days" :routes="waits.routes" />
-
-      <div class="sms-history">
-        <div class="sms-history-header">
-          <h4>最近發送紀錄（Spug）</h4>
-          <button type="button" :disabled="historyLoading" @click="loadHistory">{{ historyLoading ? '載入中' : '重新整理紀錄' }}</button>
-        </div>
-        <div class="history-table">
-          <table>
-            <thead>
-              <tr><th>發送時間</th><th>手機號</th><th>號碼區</th><th>用途</th><th>狀態</th><th>服務商訊息</th></tr>
-            </thead>
-            <tbody>
-              <tr v-if="!spugMessages.length"><td colspan="6">尚無發送紀錄</td></tr>
-              <tr v-for="item in spugMessages" :key="item.id">
-                <td>{{ dateTime(item.createdAt) }}</td>
-                <td>{{ item.countryCode }} {{ item.phone }}</td>
-                <td>{{ ROUTE[item.route].tab }}</td>
-                <td>{{ item.purpose === 'OTP' ? '登入驗證碼' : '測試' }}</td>
-                <td>{{ SENT_STATUS[item.status] ?? item.status }}</td>
-                <td>{{ [item.providerCode, item.providerError].filter(Boolean).join(' ') || '—' }}</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      <div v-if="spug" class="sms-platform-panel">
-        <div class="sms-status-panel" :class="'status-' + spugStatus.key">
-          <div class="wechat-status-indicator"><span class="status-dot"></span><strong>{{ spugStatus.label }}</strong></div>
-          <span>{{ spugStatus.message }}</span>
-        </div>
-
-        <div class="login-settings-form-grid sms-settings-grid">
-          <label class="col-span-2">
-            <span>接口網址</span>
-            <input v-model="spugForm.endpoint" placeholder="https://push.spug.cc" :disabled="!can.superAdmin()" @input="changeSpug" />
-          </label>
-          <label>
-            <span>範本網址或編碼</span>
-            <input
-              v-model="spugForm.templateCode"
-              type="password"
-              autocomplete="new-password"
-              :placeholder="spug.templateConfigured ? '已配置則留空' : '貼上短信驗證碼範本的調用網址'"
-              :disabled="!can.superAdmin()"
-              @input="changeSpug"
-            />
-            <small class="wechat-secret-help">在 push.spug.cc 控制台的「短信驗證碼」選一個官方範本，把範本詳情裡的調用網址（https://push.spug.cc/sms/…）貼到這裡；只保存其中的編碼，加密儲存。</small>
-          </label>
-          <label>
-            <span>測試手機號碼</span>
-            <input v-model="spugForm.testPhone" inputmode="numeric" placeholder="含國碼，只填數字，例如 8613800138000" :disabled="!can.superAdmin()" @input="changeSpug" />
-          </label>
-          <div class="sms-actions">
-            <button type="button" :disabled="!can.superAdmin() || spugAction.loading" @click="sendSpugTest">用 Spug 發送測試簡訊</button>
-            <span v-if="spugAction.message">{{ spugAction.message }}</span>
-            <span v-else>最後修改：{{ dateTime(spug.updatedAt) }}　{{ spug.updatedBy ?? '' }}</span>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <div v-show="tab === 'spug'" class="login-settings-save-bar">
-      <span v-if="spugError" class="error-hint">{{ spugError }}</span>
-      <span v-else-if="spugSaved" class="success-hint">{{ spugSaved }}</span>
-      <span v-else-if="spugDirty || routesDirty" class="login-settings-note">有未保存的修改</span>
-      <span v-else class="login-settings-note">Spug 設定已保存並由後端安全管理</span>
-      <button type="button" class="primary" :disabled="!can.superAdmin() || spugSaving || !(spugDirty || routesDirty)" @click="saveSpug">{{ spugSaving ? '保存中' : '保存 Spug 設定' }}</button>
-    </div>
+      </section>
+    </template>
   </section>
 </template>
 
-<style src="../styles/login-settings.css"></style>
+<style scoped>
+.login-health-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 16px;
+}
+
+.login-route-box {
+  padding: 14px 16px;
+  border: 1px solid #e1e8f2;
+  border-radius: 12px;
+  background: #f8fafd;
+}
+
+.login-fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 14px;
+}
+</style>

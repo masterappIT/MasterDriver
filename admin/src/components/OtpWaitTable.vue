@@ -1,10 +1,4 @@
 <script setup lang="ts">
-/**
- * 驗證碼等待時間: how long drivers waited from asking for an SMS code to signing in, per number
- * area, over the last week. Includes typing the code, so it is an upper bound on how long the
- * SMS took. Styled by the page's login-settings.css.
- */
-
 export interface RouteWait {
   route: 'DOMESTIC' | 'INTERNATIONAL';
   attempts: number;
@@ -29,30 +23,63 @@ function duration(seconds: number | null) {
 </script>
 
 <template>
-  <div class="sms-history">
-    <div class="sms-history-header">
-      <h4>驗證碼等待時間（最近 {{ days }} 天）</h4>
+  <div class="otp-wait">
+    <div class="mt-card-head">
+      <div>
+        <h3>驗證碼等待時間（最近 {{ days }} 天）</h3>
+        <p>從司機首次申請驗證碼算至登入成功，含輸入時間，可作為簡訊到達速度上限參考。</p>
+      </div>
     </div>
-    <div class="history-table">
-      <table>
+    <div class="mt-table-wrap otp-wait__wrap">
+      <table class="mt-table otp-wait__table">
         <thead>
-          <tr><th>號碼區</th><th>申請登入</th><th>已登入</th><th>申請後沒登入</th><th>一般等待（中位數）</th><th>最慢一成</th><th>最慢</th></tr>
+          <tr>
+            <th>號碼區</th>
+            <th class="num">申請登入</th>
+            <th class="num">已登入</th>
+            <th class="num">申請後沒登入</th>
+            <th class="num">中位數</th>
+            <th class="num">最慢一成</th>
+            <th class="num">最慢</th>
+          </tr>
         </thead>
         <tbody>
           <tr v-for="item in routes" :key="item.route">
-            <td>{{ AREA[item.route] }}</td>
-            <td>{{ item.attempts }}</td>
-            <td>{{ item.signedIn }}</td>
-            <td>{{ item.notSignedIn }}</td>
-            <td>{{ duration(item.medianSeconds) }}</td>
-            <td>{{ duration(item.p90Seconds) }}</td>
-            <td>{{ duration(item.slowestSeconds) }}</td>
+            <td class="mt-nowrap"><strong>{{ AREA[item.route] }}</strong></td>
+            <td class="num">{{ item.attempts }}</td>
+            <td class="num">{{ item.signedIn }}</td>
+            <td class="num">{{ item.notSignedIn }}</td>
+            <td class="num">{{ duration(item.medianSeconds) }}</td>
+            <td class="num">{{ duration(item.p90Seconds) }}</td>
+            <td class="num">{{ duration(item.slowestSeconds) }}</td>
+          </tr>
+          <tr v-if="!routes.length">
+            <td colspan="7" class="mt-empty"><span>暫無驗證碼登入統計</span></td>
           </tr>
         </tbody>
       </table>
     </div>
-    <p class="wechat-secret-help">
-      從司機第一次申請驗證碼算到登入成功，含輸入驗證碼的時間，所以比簡訊實際送達略長。同一次登入中按「重新發送」只算一次。開發模式登入不計。
-    </p>
+    <p class="hint" style="margin: 0">同一次登入中按「重新發送」只算一次。開發模式登入不計入。</p>
   </div>
 </template>
+
+<style scoped>
+.otp-wait {
+  display: grid;
+  gap: 12px;
+}
+
+.otp-wait__wrap {
+  border: 1px solid #edf1f6;
+  border-radius: 12px;
+}
+
+.otp-wait__table {
+  min-width: 600px;
+}
+
+.otp-wait__table td.num,
+.otp-wait__table th.num {
+  font-variant-numeric: tabular-nums;
+}
+</style>

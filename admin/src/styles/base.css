@@ -5,7 +5,7 @@
  * Token names are shared by the pages; use the variables, never hard-code.
  */
 :root {
-  --color-background: #f3f6fb;
+  --color-background: #f4f7fc;
   --color-surface: #ffffff;
   --color-text: #12243b;
   --color-text-secondary: #647892;

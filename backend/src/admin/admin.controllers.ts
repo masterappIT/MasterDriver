@@ -3,6 +3,7 @@ import {
   adminAuditQuerySchema,
   adminCreateSchema,
   adminCreditChangeSchema,
+  adminDealQuerySchema,
   adminReasonSchema,
   driverProfileSchema,
   adminLoginSchema,
@@ -19,6 +20,7 @@ import {
   type AdminAuditQuery,
   type AdminCreate,
   type AdminCreditChange,
+  type AdminDealQuery,
   type AdminReason,
   type DriverProfileInput,
   type AdminLogin,
@@ -234,7 +236,12 @@ export class AdminController {
     return this.data.restorePage(id, admin, request.ip);
   }
 
-  // ---- 特價車: what a user put up, and 下架 after a complaint
+  // ---- 特價車: platform-wide list and per-user list, plus 下架 after a complaint
+
+  @Get('deals')
+  deals(@Query(new ZodPipe(adminDealQuerySchema)) query: AdminDealQuery) {
+    return this.data.listDeals(query);
+  }
 
   @Get('users/:id/deals')
   userDeals(@Param('id') id: string) {

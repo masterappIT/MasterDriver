@@ -14,17 +14,28 @@ defineProps<{ status: string; confirmed?: boolean }>();
 </template>
 
 <style scoped>
-/* Light pill with coloured text, as the Master Travel admin shows trip statuses. */
 .status-badge {
-  display: inline-block;
-  padding: 6px 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
   border-radius: var(--radius-pill);
-  font-size: 11px;
-  font-weight: 750;
+  font-size: 11.5px;
+  font-weight: 700;
   line-height: 1.2;
   letter-spacing: 0;
   vertical-align: middle;
   white-space: nowrap;
+}
+
+.status-badge::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
+  opacity: 0.78;
 }
 
 .status-badge--open {
