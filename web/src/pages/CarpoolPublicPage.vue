@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { formatPassengerPhone, isValidPassengerPhone, type CountryCode } from '@masterdriver/shared/phone';
+import { formatPassengerPhone, isValidPassengerPhone, passengerPhoneErrorText } from '@masterdriver/shared/phone';
 import { api, errorText } from '../api';
 import type { CarpoolCar, CarpoolTrip } from '../carpool';
 import CarpoolCarCard from '../components/CarpoolCar.vue';
@@ -32,7 +32,7 @@ const form = reactive({
   pickupPoint: '',
   dropoff: '',
   passengerName: '',
-  passengerCountry: '+852' as CountryCode,
+  passengerCountry: '+852',
   passengerPhone: '',
   passengerWechat: '',
   notes: '',
@@ -62,7 +62,7 @@ const total = computed(() => {
 async function submit() {
   formError.value = '';
   if (!isValidPassengerPhone(form.passengerCountry, form.passengerPhone)) {
-    formError.value = t(form.passengerCountry === '+86' ? '電話請填 11 位內地手機號碼' : '電話請填 8 位數字');
+    formError.value = t(passengerPhoneErrorText(form.passengerCountry));
     document.getElementById('seat-phone')?.focus();
     return;
   }

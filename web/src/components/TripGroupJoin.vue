@@ -46,7 +46,7 @@ watch(
 onBeforeUnmount(revokeQr);
 
 async function copyLink(url: string) {
-  toast((await copyText(url)) ? '已複製連結，請在 WhatsApp 打開' : '複製失敗，請長按連結自行複製');
+  toast((await copyText(url)) ? t('已複製連結，請在 WhatsApp 打開') : t('複製失敗，請長按連結自行複製'));
 }
 </script>
 

@@ -1,4 +1,6 @@
+import type { PublicLocale, QuoteTagKey } from '@masterdriver/shared/i18n-terms';
 import type { Money } from './format';
+import { isEnglish } from './i18n';
 
 /** A booking request, as the passenger's link and the driver's list both show it. */
 export interface Booking {
@@ -24,7 +26,9 @@ export interface Booking {
   passengerWechat: string | null;
   notes: string | null;
   quote: Money;
+  quoteTags?: QuoteTagKey[];
   quoteNote: string | null;
+  locale?: PublicLocale;
   quotedAt: string | null;
   createdAt: string;
 }
@@ -93,5 +97,5 @@ export function returnRoute(booking: Pick<Booking, 'roundTrip' | 'origin' | 'des
   if (!booking.roundTrip || (!booking.returnOrigin && !booking.returnDestination)) return null;
   const from = booking.returnOrigin ?? booking.destination;
   const to = booking.returnDestination ?? booking.origin;
-  return from === booking.destination && to === booking.origin ? null : `${from} 至 ${to}`;
+  return from === booking.destination && to === booking.origin ? null : isEnglish() ? `${from} to ${to}` : `${from} 至 ${to}`;
 }

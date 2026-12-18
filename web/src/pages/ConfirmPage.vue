@@ -1,15 +1,22 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useRoute } from 'vue-router';
+import {
+  formatColorForLocale,
+  formatDriverDisplayName,
+  formatPlateKindForLocale,
+  formatVehicleTermForLocale,
+} from '@masterdriver/shared/i18n-terms';
 import { api, errorText } from '../api';
 import ContactLines from '../components/ContactLines.vue';
 import PlateTag from '../components/PlateTag.vue';
+import PublicLanguage from '../components/PublicLanguage.vue';
 import TripGroupJoin, { type TripGroup } from '../components/TripGroupJoin.vue';
 import RoutePoints from '../components/RoutePoints.vue';
 import { copyText } from '../device';
 import { loadLine, money, pickup, plateKind, shortTime } from '../format';
 import { isReversed, progressLine, type TripProgress } from '../journey';
-import { t } from '../i18n';
+import { activeLocale, adoptPublicFallbackLanguage, isEnglish, t } from '../i18n';
 import { mediaUrl } from '../native';
 import { PAYMENT_KINDS, type PassengerPayment } from '../payment';
 import { toast } from '../toast';
@@ -21,6 +28,7 @@ import type { PassengerCharter } from '../charter';
 
 interface TripDriver {
   name: string | null;
+  enName?: string | null;
   hkPlate: string | null;
   macauPlate: string | null;
   mainlandPlate: string | null;
@@ -55,6 +63,7 @@ interface TripLeg {
 
 interface PassengerView {
   status: string;
+  locale?: string | null;
   pickupAt: string;
   origin: string;
   destination: string;
@@ -71,9 +80,11 @@ interface PassengerView {
   /** 包鐘 (按小時計費): the hours and the rules; the prices an hour only when the price is shown. */
   charter: PassengerCharter | null;
   dispatcherName: string | null;
+  dispatcherEnName?: string | null;
   /** Who arranged the trip and how to reach them; null when they are the driver. */
   dispatcher: {
     name: string | null;
+    enName?: string | null;
     phone: string;
     phones: string[];
     wechatId: string | null;
@@ -123,12 +134,44 @@ const ended = ref<HTMLElement | null>(null);
 /** Under the driver's tag: who this is to the passenger. */
 const DRIVER_NOTE = '開車來接你的人，上車前認這輛車。';
 /** Who arranged the trip, by name: the one the fare goes to. */
-const arranger = computed(() => trip.value?.dispatcherName ?? '為你安排的人');
+const arranger = computed(() =>
+  trip.value?.dispatcherName || trip.value?.dispatcherEnName
+    ? formatDriverDisplayName(trip.value.dispatcherName, trip.value.dispatcherEnName, activeLocale(), { compact: true })
+    : isEnglish()
+      ? 'your coordinator'
+      : '為你安排的人',
+);
+const arrangerNotice = computed(() =>
+  trip.value?.dispatcherName || trip.value?.dispatcherEnName
+    ? formatDriverDisplayName(trip.value.dispatcherName, trip.value.dispatcherEnName, activeLocale(), { compact: true })
+    : isEnglish()
+      ? 'Your coordinator'
+      : '為你安排的人',
+);
+
+function driverDisplay(driver: TripDriver) {
+  const name = formatDriverDisplayName(driver.name, driver.enName, activeLocale());
+  return isEnglish() ? name : t(name);
+}
+
+function driverVehicleLine(driver: TripDriver) {
+  if (isEnglish()) {
+    return [
+      formatVehicleTermForLocale(driver.vehicleType, 'en'),
+      formatColorForLocale(driver.color, 'en'),
+      formatPlateKindForLocale(driver.plateType, 'en'),
+    ]
+      .filter(Boolean)
+      .join(' · ');
+  }
+  return [driver.vehicleType, driver.color, plateKind(driver)].filter(Boolean).map((part) => t(part as string)).join(' · ');
+}
 
 async function load() {
   try {
     const before = trip.value?.status;
     trip.value = await api<PassengerView>('GET', `/c/${confirmCode}`);
+    adoptPublicFallbackLanguage(trip.value.locale);
     error.value = '';
     // The trip ended while the page was open: bring the passenger to the notice that says so.
     if (before && before !== 'COMPLETED' && trip.value.status === 'COMPLETED') {
@@ -168,7 +211,7 @@ async function confirm() {
 }
 
 async function copyAccount(account: string) {
-  toast((await copyText(account)) ? '已複製' : '複製失敗，請長按文字自行複製');
+  toast((await copyText(account)) ? t('已複製') : t('複製失敗，請長按文字自行複製'));
 }
 
 onMounted(() => {
@@ -184,10 +227,19 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="page confirm-page" :class="{ 'has-action-bar': Boolean(trip && !trip.passengerConfirmedAt && trip.status !== 'CANCELLED' && trip.status !== 'COMPLETED') }">
+    <div class="confirm-page__lang-row">
+      <PublicLanguage />
+    </div>
     <LinkProblem v-if="error && !trip" :message="error" next="請聯絡為你安排行程的司機，取得新的連結。" />
     <div v-else-if="error" class="notice error">{{ error }}</div>
     <template v-if="trip">
-      <h1 class="confirm-page__title">{{ trip.dispatcherName ? t(`${trip.dispatcherName} 為你安排的行程`) : t('你的行程') }}</h1>
+      <h1 class="confirm-page__title">
+        {{
+          trip.dispatcherName || trip.dispatcherEnName
+            ? t(`${formatDriverDisplayName(trip.dispatcherName, trip.dispatcherEnName, activeLocale(), { compact: true })} 為你安排的行程`)
+            : t('你的行程')
+        }}
+      </h1>
 
       <div v-if="trip.status === 'CANCELLED'" class="notice error">{{ t('這個行程已取消，如有疑問請聯絡為你安排的司機。') }}</div>
       <div v-if="trip.status === 'COMPLETED'" ref="ended" class="confirm-page__ended">
@@ -198,7 +250,7 @@ onBeforeUnmount(() => {
       <p v-else-if="trip.passengerConfirmedAt" class="notice confirm-page__done">
         {{
           trip.confirmedByDispatcher
-            ? t(`${trip.dispatcherName ?? '為你安排的人'} 已於 ${shortTime(trip.passengerConfirmedAt)} 幫你確認行程。`)
+            ? t(`${arrangerNotice} 已於 ${shortTime(trip.passengerConfirmedAt)} 幫你確認行程。`)
             : t(`你已於 ${shortTime(trip.passengerConfirmedAt)} 確認行程。`)
         }}
       </p>
@@ -223,8 +275,8 @@ onBeforeUnmount(() => {
           <p class="confirm-page__role-note">{{ t(DRIVER_NOTE) }}</p>
           <p v-if="leg.status === 'ASSIGNED' && progressLine(leg.progress, clock)" class="confirm-page__progress">{{ t(progressLine(leg.progress, clock)) }}</p>
           <div v-if="leg.driver" class="confirm-page__driver">
-            <strong>{{ leg.driver.name ? t(leg.driver.name) : t('司機') }}</strong>
-            <span class="muted">{{ [leg.driver.vehicleType, leg.driver.color, plateKind(leg.driver)].filter(Boolean).map((part) => t(part as string)).join(' · ') }}</span>
+            <strong>{{ driverDisplay(leg.driver) }}</strong>
+            <span class="muted">{{ driverVehicleLine(leg.driver) }}</span>
             <p v-if="leg.driver.platesHidden" class="confirm-page__no-plate">{{ t('司機沒有公開車牌。上車前請先打給司機，或向為你安排的人確認是哪一輛車。') }}</p>
             <div v-else class="confirm-page__plates">
               <PlateTag :hk="leg.driver.hkPlate" :macau="leg.driver.macauPlate" :mainland="leg.driver.mainlandPlate" />
@@ -253,8 +305,8 @@ onBeforeUnmount(() => {
             <p class="confirm-page__role-note">{{ leg.legIndex === 1 ? t('先來接你的車，上車前認這輛車。') : t('換車後接你的車，換車時認這輛車。') }}</p>
             <p v-if="leg.status === 'ASSIGNED' && progressLine(leg.progress, clock)" class="confirm-page__progress">{{ t(progressLine(leg.progress, clock)) }}</p>
             <div v-if="leg.driver" class="confirm-page__driver">
-              <strong>{{ leg.driver.name ? t(leg.driver.name) : t('司機') }}</strong>
-              <span class="muted">{{ [leg.driver.vehicleType, leg.driver.color, plateKind(leg.driver)].filter(Boolean).map((part) => t(part as string)).join(' · ') }}</span>
+              <strong>{{ driverDisplay(leg.driver) }}</strong>
+              <span class="muted">{{ driverVehicleLine(leg.driver) }}</span>
               <p v-if="leg.driver.platesHidden" class="confirm-page__no-plate">{{ t('司機沒有公開車牌。上車前請先打給司機，或向為你安排的人確認是哪一輛車。') }}</p>
               <div v-else class="confirm-page__plates">
                 <PlateTag :hk="leg.driver.hkPlate" :macau="leg.driver.macauPlate" :mainland="leg.driver.mainlandPlate" />
@@ -299,8 +351,8 @@ onBeforeUnmount(() => {
           <p class="confirm-page__role-note">{{ t(DRIVER_NOTE) }}</p>
           <p v-if="trip.status === 'ASSIGNED' && progressLine(trip.progress, clock)" class="confirm-page__progress">{{ t(progressLine(trip.progress, clock)) }}</p>
           <div class="confirm-page__driver">
-            <strong>{{ trip.driver.name ? t(trip.driver.name) : t('司機') }}</strong>
-            <span class="muted">{{ [trip.driver.vehicleType, trip.driver.color, plateKind(trip.driver)].filter(Boolean).map((part) => t(part as string)).join(' · ') }}</span>
+            <strong>{{ driverDisplay(trip.driver) }}</strong>
+            <span class="muted">{{ driverVehicleLine(trip.driver) }}</span>
             <p v-if="trip.driver.platesHidden" class="confirm-page__no-plate">{{ t('司機沒有公開車牌。上車前請先打給司機，或向為你安排的人確認是哪一輛車。') }}</p>
             <div v-else class="confirm-page__plates">
               <PlateTag :hk="trip.driver.hkPlate" :macau="trip.driver.macauPlate" :mainland="trip.driver.mainlandPlate" />
@@ -318,11 +370,23 @@ onBeforeUnmount(() => {
       <section v-if="trip.dispatcher" class="card">
         <span class="role-tag role-tag--blue">{{ t('為你安排的人') }}</span>
         <p class="confirm-page__role-note">{{ t('幫你安排這趟車。行程有問題、要更改或付車費，都找這位。') }}</p>
-        <strong class="confirm-page__arranger">{{ trip.dispatcher.name ? t(trip.dispatcher.name) : t('安排行程的人') }}</strong>
+        <strong class="confirm-page__arranger">
+          {{
+            trip.dispatcher.name || trip.dispatcher.enName
+              ? (isEnglish()
+                  ? formatDriverDisplayName(trip.dispatcher.name, trip.dispatcher.enName, 'en')
+                  : t(formatDriverDisplayName(trip.dispatcher.name, trip.dispatcher.enName, activeLocale())))
+              : t('安排行程的人')
+          }}
+        </strong>
         <ContactLines :phones="trip.dispatcher.phones" :wechat-id="trip.dispatcher.wechatId" :whatsapp="trip.dispatcher.whatsapp" />
         <!-- The customer stays the dispatcher's whoever drives: their page is where to book next time. -->
-        <RouterLink v-if="trip.dispatcher.pageCode" class="button secondary block confirm-page__their-page" :to="`/p/${trip.dispatcher.pageCode}`">
-          {{ trip.dispatcher.name ? t(`看${trip.dispatcher.name}的名片頁，下次直接約`) : t('看他的名片頁，下次直接約') }}
+        <RouterLink v-if="trip.dispatcher.pageCode" class="button secondary block confirm-page__their-page" :to="`/p/${trip.dispatcher.pageCode}?lang=${activeLocale()}`">
+          {{
+            trip.dispatcher.name || trip.dispatcher.enName
+              ? t(`看${formatDriverDisplayName(trip.dispatcher.name, trip.dispatcher.enName, activeLocale(), { compact: true })}的名片頁，下次直接約`)
+              : t('看他的名片頁，下次直接約')
+          }}
         </RouterLink>
       </section>
 
@@ -368,6 +432,11 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.confirm-page__lang-row {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: var(--space-xs);
+}
 .confirm-page__title {
   margin: var(--space-sm) 0 var(--space-lg);
   font-size: 20px;

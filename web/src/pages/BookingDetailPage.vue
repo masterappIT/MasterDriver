@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { formatPassengerPhone, isValidPassengerPhone, splitPassengerPhone, type CountryCode } from '@masterdriver/shared/phone';
+import { formatPassengerPhone, isValidPassengerPhone, passengerPhoneErrorText, splitPassengerPhone } from '@masterdriver/shared/phone';
+import { QUOTE_TAG_KEYS, QUOTE_TAG_LABELS, type QuoteTagKey } from '@masterdriver/shared/i18n-terms';
 import { api, errorText } from '../api';
 import { bookingOpen, bookingStatusText, returnRoute, bookingTone, type DriverBooking } from '../booking';
-import { copyText } from '../device';
+import { copyText, inWeChat, whatsappChat } from '../device';
 import { loadLine, money, pickup, shortTime } from '../format';
 import PageBack from '../components/PageBack.vue';
 import PhoneField from '../components/PhoneField.vue';
@@ -19,23 +20,27 @@ const booking = ref<DriverBooking | null>(null);
 const error = ref('');
 const busy = ref(false);
 /** The quote starts in 人民幣, as an order's prices do. */
-const quote = reactive({ amount: '', currency: 'CNY', note: '' });
+const quote = reactive({ amount: '', currency: 'CNY', tags: [] as QuoteTagKey[], note: '' });
 const open = computed(() => (booking.value ? bookingOpen(booking.value.status) : false));
 /** Once the passenger has agreed, the agreed price stands; the server refuses a new quote too. */
 const quotable = computed(() => !booking.value?.deal && (booking.value?.status === 'PENDING' || booking.value?.status === 'QUOTED'));
+
+function toggleQuoteTag(tag: QuoteTagKey) {
+  quote.tags = quote.tags.includes(tag) ? quote.tags.filter((item) => item !== tag) : [...quote.tags, tag];
+}
 
 /**
  * Requests sent before 2026-10-14 may hold a WeChat ID or any text instead of a phone. The driver
  * adds the phone here, and both ways of making the order use it.
  */
 const contactPhone = computed(() => (booking.value ? splitPassengerPhone(booking.value.passengerContact) : null));
-const added = reactive({ country: '+852' as CountryCode, phone: '' });
+const added = reactive({ country: '+852', phone: '' });
 
 /** The phone to make the order with, or null (with the reason shown) when the one typed is not valid. */
 function orderPhone(): string | null {
   if (contactPhone.value) return formatPassengerPhone(contactPhone.value.countryCode, contactPhone.value.phone);
   if (isValidPassengerPhone(added.country, added.phone)) return formatPassengerPhone(added.country, added.phone);
-  error.value = t(added.country === '+86' ? '請先補上乘客電話：11 位內地手機號碼' : '請先補上乘客電話：8 位數字');
+  error.value = t(passengerPhoneErrorText(added.country));
   document.getElementById('booking-added-phone')?.focus();
   return null;
 }
@@ -45,6 +50,7 @@ function fill(loaded: DriverBooking) {
   if (loaded.quote) {
     quote.amount = String(loaded.quote.amount);
     quote.currency = loaded.quote.currency;
+    quote.tags = [...(loaded.quoteTags ?? [])];
     quote.note = loaded.quoteNote ?? '';
   }
 }
@@ -64,7 +70,13 @@ async function run(action: () => Promise<DriverBooking>, done: string) {
 
 const sendQuote = () =>
   run(
-    () => api<DriverBooking>('POST', `/me/bookings/${id}/quote`, { amount: Number(quote.amount), currency: quote.currency, note: quote.note }),
+    () =>
+      api<DriverBooking>('POST', `/me/bookings/${id}/quote`, {
+        amount: Number(quote.amount),
+        currency: quote.currency,
+        tags: quote.tags,
+        note: quote.note,
+      }),
     '報價已送出，乘客打開自己的連結就看得到',
   );
 
@@ -178,7 +190,10 @@ onBeforeUnmount(() => {
     <template v-if="booking">
       <!-- The request as one short story: when, where, who, then what they wrote. -->
       <section class="card booking-detail__trip">
-        <span class="booking-detail__status" :class="`booking-detail__status--${bookingTone(booking.status)}`">{{ t(bookingStatusText(booking, 'driver')) }}</span>
+        <div class="booking-detail__badges">
+          <span class="booking-detail__status" :class="`booking-detail__status--${bookingTone(booking.status)}`">{{ t(bookingStatusText(booking, 'driver')) }}</span>
+          <span v-if="booking.locale === 'en'" class="leg-tag">{{ t('英文客人') }}</span>
+        </div>
         <strong class="booking-detail__time">{{ pickup(booking.pickupAt) }}</strong>
         <div class="booking-detail__route">{{ t(`${booking.origin} ${booking.roundTrip && !returnRoute(booking) ? '往返' : '至'} ${booking.destination}`) }}</div>
         <!-- 往返: when and, if not the way there reversed, from where to where the passenger comes back. -->
@@ -204,8 +219,19 @@ onBeforeUnmount(() => {
           <span class="section-label">{{ booking.passengerName ? t(booking.passengerName) : t('乘客') }}</span>
           <strong class="booking-detail__contact">{{ booking.passengerContact }}</strong>
         </div>
-        <a v-if="contactPhone" class="button secondary" :href="`tel:${contactPhone.countryCode}${contactPhone.phone}`">{{ t('致電') }}</a>
-        <button v-else class="button secondary" type="button" @click="copy(booking.passengerContact)">{{ t('複製') }}</button>
+        <div class="booking-detail__contact-actions">
+          <a
+            v-if="contactPhone && !inWeChat"
+            class="button secondary"
+            :href="whatsappChat(`${contactPhone.countryCode}${contactPhone.phone}`)"
+            target="_blank"
+            rel="noopener"
+          >
+            WhatsApp
+          </a>
+          <a v-if="contactPhone" class="button secondary" :href="`tel:${contactPhone.countryCode}${contactPhone.phone}`">{{ t('致電') }}</a>
+          <button v-else class="button secondary" type="button" @click="copy(booking.passengerContact)">{{ t('複製') }}</button>
+        </div>
       </section>
       <section v-if="booking.passengerWechat" class="card booking-detail__passenger">
         <div>
@@ -237,12 +263,31 @@ onBeforeUnmount(() => {
             required
           />
         </div>
+        <div class="booking-detail__quote-tags">
+          <span class="hint">{{ booking.locale === 'en' ? t('常用條件（客人端自動顯示英文）') : t('常用條件（選填，點選即可加入）') }}</span>
+          <div class="chips">
+            <button
+              v-for="tag in QUOTE_TAG_KEYS"
+              :key="tag"
+              type="button"
+              class="chip"
+              :class="{ 'chip--on': quote.tags.includes(tag) }"
+              :aria-pressed="quote.tags.includes(tag)"
+              @click="toggleQuoteTag(tag)"
+            >
+              {{ t(QUOTE_TAG_LABELS[tag]['zh-Hant']) }}
+            </button>
+          </div>
+        </div>
         <input v-model="quote.note" class="booking-detail__quote-note" maxlength="300" :aria-label="t('說明')" :placeholder="t('說明（選填），如：已含過關費')" />
         <button class="button block" type="submit" :disabled="busy">{{ booking.quote ? t('更新報價') : t('送出報價') }}</button>
       </form>
       <section v-else-if="booking.quote" class="card">
         <span class="section-label">{{ booking.deal ? t('特價（乘客按這個價預約）') : booking.status === 'ACCEPTED' ? t('乘客已同意的報價') : t('你的報價') }}</span>
         <strong class="booking-detail__quoted">{{ money(booking.quote) }}</strong>
+        <div v-if="booking.quoteTags?.length" class="chips booking-detail__saved-tags">
+          <span v-for="tag in booking.quoteTags" :key="tag" class="chip chip--on">{{ t(QUOTE_TAG_LABELS[tag]['zh-Hant']) }}</span>
+        </div>
         <p v-if="booking.quoteNote" class="booking-detail__load">{{ t(booking.quoteNote) }}</p>
       </section>
 
@@ -291,6 +336,30 @@ onBeforeUnmount(() => {
   flex-direction: column;
   align-items: flex-start;
   gap: var(--space-xs);
+}
+.booking-detail__badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+  margin-bottom: var(--space-xs);
+}
+.booking-detail__badges .booking-detail__status {
+  margin-bottom: 0;
+}
+.booking-detail__contact-actions {
+  display: flex;
+  flex-shrink: 0;
+  gap: var(--space-xs);
+}
+.booking-detail__quote-tags {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  margin-bottom: var(--space-sm);
+}
+.booking-detail__saved-tags {
+  margin: var(--space-sm) 0;
 }
 .booking-detail__status {
   margin-bottom: var(--space-xs);

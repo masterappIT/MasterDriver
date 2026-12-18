@@ -7,13 +7,13 @@ import { t } from '../i18n';
  * coloured, and `linkNote` says under the bubble what the link is, so a new dispatcher sees that
  * the order already has its own link and that it is copied with the text.
  */
-const props = defineProps<{ text: string; linkNote?: string }>();
+const props = defineProps<{ text: string; linkNote?: string; verbatim?: boolean }>();
 
 const URL_PATTERN = /(https?:\/\/[^\s]+)/;
 
 /** The text cut into plain parts and links, in order. */
 const parts = computed(() =>
-  t(props.text)
+  (props.verbatim ? props.text : t(props.text))
     .split(URL_PATTERN)
     .filter(Boolean)
     .map((part) => ({ text: part, link: URL_PATTERN.test(part) })),

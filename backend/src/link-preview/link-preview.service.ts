@@ -1,6 +1,23 @@
 import { createHash } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
-import { GUIDE_INDEX, PROFILE_PHOTO_MAX, charterHours, findGuide, guidePageTitle, guidePath, plateRegions } from '@masterdriver/shared';
+import {
+  GUIDE_INDEX,
+  PROFILE_PHOTO_MAX,
+  charterHours,
+  findGuide,
+  formatColorForLocale,
+  formatDriverDisplayName,
+  formatPlateKindForLocale,
+  formatPlateRegionForLocale,
+  formatSeatsForLocale,
+  formatVehicleTermForLocale,
+  guidePageTitle,
+  guidePath,
+  normalizePublicLocale,
+  plateRegions,
+  toSimplified,
+  type PublicLocale,
+} from '@masterdriver/shared';
 import sharp from 'sharp';
 import { APP_CONFIG, type AppConfig } from '../config';
 import { PrismaService } from '../prisma.service';
@@ -57,17 +74,35 @@ interface Resolved {
 const CAR = { name: true, vehicleType: true, seats: true, color: true, plateType: true, hkPlate: true, macauPlate: true, mainlandPlate: true } as const;
 
 /** The band under the photo: 「香港」「粵Z」 drawn as plates, and 「兩地牌・7座」. */
-function platesBand(profile: { seats: number | null; plateType: keyof typeof PLATE_KIND | null; hkPlate: string | null; macauPlate: string | null; mainlandPlate: string | null } | null) {
+function platesBand(
+  profile: { seats: number | null; plateType: keyof typeof PLATE_KIND | null; hkPlate: string | null; macauPlate: string | null; mainlandPlate: string | null } | null,
+  locale: PublicLocale = 'zh-Hant',
+) {
   if (!profile) return null;
-  const label = [profile.plateType ? PLATE_KIND[profile.plateType] : null, profile.seats ? `${profile.seats}座` : null].filter(Boolean).join('・');
-  return { regions: plateRegions(profile), label: label || null };
+  const sep = locale === 'en' ? ' · ' : '・';
+  const kind = profile.plateType ? (locale === 'zh-Hant' ? PLATE_KIND[profile.plateType] : formatPlateKindForLocale(profile.plateType, locale)) : null;
+  const seats = profile.seats ? formatSeatsForLocale(profile.seats, locale) : null;
+  const label = [kind, seats].filter(Boolean).join(sep);
+  const regions = plateRegions(profile).map((region) => formatPlateRegionForLocale(region, locale));
+  return { regions, label: label || null };
 }
 
 /** 「7座商務車 · 兩地牌」, never a plate number. */
-function vehicleLine(profile: { vehicleType: string | null; seats: number | null; plateType: keyof typeof PLATE_KIND | null } | null) {
+function vehicleLine(
+  profile: { vehicleType: string | null; seats: number | null; plateType: keyof typeof PLATE_KIND | null } | null,
+  locale: PublicLocale = 'zh-Hant',
+) {
   if (!profile) return null;
-  const seats = profile.seats && !profile.vehicleType?.includes(`${profile.seats}座`) ? `${profile.seats}座` : null;
-  const parts = [seats && profile.vehicleType ? `${seats}${profile.vehicleType}` : (profile.vehicleType ?? seats), profile.plateType ? PLATE_KIND[profile.plateType] : null];
+  if (locale === 'en') {
+    const vehicle = formatVehicleTermForLocale(profile.vehicleType, 'en');
+    const seats = profile.seats && !vehicle.toLowerCase().includes(`${profile.seats}-seater`) ? formatSeatsForLocale(profile.seats, 'en') : null;
+    const parts = [seats && vehicle ? `${seats} ${vehicle}` : (vehicle || seats), formatPlateKindForLocale(profile.plateType, 'en') || null];
+    return parts.filter(Boolean).join(' · ') || null;
+  }
+  const vehicle = locale === 'zh-Hans' ? (profile.vehicleType ? toSimplified(profile.vehicleType) : null) : profile.vehicleType;
+  const seats = profile.seats && !vehicle?.includes(`${profile.seats}座`) ? `${profile.seats}座` : null;
+  const kind = profile.plateType ? formatPlateKindForLocale(profile.plateType, locale) : null;
+  const parts = [seats && vehicle ? `${seats}${vehicle}` : (vehicle ?? seats), kind];
   return parts.filter(Boolean).join(' · ') || null;
 }
 
@@ -92,14 +127,22 @@ export class LinkPreviewService {
    * The preview tags for a path a robot asked for, e.g. /p/AbCd1234: the wide card where the link
    * has one (WhatsApp, iMessage), else its square; the home page's for anything else.
    */
-  async page(path: string): Promise<PreviewMeta> {
-    const guide = this.guide(path, false);
+  async page(path: string, lang?: string): Promise<PreviewMeta> {
+    const { cleanPath, locale } = this.splitLang(path, lang);
+    const guide = this.guide(cleanPath, false);
     if (guide) return guide;
-    const target = this.parse(path);
-    const resolved = target ? await this.resolve(target.kind, target.code) : null;
-    if (!resolved) return this.home(target ? path : '/', false);
-    const image = resolved.card ? this.imageUrl('card', target!, resolved.card) : this.imageUrl('square', target!, resolved.square);
-    return { title: resolved.title, description: resolved.description, url: resolved.url, image, square: !resolved.card };
+    const target = this.parse(cleanPath);
+    const resolved = target ? await this.resolve(target.kind, target.code, locale) : null;
+    if (!resolved) return this.home(target ? cleanPath : '/', false);
+    const image = resolved.card ? this.imageUrl('card', target!, resolved.card, locale) : this.imageUrl('square', target!, resolved.square, locale);
+    return {
+      title: resolved.title,
+      description: resolved.description,
+      url: resolved.url,
+      image,
+      square: !resolved.card,
+      ...(locale !== 'zh-Hant' ? { lang: locale } : {}),
+    };
   }
 
   /**
@@ -107,42 +150,54 @@ export class LinkPreviewService {
    * deploy/frontend/web.conf), with the square: what iOS's share menu hands WeChat. Null when the
    * link has no preview of its own, and the page keeps the home tags it was built with.
    */
-  async tags(path: string): Promise<PreviewMeta | null> {
-    const guide = this.guide(path, true);
+  async tags(path: string, lang?: string): Promise<PreviewMeta | null> {
+    const { cleanPath, locale } = this.splitLang(path, lang);
+    const guide = this.guide(cleanPath, true);
     if (guide) return guide;
-    const target = this.parse(path);
-    const resolved = target ? await this.resolve(target.kind, target.code) : null;
+    const target = this.parse(cleanPath);
+    const resolved = target ? await this.resolve(target.kind, target.code, locale) : null;
     if (!target || !resolved) return null;
-    return { title: resolved.title, description: resolved.description, url: resolved.url, image: this.imageUrl('square', target, resolved.square), square: true };
+    return {
+      title: resolved.title,
+      description: resolved.description,
+      url: resolved.url,
+      image: this.imageUrl('square', target, resolved.square, locale),
+      square: true,
+      ...(locale !== 'zh-Hant' ? { lang: locale } : {}),
+    };
   }
 
   /** What a link's wide card shows (the photo by its storage key), or null when it has none of its own. */
-  async cardData(kind: string, code: string) {
+  async cardData(kind: string, code: string, lang?: string) {
     const target = this.target(kind, code);
-    return target ? ((await this.resolve(target.kind, target.code))?.card ?? null) : null;
+    const locale = normalizePublicLocale(lang) ?? 'zh-Hant';
+    return target ? ((await this.resolve(target.kind, target.code, locale))?.card ?? null) : null;
   }
 
   /** What a link's square shows, or null when it has none and the home square is the answer. */
-  async squareData(kind: string, code: string) {
+  async squareData(kind: string, code: string, lang?: string) {
     const target = this.target(kind, code);
-    return target ? ((await this.resolve(target.kind, target.code))?.square ?? null) : null;
+    const locale = normalizePublicLocale(lang) ?? 'zh-Hant';
+    return target ? ((await this.resolve(target.kind, target.code, locale))?.square ?? null) : null;
   }
 
   /** The wide card image, or null when the link has none and the generic image is the answer. */
-  async card(kind: string, code: string, now = Date.now()): Promise<Buffer | null> {
-    const card = await this.cardData(kind, code);
+  async card(kind: string, code: string, now = Date.now(), lang?: string): Promise<Buffer | null> {
+    const locale = normalizePublicLocale(lang) ?? 'zh-Hant';
+    const card = await this.cardData(kind, code, locale);
     if (!card) return null;
-    return this.drawn(`card:${kind}:${code}:${this.version(card)}`, now, async () => {
+    return this.drawn(`card:${kind}:${code}:${locale}:${this.version(card)}`, now, async () => {
       const photo = card.photoKey ? await this.photo(card.photoKey, PHOTO_WIDTH, PHOTO_HEIGHT) : null;
       return cardSvg({ ...card, photo });
     });
   }
 
   /** The square image, or null when the link has none and the home square is the answer. */
-  async square(kind: string, code: string, now = Date.now()): Promise<Buffer | null> {
-    const square = await this.squareData(kind, code);
+  async square(kind: string, code: string, now = Date.now(), lang?: string): Promise<Buffer | null> {
+    const locale = normalizePublicLocale(lang) ?? 'zh-Hant';
+    const square = await this.squareData(kind, code, locale);
     if (!square) return null;
-    return this.drawn(`square:${kind}:${code}:${this.version(square)}`, now, async () => {
+    return this.drawn(`square:${kind}:${code}:${locale}:${this.version(square)}`, now, async () => {
       if (square.kind !== 'driver') return squareSvg(square);
       const photo = square.photoKey ? await this.photo(square.photoKey, SQUARE, SQUARE_PHOTO_HEIGHT) : null;
       return squareSvg({ kind: 'driver', name: square.name, photo });
@@ -198,15 +253,25 @@ export class LinkPreviewService {
     return createHash('sha256').update(JSON.stringify(drawn)).digest('base64url').slice(0, 10);
   }
 
-  private imageUrl(shape: 'card' | 'square', target: { kind: Kind; code: string }, drawn: object) {
-    return `${this.config.publicBaseUrl}/api/public/link-preview/${shape}/${target.kind}/${target.code}.jpg?v=${this.version(drawn)}`;
+  private splitLang(path: string, lang?: string): { cleanPath: string; locale: PublicLocale } {
+    const [withoutHash] = path.split('#');
+    const queryIndex = withoutHash.indexOf('?');
+    const cleanPath = queryIndex >= 0 ? withoutHash.slice(0, queryIndex) : withoutHash;
+    const pathLang = queryIndex >= 0 ? new URLSearchParams(withoutHash.slice(queryIndex + 1)).get('lang') : null;
+    const locale = normalizePublicLocale(lang) ?? normalizePublicLocale(pathLang) ?? 'zh-Hant';
+    return { cleanPath, locale };
   }
 
-  private async resolve(kind: Kind, code: string): Promise<Resolved | null> {
-    if (kind === 'p') return this.profile(code);
+  private imageUrl(shape: 'card' | 'square', target: { kind: Kind; code: string }, drawn: object, locale: PublicLocale = 'zh-Hant') {
+    const langPart = locale !== 'zh-Hant' ? `&lang=${locale}` : '';
+    return `${this.config.publicBaseUrl}/api/public/link-preview/${shape}/${target.kind}/${target.code}.jpg?v=${this.version(drawn)}${langPart}`;
+  }
+
+  private async resolve(kind: Kind, code: string, locale: PublicLocale = 'zh-Hant'): Promise<Resolved | null> {
+    if (kind === 'p') return this.profile(code, locale);
     if (kind === 'r') return this.carpool(code);
-    if (kind === 'd') return this.deal(code);
-    return kind === 'c' ? this.confirmation(code) : this.claim(code);
+    if (kind === 'd') return this.deal(code, locale);
+    return kind === 'c' ? this.confirmation(code, locale) : this.claim(code);
   }
 
   private completedTrips(userId: string) {
@@ -223,7 +288,7 @@ export class LinkPreviewService {
     return photos.slice(-PROFILE_PHOTO_MAX)[0]?.storageKey ?? null;
   }
 
-  private async profile(code: string): Promise<Resolved | null> {
+  private async profile(code: string, locale: PublicLocale = 'zh-Hant'): Promise<Resolved | null> {
     const page = await this.prisma.profilePage.findUnique({
       where: { code },
       include: {
@@ -233,8 +298,65 @@ export class LinkPreviewService {
     });
     if (!page || !page.published || page.blockedAt) return null;
     const profile = page.user.profile;
-    const name = profile?.name || '司機';
+    const photoKey = this.firstPhotoKey(page.photos);
+    const completedTrips = await this.completedTrips(page.userId);
+    const baseUrl = `${this.config.publicBaseUrl}/p/${code}`;
 
+    if (locale === 'en') {
+      const name = formatDriverDisplayName(profile?.name, page.enName, 'en', { compact: true });
+      const vehicle = [formatVehicleTermForLocale(profile?.vehicleType, 'en'), formatColorForLocale(profile?.color, 'en')].filter(Boolean).join(' · ') || null;
+      const car = [
+        formatVehicleTermForLocale(profile?.vehicleType, 'en'),
+        formatColorForLocale(profile?.color, 'en'),
+        [formatPlateKindForLocale(profile?.plateType, 'en'), formatSeatsForLocale(profile?.seats, 'en')].filter(Boolean).join(' '),
+      ]
+        .filter(Boolean)
+        .join(' · ');
+      const title = `${name} | Cross-Border Private Driver`;
+      const description = `${car ? `${car}. ` : ''}Book direct online, no sign-up required.`;
+      const card = {
+        locale: 'en' as const,
+        kind: 'profile' as const,
+        name,
+        vehicle,
+        plates: platesBand(profile, 'en'),
+        contacts: { whatsapp: Boolean(page.whatsapp), wechat: Boolean(page.wechatId), phone: true },
+        languages: page.languages,
+        intro: page.enIntro.trim() || null,
+        completedTrips,
+        photoKey,
+      };
+      return { title, description, url: `${baseUrl}?lang=en`, card, square: { kind: 'driver', name, photoKey } };
+    }
+
+    if (locale === 'zh-Hans') {
+      const name = toSimplified(profile?.name?.trim() || '司機');
+      const vehicle = [profile?.vehicleType ? toSimplified(profile.vehicleType) : null, profile?.color ? toSimplified(profile.color) : null].filter(Boolean).join('・') || null;
+      const car = [
+        profile?.vehicleType ? toSimplified(profile.vehicleType) : null,
+        profile?.color ? toSimplified(profile.color) : null,
+        [formatPlateKindForLocale(profile?.plateType, 'zh-Hans'), formatSeatsForLocale(profile?.seats, 'zh-Hans')].filter(Boolean).join(' '),
+      ]
+        .filter(Boolean)
+        .join('・');
+      const title = `${name}｜跨境司机名片`;
+      const description = `${car ? `${car}。` : ''}点开直接约车，不用注册。`;
+      const card = {
+        locale: 'zh-Hans' as const,
+        kind: 'profile' as const,
+        name,
+        vehicle,
+        plates: platesBand(profile, 'zh-Hans'),
+        contacts: { whatsapp: Boolean(page.whatsapp), wechat: Boolean(page.wechatId), phone: true },
+        languages: page.languages,
+        intro: page.intro ? toSimplified(page.intro) : '',
+        completedTrips,
+        photoKey,
+      };
+      return { title, description, url: `${baseUrl}?lang=zh-Hans`, card, square: { kind: 'driver', name, photoKey } };
+    }
+
+    const name = profile?.name || '司機';
     const settings = await this.prisma.seoPageSetting.findUnique({ where: { page: 'PROFILE' } });
     // 路線 and 地區 stay empty: old values are still stored, but the page no longer shows them.
     const values = { 司機: name, 路線: null, 車型: profile?.vehicleType ?? null, 地區: null };
@@ -244,7 +366,6 @@ export class LinkPreviewService {
     const car = [profile?.vehicleType, profile?.color, [plateKind, profile?.seats ? `${profile.seats} 座` : null].filter(Boolean).join(' ')].filter(Boolean).join('・');
     const description =
       (settings?.description && renderSeoTemplate(settings.description, values)) || `${car ? `${car}。` : ''}點開直接約車，不用註冊。`;
-    const photoKey = this.firstPhotoKey(page.photos);
     const card = {
       kind: 'profile' as const,
       name,
@@ -254,14 +375,13 @@ export class LinkPreviewService {
       contacts: { whatsapp: Boolean(page.whatsapp), wechat: Boolean(page.wechatId), phone: true },
       languages: page.languages,
       intro: page.intro,
-      completedTrips: await this.completedTrips(page.userId),
+      completedTrips,
       photoKey,
     };
-    const url = `${this.config.publicBaseUrl}/p/${code}`;
-    return { title, description, url, card, square: { kind: 'driver', name, photoKey } };
+    return { title, description, url: baseUrl, card, square: { kind: 'driver', name, photoKey } };
   }
 
-  private async confirmation(confirmCode: string): Promise<Resolved | null> {
+  private async confirmation(confirmCode: string, locale: PublicLocale = 'zh-Hant'): Promise<Resolved | null> {
     const order = await this.prisma.order.findUnique({
       where: { confirmCode },
       select: { status: true, dispatcherId: true, claimedById: true },
@@ -271,22 +391,70 @@ export class LinkPreviewService {
       where: { id: order.dispatcherId },
       select: {
         profile: { select: CAR },
-        profilePage: { select: { published: true, blockedAt: true, photos: { orderBy: { createdAt: 'asc' }, select: { storageKey: true } } } },
+        profilePage: { select: { published: true, blockedAt: true, enName: true, photos: { orderBy: { createdAt: 'asc' }, select: { storageKey: true } } } },
       },
     });
-    const name = dispatcher?.profile?.name || '';
+    const rawName = dispatcher?.profile?.name || '';
+    const enName = dispatcher?.profilePage?.enName || '';
     // Their own car only when they drive this trip themselves; another driver's would be the wrong car.
     const drivesIt = order.claimedById === order.dispatcherId;
     const page = dispatcher?.profilePage;
-    const who = name || '為你安排的人';
     const photoKey = drivesIt && page && !page.blockedAt ? this.firstPhotoKey(page.photos) : null;
+    const completedTrips = await this.arrangedTrips(order.dispatcherId);
+    const baseUrl = `${this.config.publicBaseUrl}/c/${confirmCode}`;
+
+    if (locale === 'en') {
+      const display = rawName || enName ? formatDriverDisplayName(rawName, enName, 'en', { compact: true }) : '';
+      const card = {
+        locale: 'en' as const,
+        kind: 'confirm' as const,
+        name: display || 'Driver',
+        vehicle: drivesIt ? vehicleLine(dispatcher?.profile ?? null, 'en') : null,
+        plates: drivesIt ? platesBand(dispatcher?.profile ?? null, 'en') : null,
+        completedTrips,
+        photoKey,
+        owner: {
+          line: display ? `Arranged by ${display}. Contact them for any questions.` : 'Arranged by your coordinator. Contact them for questions.',
+          next: page?.published && !page.blockedAt ? `Book direct with ${display || 'them'} next time` : null,
+        },
+      };
+      const title = display ? `Trip Arranged by ${display}` : 'Your Arranged Trip';
+      const description = `Tap to confirm pickup time & location.${display ? ` Arranged by ${display}.` : ''}`;
+      const square: Resolved['square'] = drivesIt ? { kind: 'driver', name: display || 'Driver', photoKey } : { kind: 'confirm', locale: 'en' };
+      return { title, description, url: `${baseUrl}?lang=en`, card, square };
+    }
+
+    if (locale === 'zh-Hans') {
+      const name = rawName ? toSimplified(rawName) : '';
+      const who = name || '为你安排的人';
+      const card = {
+        locale: 'zh-Hans' as const,
+        kind: 'confirm' as const,
+        name: name || '司机',
+        vehicle: drivesIt ? vehicleLine(dispatcher?.profile ?? null, 'zh-Hans') : null,
+        plates: drivesIt ? platesBand(dispatcher?.profile ?? null, 'zh-Hans') : null,
+        completedTrips,
+        photoKey,
+        owner: {
+          line: name ? `行程由${name}负责，有问题请找${name}` : '行程由为你安排的人负责，有问题请找他',
+          next: page?.published && !page.blockedAt ? `下次用车，可直接在${who}的名片页约` : null,
+        },
+      };
+      const title = name ? `${name}为你安排的行程` : '为你安排的行程';
+      const description = `点开确认时间与上车地点。${name ? `行程由${name}负责。` : ''}`;
+      const square: Resolved['square'] = drivesIt ? { kind: 'driver', name: name || '司机', photoKey } : { kind: 'confirm', locale: 'zh-Hans' };
+      return { title, description, url: `${baseUrl}?lang=zh-Hans`, card, square };
+    }
+
+    const name = rawName;
+    const who = name || '為你安排的人';
     const card = {
       kind: 'confirm' as const,
       name: name || '司機',
       vehicle: drivesIt ? vehicleLine(dispatcher?.profile ?? null) : null,
       // Their plates only with their own car: another driver's car would carry other plates.
       plates: drivesIt ? platesBand(dispatcher?.profile ?? null) : null,
-      completedTrips: await this.arrangedTrips(order.dispatcherId),
+      completedTrips,
       photoKey,
       // The customer stays the dispatcher's: they answer for the trip, and their 名片頁 is where to book next time.
       owner: {
@@ -296,10 +464,9 @@ export class LinkPreviewService {
     };
     const title = name ? `${name}為你安排的行程` : '為你安排的行程';
     const description = `點開確認時間與上車地點。${name ? `行程由${name}負責。` : ''}`;
-    const url = `${this.config.publicBaseUrl}/c/${confirmCode}`;
     // Their car (or initial) only when they drive it; otherwise 為你安排的行程, never a stranger's initial.
     const square: Resolved['square'] = drivesIt ? { kind: 'driver', name: name || '司機', photoKey } : { kind: 'confirm' };
-    return { title, description, url, card, square };
+    return { title, description, url: baseUrl, card, square };
   }
 
   /**
@@ -417,7 +584,7 @@ export class LinkPreviewService {
    * whose deal it is, with the car photo the deal page shows (2026-10-21). Only while it takes
    * bookings; a closed, full, taken down or expired one gets the generic card.
    */
-  private async deal(code: string): Promise<Resolved | null> {
+  private async deal(code: string, locale: PublicLocale = 'zh-Hant'): Promise<Resolved | null> {
     const deal = await this.prisma.deal.findUnique({
       where: { code },
       select: {
@@ -435,19 +602,34 @@ export class LinkPreviewService {
         driver: {
           select: {
             profile: { select: { name: true } },
-            profilePage: { select: { blockedAt: true, photos: { orderBy: { createdAt: 'desc' }, take: 1, select: { storageKey: true } } } },
+            profilePage: { select: { blockedAt: true, enName: true, photos: { orderBy: { createdAt: 'desc' }, take: 1, select: { storageKey: true } } } },
           },
         },
       },
     });
     if (!deal || deal.deletedAt || deal.status !== 'OPEN' || (deal.pickupUntil ?? deal.pickupAt) <= new Date()) return null;
     if (deal.maxBookings !== null && deal._count.bookings >= deal.maxBookings) return null;
-    const name = deal.driver.profile?.name;
+    const rawName = deal.driver.profile?.name;
     const page = deal.driver.profilePage;
-    const title = `【特價車】${formatDealTime(deal)} ${deal.origin} → ${deal.destination}`;
-    const description = `${dealPriceText(deal)}。${name ? `${name}的特價車，` : ''}點開預約，不用註冊。`;
+    const enName = page?.enName || null;
     const photoKey = page && !page.blockedAt ? (page.photos[0]?.storageKey ?? null) : null;
-    return { title, description, url: `${this.config.publicBaseUrl}/d/${code}`, card: null, square: { kind: 'driver', name: name || '司機', photoKey } };
+    const baseUrl = `${this.config.publicBaseUrl}/d/${code}`;
+    const url = locale === 'zh-Hant' ? baseUrl : `${baseUrl}?lang=${locale}`;
+    if (locale === 'en') {
+      const displayName = rawName || enName ? formatDriverDisplayName(rawName, enName, 'en', { compact: true }) : '';
+      const title = `[Special Deal] ${formatDealTime(deal, 'en')} ${deal.origin} → ${deal.destination}`;
+      const description = `${dealPriceText(deal, 'en')}. ${displayName ? `${displayName}'s special deal. ` : ''}Book online, no sign-up needed.`;
+      return { title, description, url, card: null, square: { kind: 'driver', name: displayName || 'Driver', photoKey } };
+    }
+    if (locale === 'zh-Hans') {
+      const displayName = rawName ? toSimplified(rawName) : '';
+      const title = `【特价车】${formatDealTime(deal, 'zh-Hans')} ${toSimplified(deal.origin)} → ${toSimplified(deal.destination)}`;
+      const description = `${dealPriceText(deal, 'zh-Hans')}。${displayName ? `${displayName}的特价车，` : ''}点开预约，不用注册。`;
+      return { title, description, url, card: null, square: { kind: 'driver', name: displayName || '司机', photoKey } };
+    }
+    const title = `【特價車】${formatDealTime(deal)} ${deal.origin} → ${deal.destination}`;
+    const description = `${dealPriceText(deal)}。${rawName ? `${rawName}的特價車，` : ''}點開預約，不用註冊。`;
+    return { title, description, url, card: null, square: { kind: 'driver', name: rawName || '司機', photoKey } };
   }
 
   /** The whole stored photo, fitted inside a picture's photo space (never cut), as a data: URL the SVG can draw. */

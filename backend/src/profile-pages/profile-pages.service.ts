@@ -1,5 +1,14 @@
 import { HttpStatus, Inject, Injectable } from '@nestjs/common';
-import { DEAL_CLASH_HOURS, PROFILE_PHOTO_MAX, PROFILE_PHOTO_MAX_BYTES, plateRegions, type BookingCreate, type BookingQuote, type ProfilePageUpdate } from '@masterdriver/shared';
+import {
+  DEAL_CLASH_HOURS,
+  PROFILE_PHOTO_MAX,
+  PROFILE_PHOTO_MAX_BYTES,
+  normalizePublicLocale,
+  plateRegions,
+  type BookingCreate,
+  type BookingQuote,
+  type ProfilePageUpdate,
+} from '@masterdriver/shared';
 import { Prisma, type BookingStatus } from '../../generated/prisma';
 import { APP_CONFIG, type AppConfig } from '../config';
 import { randomCode } from '../common/crypto';
@@ -232,14 +241,16 @@ export class ProfilePagesService {
         passengerWechat: input.passengerWechat ?? null,
         notes: input.notes,
         source: input.source,
+        locale: input.locale ?? 'zh-Hant',
         ip: ip ?? null,
         createdAt: now,
       },
-      select: { id: true, code: true, origin: true, destination: true, pickupAt: true },
+      select: { id: true, code: true, origin: true, destination: true, pickupAt: true, locale: true },
     });
     await this.notifications.send({ userId: page.userId, kind: 'BOOKING_NEW', group: 'BOOKINGS', booking });
     telemetry.domain('booking.create');
-    return { code: booking.code, url: `${this.config.publicBaseUrl}/b/${booking.code}` };
+    const langQuery = booking.locale && booking.locale !== 'zh-Hant' ? `?lang=${booking.locale}` : '';
+    return { code: booking.code, url: `${this.config.publicBaseUrl}/b/${booking.code}${langQuery}` };
   }
 
   /** What the passenger sees behind their own link: the request, the driver's answer, and where to go next. */
@@ -249,12 +260,15 @@ export class ProfilePagesService {
       include: { ...bookingInclude, page: { include: pageInclude } },
     });
     if (!booking) throw this.bookingNotFound();
+    const locale = normalizePublicLocale(booking.locale) ?? 'zh-Hant';
+    const langQuery = locale !== 'zh-Hant' ? `?lang=${locale}` : '';
     return {
       ...this.bookingFields(booking),
       driverName: booking.page.user.profile?.name ?? null,
+      driverEnName: booking.page.enName || null,
       pageCode: booking.page.published ? booking.page.code : null,
       // Once it is an order, the passenger continues on that order's confirmation page.
-      confirmUrl: booking.order ? `/c/${booking.order.confirmCode}` : null,
+      confirmUrl: booking.order ? `/c/${booking.order.confirmCode}${langQuery}` : null,
     };
   }
 
@@ -338,6 +352,7 @@ export class ProfilePagesService {
       status: 'QUOTED',
       quoteMinor: Math.round(input.amount * 100),
       quoteCurrency: input.currency,
+      quoteTags: input.tags ?? [],
       quoteNote: input.note ?? null,
       quotedAt: now,
     });
@@ -380,6 +395,8 @@ export class ProfilePagesService {
       color: profile?.color ?? null,
       plateType: profile?.plateType ?? null,
       intro: page.intro,
+      enName: page.enName,
+      enIntro: page.enIntro,
       routes: page.routes,
       languages: page.languages,
       regions: page.regions,
@@ -412,6 +429,12 @@ export class ProfilePagesService {
       url,
       /** What the driver pastes to share the page: a few lines about them, then the link. */
       shareText: profileShareText(view, url),
+      /** Per-language share payloads so the driver can send a tailored link to each client. */
+      shareByLocale: {
+        'zh-Hant': { url: `${url}?lang=zh-Hant`, text: profileShareText(view, `${url}?lang=zh-Hant`, 'zh-Hant') },
+        'zh-Hans': { url: `${url}?lang=zh-Hans`, text: profileShareText(view, `${url}?lang=zh-Hans`, 'zh-Hans') },
+        en: { url: `${url}?lang=en`, text: profileShareText(view, `${url}?lang=en`, 'en') },
+      },
       photoLimit: PROFILE_PHOTO_MAX,
       photosAvailable: this.storage.available,
     };
@@ -440,7 +463,9 @@ export class ProfilePagesService {
       passengerWechat: row.passengerWechat,
       notes: row.notes,
       quote: money(row.quoteMinor, row.quoteCurrency),
+      quoteTags: row.quoteTags,
       quoteNote: row.quoteNote,
+      locale: normalizePublicLocale(row.locale) ?? 'zh-Hant',
       quotedAt: row.quotedAt?.toISOString() ?? null,
       createdAt: row.createdAt.toISOString(),
     };

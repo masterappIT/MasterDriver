@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { PUBLIC_LOCALES, QUOTE_TAG_KEYS } from './i18n-terms';
 import { passengerPhoneSchema } from './schemas';
 
 /** 名片頁 and booking requests. */
@@ -19,6 +20,8 @@ export const profilePageUpdateSchema = z
     /** 讓搜尋引擎找到我: index the published page (while the platform allows indexing). */
     searchable: z.boolean(),
     intro: z.string().trim().max(500),
+    enName: z.string().trim().max(60),
+    enIntro: z.string().trim().max(500),
     /** e.g. 「香港 ⇄ 深圳灣」; shown as written. */
     routes: list(8, 60),
     languages: list(6, 20),
@@ -71,6 +74,8 @@ export const bookingCreateSchema = z.object({
     .regex(/^[A-Za-z0-9_-]{0,30}$/)
     .optional()
     .transform((value) => value || undefined),
+  /** Language of the public page when the passenger submitted the request. */
+  locale: z.enum(PUBLIC_LOCALES).default('zh-Hant'),
 })
   .refine((value) => !(value.transfer && value.roundTrip), { message: 'ONE_JOURNEY_KIND', path: ['roundTrip'] })
   .refine((value) => !value.roundTrip || value.returnPickupAt !== undefined, {
@@ -88,6 +93,11 @@ export type BookingCreate = z.infer<typeof bookingCreateSchema>;
 export const bookingQuoteSchema = z.object({
   amount: z.number().min(0).max(1_000_000),
   currency: z.enum(['HKD', 'CNY', 'MOP']),
+  tags: z
+    .array(z.enum(QUOTE_TAG_KEYS))
+    .max(QUOTE_TAG_KEYS.length)
+    .optional()
+    .transform((values) => (values ? [...new Set(values)] : undefined)),
   note: z
     .string()
     .trim()

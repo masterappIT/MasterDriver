@@ -20,7 +20,7 @@ const onWhatsApp = (phone: string) => Boolean(props.whatsapp) && digits(phone) =
 const otherWhatsApp = computed(() => (props.whatsapp && !(props.phones ?? []).some(onWhatsApp) ? props.whatsapp : null));
 
 async function copy(text: string, done: string) {
-  toast((await copyText(text)) ? done : '複製失敗，請長按文字自行複製');
+  toast((await copyText(text)) ? t(done) : t('複製失敗，請長按文字自行複製'));
 }
 </script>
 

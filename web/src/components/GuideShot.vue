@@ -71,7 +71,7 @@ defineProps<{ name: GuideShotName }>();
       <span class="shot__muted">{{ t('8 小時共 HK$2,000') }}</span>
     </div>
 
-    <div v-else-if="name === 'share' || name === 'deal-share' || name === 'charter-share'" class="shot__bubble">
+    <div v-else-if="name === 'share' || name === 'charter-share'" class="shot__bubble">
       <template v-if="name === 'charter-share'">
         <strong>{{ t('【有單・包鐘】10/25（日）09:00 起 8 小時') }}</strong>
         <span>{{ t('深圳灣口岸 上車，原地結束') }}</span>
@@ -80,20 +80,28 @@ defineProps<{ name: GuideShotName }>();
         <span>{{ t('超時每小時 HK$250，每 30 分鐘計，15 分鐘內不計') }}</span>
         <span class="shot__link">{{ t('搶單：') }}masterdriverapp…/o/…</span>
       </template>
-      <template v-else-if="name === 'share'">
+      <template v-else>
         <strong>{{ t('【有單】10/25（日）15:40') }}</strong>
         <span>{{ t('澳門 → 香港') }}</span>
         <span>{{ t('2人｜2件行李｜7座') }}</span>
         <span>RMB¥400</span>
         <span class="shot__link">{{ t('搶單：') }}masterdriverapp…/o/…</span>
       </template>
-      <template v-else>
+    </div>
+
+    <div v-else-if="name === 'deal-share'" class="shot__stack">
+      <div class="shot__segments shot__segments--card">
+        <span class="on">繁體</span>
+        <span>简体</span>
+        <span>English</span>
+      </div>
+      <div class="shot__bubble">
         <strong>{{ t('【特價車】10/25（日）16:00') }}</strong>
         <span>{{ t('深圳灣口岸 → 香港國際機場') }}</span>
         <span>{{ t('包車 RMB¥350（原價 RMB¥500）') }}</span>
         <span>{{ t('點開預約，不用註冊') }}</span>
         <span class="shot__link">masterdriverapp…/d/…</span>
-      </template>
+      </div>
     </div>
 
     <div v-else-if="name === 'dispatched'" class="shot__mock">
@@ -162,7 +170,10 @@ defineProps<{ name: GuideShotName }>();
     </div>
 
     <div v-else-if="name === 'pay-confirm'" class="shot__mock">
-      <strong>{{ t('付款給 陳師傅') }}</strong>
+      <div class="shot__head-row">
+        <strong>{{ t('付款給 陳師傅') }}</strong>
+        <span class="shot__lang-pill">繁 / 简 / EN</span>
+      </div>
       <div class="shot__row"><span>{{ t('微信收款') }}</span><strong>RMB¥500</strong></div>
       <div class="shot__row"><span>{{ t('轉數快 FPS') }}</span><strong>{{ t('複製') }}</strong></div>
       <span class="shot__muted">{{ t('車費付給陳師傅，平台不經手。') }}</span>
@@ -192,11 +203,18 @@ defineProps<{ name: GuideShotName }>();
       <span class="shot__button">{{ t('預約這位師傅') }}</span>
     </div>
 
-    <div v-else-if="name === 'card-share'" class="shot__bubble">
-      <strong>{{ t('【跨境接送】陳師傅') }}</strong>
-      <span>{{ t('7座商務車｜7座｜兩地牌') }}</span>
-      <span>{{ t('要用車直接在這裡約我，不用註冊：') }}</span>
-      <span class="shot__link">masterdriverapp…/p/…</span>
+    <div v-else-if="name === 'card-share'" class="shot__stack">
+      <div class="shot__segments shot__segments--card">
+        <span class="on">繁體</span>
+        <span>简体</span>
+        <span>English</span>
+      </div>
+      <div class="shot__bubble">
+        <strong>{{ t('【跨境接送】陳師傅') }}</strong>
+        <span>{{ t('7座商務車｜7座｜兩地牌') }}</span>
+        <span>{{ t('要用車直接在這裡約我，不用註冊：') }}</span>
+        <span class="shot__link">masterdriverapp…/p/…</span>
+      </div>
     </div>
 
     <div v-else-if="name === 'quote'" class="shot__mock">
@@ -448,6 +466,35 @@ defineProps<{ name: GuideShotName }>();
   color: var(--status-confirmed);
 }
 /* A chat bubble with the link in it, as it looks in WeChat or WhatsApp. */
+.shot__stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+  width: 100%;
+  max-width: 260px;
+}
+.shot__segments--card {
+  background: var(--color-surface);
+  box-shadow: var(--shadow-card);
+  font-size: var(--font-caption);
+}
+.shot__head-row {
+  display: flex;
+  align-self: stretch;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-xs);
+}
+.shot__lang-pill {
+  flex-shrink: 0;
+  padding: 1px var(--space-sm);
+  border-radius: var(--radius-pill);
+  background: var(--color-tint);
+  color: var(--color-primary-dark);
+  font-size: 10px;
+  font-weight: 700;
+  white-space: nowrap;
+}
 .shot__bubble {
   display: flex;
   flex-direction: column;

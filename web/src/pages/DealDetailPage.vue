@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
+import type { PublicLocale } from '@masterdriver/shared/i18n-terms';
 import { api, errorText } from '../api';
 import { BOOKING_STATUS } from '../booking';
 import { DEAL_STATE, dealLimits, dealTime, type DealBookingLine, type DriverDeal } from '../deal';
@@ -10,7 +11,7 @@ import PageBack from '../components/PageBack.vue';
 import TonePill from '../components/TonePill.vue';
 import { copyText, inWeChat, whatsappLink } from '../device';
 import { loadLine, money, shortTime } from '../format';
-import { t } from '../i18n';
+import { language, t } from '../i18n';
 import { toast } from '../toast';
 
 /**
@@ -26,6 +27,17 @@ const deal = ref<DriverDeal | null>(null);
 const error = ref('');
 const busy = ref(false);
 const showCard = ref(false);
+const shareLang = ref<PublicLocale>(language.value);
+const SHARE_LANGS: { value: PublicLocale; label: string }[] = [
+  { value: 'zh-Hant', label: '繁體' },
+  { value: 'zh-Hans', label: '简体' },
+  { value: 'en', label: 'English' },
+];
+const activeShare = computed(() => {
+  const shown = deal.value;
+  if (!shown) return { url: '', wechat: '', whatsapp: '' };
+  return shown.shareByLocale?.[shareLang.value] ?? { url: `${shown.url}?lang=${shareLang.value}`, ...shown.share };
+});
 
 /** Waiting for the driver: to be accepted (我確認), or booked and waiting for their order (自動接受). */
 const toAnswer = computed(() => deal.value?.bookings.filter((booking) => booking.status === 'PENDING' || booking.status === 'ACCEPTED') ?? []);
@@ -47,8 +59,8 @@ async function load() {
   }
 }
 
-async function copy(text: string, done: string) {
-  toast((await copyText(t(text))) ? done : '複製失敗，請長按文字自行複製');
+async function copy(text: string, done: string, verbatim = false) {
+  toast((await copyText(verbatim ? text : t(text))) ? done : '複製失敗，請長按文字自行複製');
 }
 
 async function close() {
@@ -145,16 +157,29 @@ onBeforeUnmount(() => {
       </section>
 
       <section v-if="deal.state === 'OPEN'" class="card">
-        <span class="section-label">{{ t('發給乘客') }}</span>
-        <GroupText :text="inWeChat ? deal.share.wechat : deal.share.whatsapp" :link-note="t('乘客打開這條連結預約，不用註冊')" />
+        <div class="deal__lang-bar">
+          <span class="section-label">{{ t('發給乘客') }}</span>
+          <div class="segment deal__lang-segment" role="group" :aria-label="t('發送語言')">
+            <button
+              v-for="item in SHARE_LANGS"
+              :key="item.value"
+              type="button"
+              :aria-pressed="shareLang === item.value"
+              @click="shareLang = item.value"
+            >
+              {{ item.label }}
+            </button>
+          </div>
+        </div>
+        <GroupText :text="inWeChat ? activeShare.wechat : activeShare.whatsapp" verbatim :link-note="t('乘客打開這條連結預約，不用註冊')" />
         <div class="deal__pair">
-          <button class="button" type="button" @click="copy(deal.share.wechat, '已複製，到微信貼上')">{{ t('複製（微信）') }}</button>
-          <button class="button outline" type="button" @click="copy(deal.share.whatsapp, '已複製，到 WhatsApp 貼上')">{{ t('複製（WhatsApp）') }}</button>
+          <button class="button" type="button" @click="copy(activeShare.wechat, '已複製，到微信貼上', true)">{{ t('複製（微信）') }}</button>
+          <button class="button outline" type="button" @click="copy(activeShare.whatsapp, '已複製，到 WhatsApp 貼上', true)">{{ t('複製（WhatsApp）') }}</button>
         </div>
         <button class="button secondary block deal__gap" type="button" @click="showCard = true">{{ t('做成分享圖') }}</button>
         <div class="deal__links">
-          <a v-if="!inWeChat" :href="whatsappLink(t(deal.share.whatsapp))" target="_blank" rel="noopener">{{ t('用 WhatsApp 分享') }}</a>
-          <RouterLink :to="`/d/${deal.code}`">{{ t('看乘客看到的頁面') }}</RouterLink>
+          <a v-if="!inWeChat" :href="whatsappLink(activeShare.whatsapp)" target="_blank" rel="noopener">{{ t('用 WhatsApp 分享') }}</a>
+          <RouterLink :to="`/d/${deal.code}?lang=${shareLang}`">{{ t('看乘客看到的頁面') }}</RouterLink>
         </div>
         <p class="hint">{{ t('分享圖適合朋友圈、小紅書這些不顯示連結預覽的地方，乘客掃碼就能預約。') }}</p>
       </section>
@@ -196,12 +221,26 @@ onBeforeUnmount(() => {
         <button class="deal__remove" type="button" :disabled="busy" @click="remove">{{ t('刪除這個特價車') }}</button>
       </section>
 
-      <DealCardSheet v-if="showCard" :deal="deal" @close="showCard = false" />
+      <DealCardSheet v-if="showCard" v-model:locale="shareLang" :deal="deal" @close="showCard = false" />
     </template>
   </div>
 </template>
 
 <style scoped>
+.deal__lang-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  margin-bottom: var(--space-xs);
+}
+.deal__lang-bar .section-label {
+  margin-bottom: 0;
+  white-space: nowrap;
+}
+.deal__lang-segment {
+  max-width: 210px;
+}
 .deal__trip {
   display: flex;
   flex-direction: column;

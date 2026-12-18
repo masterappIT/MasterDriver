@@ -53,6 +53,8 @@ interface UserDetail {
     blockedAt: string | null;
     blockedReason: string | null;
     intro: string;
+    enName?: string | null;
+    enIntro?: string | null;
     routes: string[];
     languages: string[];
     regions: string[];
@@ -761,6 +763,8 @@ onBeforeUnmount(() => {
             <div><dt>WhatsApp</dt><dd>{{ user.profilePage.whatsapp ?? '—' }}</dd></div>
             <div><dt>收款方式</dt><dd>{{ user.paymentMethods }} 個</dd></div>
             <div class="is-wide"><dt>介紹</dt><dd>{{ user.profilePage.intro || '—' }}</dd></div>
+            <div v-if="user.profilePage.enName"><dt>英文稱呼</dt><dd>{{ user.profilePage.enName }}</dd></div>
+            <div v-if="user.profilePage.enIntro" class="is-wide"><dt>英文介紹</dt><dd>{{ user.profilePage.enIntro }}</dd></div>
             <div><dt>路線</dt><dd>{{ user.profilePage.routes.join('、') || '—' }}</dd></div>
             <div><dt>語言</dt><dd>{{ user.profilePage.languages.join('、') || '—' }}</dd></div>
             <div><dt>服務地區</dt><dd>{{ user.profilePage.regions.join('、') || '—' }}</dd></div>

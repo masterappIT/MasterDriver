@@ -1,9 +1,9 @@
-import { PROFILE_PHOTO_MAX } from '@masterdriver/shared';
+import { PROFILE_PHOTO_MAX, normalizePublicLocale } from '@masterdriver/shared';
 import type { Prisma } from '../../generated/prisma';
 import { transferPlacesOf } from './share-text';
 
 /** The 名片頁 fields that say how to reach someone, and whether the page is public. */
-const contactPageSelect = { select: { code: true, published: true, wechatId: true, whatsapp: true } } as const;
+const contactPageSelect = { select: { code: true, published: true, wechatId: true, whatsapp: true, enName: true } } as const;
 /**
  * The driver's page also carries the vehicle photo, which the passenger sees on their link. A page
  * from when several were allowed gives its newest.
@@ -22,11 +22,17 @@ export const orderInclude = {
   },
   claimedBy: claimerSelect,
   // 接駁: every leg of the trip, in order, through the trip's first leg.
-  journeyHead: { include: { journeyLegs: { orderBy: { legIndex: 'asc' }, include: { claimedBy: claimerSelect } }, tripGroup: tripGroupSelect } },
+  journeyHead: {
+    include: {
+      journeyLegs: { orderBy: { legIndex: 'asc' }, include: { claimedBy: claimerSelect } },
+      tripGroup: tripGroupSelect,
+      booking: { select: { id: true, locale: true } },
+    },
+  },
   // 行程群: on the order itself, or on the first leg of its trip.
   tripGroup: tripGroupSelect,
-  // 預約: whether the order was made from a passenger's booking request.
-  booking: { select: { id: true } },
+  // 預約: whether the order was made from a passenger's booking request, and its language.
+  booking: { select: { id: true, locale: true } },
   // 拼車: the parties on board, the ones still on (confirmed) in the order they asked.
   carpool: {
     select: {
@@ -54,6 +60,10 @@ function progressOf(order: { departedAt: Date | null; arrivedAt: Date | null; pi
 
 /** The legs of the trip this order belongs to, or null when it is a single order. */
 export const legsOf = (order: OrderWithPeople): JourneyLeg[] | null => order.journeyHead?.journeyLegs ?? null;
+
+/** Booking request of this order, or of the first leg when viewing another leg of the same trip. */
+export const bookingOf = (order: Pick<OrderWithPeople, 'booking' | 'journeyHead'>) =>
+  order.booking ?? order.journeyHead?.booking ?? null;
 
 /**
  * Taken by a driver whose account was deleted since: 刪除用戶 keeps when it was taken and takes
@@ -107,7 +117,7 @@ function spreadOf(order: OrderWithPeople) {
   return money(order.passengerPriceMinor - paid.reduce((sum, leg) => sum + (leg.driverPriceMinor as number), 0), order.passengerCurrency);
 }
 
-type ContactPage = { code: string; published: boolean; wechatId: string; whatsapp: string } | null;
+type ContactPage = { code: string; published: boolean; wechatId: string; whatsapp: string; enName?: string } | null;
 
 /**
  * The WeChat ID and WhatsApp number someone put on their 名片頁, for the other
@@ -135,6 +145,7 @@ function driverOf(order: Pick<OrderWithPeople, 'claimedBy'>) {
   const profile = claimer.profile;
   return {
     name: profile?.name ?? null,
+    enName: claimer.profilePage?.enName || null,
     hkPlate: profile?.hkPlate ?? null,
     macauPlate: profile?.macauPlate ?? null,
     mainlandPlate: profile?.mainlandPlate ?? null,
@@ -427,7 +438,7 @@ export function toOrderView(order: OrderWithPeople, viewer: Viewer, baseUrl: str
           paidAt: order.paidAt?.toISOString() ?? null,
           links: linksOf(order, baseUrl),
           // The passenger of a booking already has a link that leads to the confirmation page.
-          fromBooking: Boolean(order.booking),
+          fromBooking: Boolean(bookingOf(order)),
         }
       : {}),
   };
@@ -450,6 +461,7 @@ function passengerLeg(leg: JourneyLeg, confirmCode: string) {
     progress: progressOf(leg),
     driver: driver && {
       name: driver.name,
+      enName: driver.enName,
       // The driver may keep their plates from passengers; the page then says to ask before boarding.
       platesHidden: driver.hidePlates,
       hkPlate: driver.hidePlates ? null : driver.hkPlate,
@@ -496,6 +508,7 @@ export function toPassengerView(order: OrderWithPeople, now = new Date()) {
   const transfer = several && !roundTrip;
   return {
     status,
+    locale: normalizePublicLocale(bookingOf(order)?.locale) ?? null,
     pickupAt: lead.pickupAt,
     origin: lead.origin,
     destination: shown && !roundTrip ? shown[shown.length - 1].destination : lead.destination,
@@ -508,6 +521,7 @@ export function toPassengerView(order: OrderWithPeople, now = new Date()) {
     // 包鐘: the hours and how 超時 is counted; never part of a 接駁 or 往返.
     charter: passengerCharterOf(order),
     dispatcherName: order.dispatcher.profile?.name ?? null,
+    dispatcherEnName: order.dispatcher.profilePage?.enName || null,
     // Who arranged the trip, for questions and changes. The passenger got this link from them,
     // so their phone, WeChat ID and WhatsApp are theirs to give here. Left out while they drive
     // the whole trip themselves: the driver's card already is them. Once that trip is over the
@@ -517,6 +531,7 @@ export function toPassengerView(order: OrderWithPeople, now = new Date()) {
         ? null
         : {
             name: order.dispatcher.profile?.name ?? null,
+            enName: order.dispatcher.profilePage?.enName || null,
             phone: `${order.dispatcher.countryCode} ${order.dispatcher.phone}`,
             phones: phonesOf(order.dispatcher),
             ...pageContactOf(order.dispatcher.profilePage),

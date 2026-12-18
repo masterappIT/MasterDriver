@@ -2,13 +2,14 @@
 import { computed, onMounted, reactive, ref } from 'vue';
 import { api, apiFetch, errorText } from '../api';
 import { copyText, inWeChat } from '../device';
-import { mediaUrl } from '../native';
+import { canShareUrl, mediaUrl, shareUrl } from '../native';
 import PageBack from '../components/PageBack.vue';
 import AppIcon from '../components/AppIcon.vue';
 import GroupText from '../components/GroupText.vue';
 import PhotoCrop from '../components/PhotoCrop.vue';
 import NameCardSheet from '../components/NameCardSheet.vue';
-import { t } from '../i18n';
+import { EN_INTRO_PRESETS, type PublicLocale } from '@masterdriver/shared/i18n-terms';
+import { language, t } from '../i18n';
 import { plateKind } from '../format';
 import { toast } from '../toast';
 
@@ -25,6 +26,7 @@ interface MyPage {
   url: string;
   /** A few lines about the driver and the link, to paste where the page is shared. */
   shareText: string;
+  shareByLocale?: Record<PublicLocale, { url: string; text: string }>;
   published: boolean;
   /** 讓搜尋引擎找到我 (2026-10-22). */
   searchable: boolean;
@@ -32,6 +34,8 @@ interface MyPage {
   blocked: { at: string; reason: string } | null;
   hasDriverProfile: boolean;
   intro: string;
+  enName?: string;
+  enIntro?: string;
   routes: string[];
   languages: string[];
   regions: string[];
@@ -62,7 +66,20 @@ const plateLabel = computed(() => {
   if (!shown) return null;
   return [plateKind(shown), shown.seats ? `${shown.seats}座` : ''].filter(Boolean).join('・') || null;
 });
-const form = reactive({ intro: '', languages: [] as string[], otherLanguages: '', wechatId: '', whatsapp: '' });
+/** Target language for the outgoing link, share copy and QR card (isolated from the driver app UI). */
+const shareLang = ref<PublicLocale>(language.value);
+const SHARE_LANGS: { value: PublicLocale; label: string }[] = [
+  { value: 'zh-Hant', label: '繁體' },
+  { value: 'zh-Hans', label: '简体' },
+  { value: 'en', label: 'English' },
+];
+const activeShare = computed(() => {
+  const shown = page.value;
+  if (!shown) return { url: '', text: '' };
+  return shown.shareByLocale?.[shareLang.value] ?? { url: `${shown.url}?lang=${shareLang.value}`, text: shown.shareText };
+});
+
+const form = reactive({ intro: '', enName: '', enIntro: '', languages: [] as string[], otherLanguages: '', wechatId: '', whatsapp: '' });
 
 /**
  * The page opens on sharing: the content and the photos are folded into one line each, and open
@@ -75,6 +92,7 @@ const contentSummary = computed(() => {
   if (!shown) return '';
   const parts = [
     shown.intro ? '介紹' : '',
+    shown.enIntro || shown.enName ? '英文版' : '',
     shown.languages.length ? `${shown.languages.length} 種語言` : '',
     shown.wechatId ? '微信號' : '',
     shown.whatsapp ? 'WhatsApp' : '',
@@ -91,6 +109,8 @@ function toggleLanguage(language: string) {
 function fill(loaded: MyPage) {
   page.value = loaded;
   form.intro = loaded.intro;
+  form.enName = loaded.enName ?? '';
+  form.enIntro = loaded.enIntro ?? '';
   form.languages = loaded.languages.filter((language) => COMMON_LANGUAGES.includes(language));
   form.otherLanguages = loaded.languages.filter((language) => !COMMON_LANGUAGES.includes(language)).join('、');
   form.wechatId = loaded.wechatId ?? '';
@@ -105,6 +125,8 @@ async function save(published?: boolean) {
     fill(
       await api<MyPage>('PUT', '/me/profile-page', {
         intro: form.intro,
+        enName: form.enName,
+        enIntro: form.enIntro,
         // 常走路線 and 服務地區 are no longer asked for or shown; what was saved is left as it is.
         routes: page.value?.routes ?? [],
         regions: page.value?.regions ?? [],
@@ -183,7 +205,7 @@ async function removePhoto(id: string) {
 /** The link with a few lines saying whose page it is, or the link alone. */
 async function copyShare() {
   if (!page.value) return;
-  toast((await copyText(t(page.value.shareText))) ? '已複製名片文字和連結，到群裡或聊天長按貼上' : '複製失敗，請長按文字自行複製');
+  toast((await copyText(activeShare.value.text)) ? '已複製名片文字和連結，到群裡或聊天長按貼上' : '複製失敗，請長按文字自行複製');
 }
 
 /**
@@ -191,7 +213,7 @@ async function copyShare() {
  * page's picture and words, which pasting a link into WeChat never does. WeChat's own browser has
  * no share menu, so there it says how to open the page in the phone's browser instead.
  */
-const canShare = typeof navigator.share === 'function';
+const canShare = canShareUrl();
 const shareHint = ref(false);
 async function sharePage() {
   if (!page.value) return;
@@ -199,17 +221,13 @@ async function sharePage() {
     shareHint.value = true;
     return;
   }
-  try {
-    await navigator.share({ url: page.value.url });
-  } catch (e) {
-    // Closing the menu is not a failure; anything else falls back to copying.
-    if ((e as DOMException).name !== 'AbortError') await copyLink();
-  }
+  const outcome = await shareUrl(activeShare.value.url);
+  if (outcome === 'failed') await copyLink();
 }
 
 async function copyLink() {
   if (!page.value) return;
-  toast((await copyText(page.value.url)) ? '已複製名片頁連結' : '複製失敗，請長按連結自行複製');
+  toast((await copyText(activeShare.value.url)) ? '已複製名片頁連結' : '複製失敗，請長按連結自行複製');
 }
 
 onMounted(async () => {
@@ -240,14 +258,28 @@ onMounted(async () => {
           {{ t(`平台收到投訴後下架了你的名片頁，原因：${page.blocked.reason}。修改內容後請聯絡客服恢復，恢復前不能公開。`) }}
           <RouterLink to="/support">{{ t('聯絡客服') }}</RouterLink>
         </div>
-        <GroupText :text="page.shareText" :link-note="t('藍色是你的名片頁連結，會和文字一起複製')" />
+        <div class="my-page__lang-bar">
+          <span class="my-page__lang-label">{{ t('發送語言') }}</span>
+          <div class="segment my-page__lang-segment" role="group" :aria-label="t('發送語言')">
+            <button
+              v-for="item in SHARE_LANGS"
+              :key="item.value"
+              type="button"
+              :aria-pressed="shareLang === item.value"
+              @click="shareLang = item.value"
+            >
+              {{ item.label }}
+            </button>
+          </div>
+        </div>
+        <GroupText :text="activeShare.text" verbatim :link-note="t('藍色是你的名片頁連結，會和文字一起複製')" />
         <template v-if="canShare || inWeChat">
           <button class="button block my-page__share" type="button" @click="sharePage">{{ t('分享名片頁') }}</button>
           <p v-if="shareHint" class="my-page__share-hint">{{ t('在微信裡不能直接分享卡片：點右上角「…」→「在瀏覽器打開」，再按「分享名片頁」。') }}</p>
         </template>
         <div class="my-page__actions">
           <button class="button" :class="{ secondary: canShare || inWeChat }" type="button" @click="copyShare">{{ t('複製名片') }}</button>
-          <RouterLink class="button secondary" :to="`/p/${page.code}`">{{ t('預覽') }}</RouterLink>
+          <RouterLink class="button secondary" :to="`/p/${page.code}?lang=${shareLang}`">{{ t('預覽') }}</RouterLink>
         </div>
         <button class="my-page__link-only" type="button" @click="copyLink">{{ t('只複製連結') }}</button>
         <!-- For where a link shows no preview: WeChat, 朋友圈, 小紅書. -->
@@ -269,6 +301,26 @@ onMounted(async () => {
           <span>{{ t('介紹自己') }}</span>
           <textarea v-model="form.intro" class="line-input" maxlength="500" :placeholder="t('例如：十年跨境接送經驗，準時、車廂整潔')" />
         </label>
+        <label class="line-field">
+          <span>{{ t('英文稱呼（選填，給外語客看）') }}</span>
+          <input v-model="form.enName" class="line-input" maxlength="60" :placeholder="t('例如：Mr. Chan')" />
+        </label>
+        <div class="line-field">
+          <span>{{ t('英文介紹（選填，給外語客看）') }}</span>
+          <div class="chips my-page__languages">
+            <button
+              v-for="preset in EN_INTRO_PRESETS"
+              :key="preset.id"
+              class="chip"
+              :class="{ 'chip--on': form.enIntro === preset.text }"
+              type="button"
+              @click="form.enIntro = preset.text"
+            >
+              {{ t(preset.label) }}
+            </button>
+          </div>
+          <textarea v-model="form.enIntro" class="line-input" maxlength="500" :placeholder="t('可點上方範本一鍵填入，再依需要微調')" />
+        </div>
         <div class="line-field">
           <span>{{ t('會說的語言') }}</span>
           <div class="chips my-page__languages">
@@ -361,7 +413,13 @@ onMounted(async () => {
 
     <NameCardSheet
       v-if="nameCardOpen && page"
+      v-model:locale="shareLang"
       :name="page.name ?? t('司機')"
+      :en-name="page.enName ?? ''"
+      :vehicle-type="page.vehicleType"
+      :color="page.color"
+      :seats="page.seats"
+      :plate-type="page.plateType"
       :vehicle="vehicleSummary"
       :languages="page.languages"
       :plate-regions="page.plateRegions"
@@ -377,6 +435,23 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+.my-page__lang-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  margin-bottom: var(--space-md);
+}
+.my-page__lang-label {
+  color: var(--color-text-secondary);
+  font-size: var(--font-label);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.my-page__lang-segment {
+  flex: 1;
+  max-width: 240px;
+}
 .my-page__switch {
   display: flex;
   align-items: center;

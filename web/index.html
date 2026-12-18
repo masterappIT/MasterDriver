@@ -31,7 +31,7 @@
     <meta name="twitter:card" content="summary" />
     <meta name="description" content="一條連結派單到多個群，司機搶單；名片頁讓客人直接約你。免費。" />
     <!--# endblock -->
-    <!--# include virtual="/__link-tags/$link_path" stub="home_tags" -->
+    <!--# include virtual="/__link-tags/$link_path?lang=$preview_lang" stub="home_tags" -->
     <!-- The loading screen: shown before any code arrives, so a slow connection never shows a blank page. -->
     <style>
       body {
@@ -116,19 +116,47 @@
       // Plain old JavaScript: it runs before the app's code, in every browser WeChat has used.
       (function () {
         try {
-          if (localStorage.getItem('md-language') === 'zh-Hans') {
-            var simplified = {
-              '司機幫': '司机帮',
-              '載入中…': '载入中…',
-              '網路較慢，還沒載入完成。': '网络较慢，还没载入完成。',
-              '重新載入': '重新载入',
-            };
+          var isPublic = /^\/(p|b|c|d)\//.test(location.pathname);
+          var params = new URLSearchParams(location.search);
+          var qLang = params.get('lang');
+          var bootLang = null;
+          if (isPublic) {
+            var lower = qLang ? qLang.toLowerCase() : '';
+            if (lower === 'en' || lower.indexOf('en-') === 0) bootLang = 'en';
+            else if (lower === 'zh-hans' || lower === 'zh-cn' || lower === 'zh-sg') bootLang = 'zh-Hans';
+            else if (lower === 'zh-hant' || lower === 'zh-hk' || lower === 'zh-tw' || lower === 'zh-mo') bootLang = 'zh-Hant';
+            else {
+              var nav = (navigator.language || '').toLowerCase();
+              if (nav.indexOf('zh-cn') === 0 || nav.indexOf('zh-sg') === 0 || nav.indexOf('zh-hans') === 0) bootLang = 'zh-Hans';
+              else if (nav.indexOf('zh') === 0) bootLang = 'zh-Hant';
+              else if (nav) bootLang = 'en';
+            }
+          } else if (localStorage.getItem('md-language') === 'zh-Hans') {
+            bootLang = 'zh-Hans';
+          }
+          var dict =
+            bootLang === 'en'
+              ? {
+                  '司機幫': '',
+                  '載入中…': 'Loading…',
+                  '網路較慢，還沒載入完成。': 'Slow connection, still loading.',
+                  '重新載入': 'Reload',
+                }
+              : bootLang === 'zh-Hans'
+                ? {
+                    '司機幫': '司机帮',
+                    '載入中…': '载入中…',
+                    '網路較慢，還沒載入完成。': '网络较慢，还没载入完成。',
+                    '重新載入': '重新载入',
+                  }
+                : null;
+          if (dict) {
             var nodes = document.querySelectorAll('[data-t]');
             for (var i = 0; i < nodes.length; i++) {
-              var text = simplified[nodes[i].getAttribute('data-t')];
-              if (text) nodes[i].textContent = text;
+              var key = nodes[i].getAttribute('data-t');
+              if (Object.prototype.hasOwnProperty.call(dict, key)) nodes[i].textContent = dict[key];
             }
-            document.documentElement.lang = 'zh-Hans';
+            document.documentElement.lang = bootLang;
           }
         } catch (e) {}
         // Still here after 10 seconds: offer 重新載入 and tell the server (see src/load-report.ts).

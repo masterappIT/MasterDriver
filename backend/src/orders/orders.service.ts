@@ -20,6 +20,7 @@ import {
   type CarpoolSeatPayment,
   type CarpoolSeatProgress,
   charterTotalMinor,
+  normalizePublicLocale,
 } from '@masterdriver/shared';
 import { Prisma, type NotificationKind, type OrderStatus } from '../../generated/prisma';
 import { APP_CONFIG, type AppConfig } from '../config';
@@ -35,7 +36,7 @@ import { telemetry } from '../observability/telemetry';
 import { PaymentMethodsService } from '../payment-methods/payment-methods.service';
 import { PrismaService } from '../prisma.service';
 import { PushService } from '../push/push.service';
-import { carpoolStopsOf, contactRevealAt, orderInclude, legsOf, passengerPriceOf, toOrderView, toPassengerView, viewerOf, linksOf, type OrderWithPeople } from './order-view';
+import { bookingOf, carpoolStopsOf, contactRevealAt, orderInclude, legsOf, passengerPriceOf, toOrderView, toPassengerView, viewerOf, linksOf, type OrderWithPeople } from './order-view';
 import { carpoolShareText, claimedShareText, dispatchShareText, passengerShareText, roundTripShareText, transferShareText } from './share-text';
 
 const ORDER_CODE_LENGTH = 10;
@@ -219,7 +220,11 @@ export class OrdersService {
             include: orderInclude,
           });
           if (fee > 0) await this.credits.charge(tx, userId, placed.id, fee);
-          if (input.bookingId) await this.takeBooking(tx, userId, input.bookingId, placed.id);
+          if (input.bookingId) {
+            await this.takeBooking(tx, userId, input.bookingId, placed.id);
+            const taken = await tx.bookingRequest.findUnique({ where: { id: input.bookingId }, select: { id: true, locale: true } });
+            if (taken) placed.booking = taken;
+          }
           if (carpool) return this.takeCarpool(tx, userId, carpool.id, placed.id, now);
           if (!second) return placed;
           const journey = { journeyKind: second.kind, sameDriver: second.sameDriver };
@@ -247,8 +252,7 @@ export class OrdersService {
         });
         telemetry.domain('order.create');
         void this.notifyPoolOrder(order, now);
-        // The order was read before the booking was tied to it; say so here rather than read it again.
-        return this.withShareTexts(input.bookingId ? { ...order, booking: { id: input.bookingId } } : order);
+        return this.withShareTexts(order);
       } catch (error) {
         // A random code collided with an existing one: try again with new codes.
         const collided = error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002';
@@ -1343,6 +1347,12 @@ export class OrdersService {
             : dispatchShareText(order, links.dispatch),
         claimed: driver ? claimedShareText(order, driver, liveLegs) : null,
         passenger: passengerShareText(order, head.passengerConfirm, liveLegs),
+        passengerLocale: normalizePublicLocale(bookingOf(order)?.locale) ?? null,
+        passengerByLocale: {
+          'zh-Hant': passengerShareText(order, `${head.passengerConfirm}?lang=zh-Hant`, liveLegs, 'zh-Hant'),
+          'zh-Hans': passengerShareText(order, `${head.passengerConfirm}?lang=zh-Hans`, liveLegs, 'zh-Hans'),
+          en: passengerShareText(order, `${head.passengerConfirm}?lang=en`, liveLegs, 'en'),
+        },
       },
     };
   }

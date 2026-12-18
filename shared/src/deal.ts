@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { PUBLIC_LOCALES } from './i18n-terms';
 import { CURRENCIES, passengerPhoneSchema } from './schemas';
 
 /**
@@ -109,5 +110,6 @@ export const dealBookingCreateSchema = z.object({
     .regex(/^[A-Za-z0-9_-]{0,30}$/)
     .optional()
     .transform((value) => value || undefined),
+  locale: z.enum(PUBLIC_LOCALES).default('zh-Hant'),
 });
 export type DealBookingCreate = z.infer<typeof dealBookingCreateSchema>;

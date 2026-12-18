@@ -255,3 +255,28 @@ test('包鐘 to the passenger and back to the group once a driver has it', () =>
     '【已派出】10/25（日）09:00 起包鐘 8 小時（深圳灣口岸上車）\n司機：陳師傅\n車牌：AB1234',
   );
 });
+
+test('passenger confirmation share text supports Simplified Chinese and English across trip types', () => {
+  const direct = passengerShareText({ ...order, showPassengerPrice: true }, 'https://x.test/c/xyz?lang=en', undefined, 'en');
+  assert.equal(
+    direct,
+    'Hello, your trip on Oct 15 (Thu) 14:30 (HK Time) (深圳灣口岸 → 香港國際機場) is arranged, Fare: HK$1,000. View driver details and confirm here: https://x.test/c/xyz?lang=en',
+  );
+
+  const zhHans = passengerShareText({ ...order, showPassengerPrice: true }, 'https://x.test/c/xyz?lang=zh-Hans', undefined, 'zh-Hans');
+  assert.equal(zhHans, '您好，您的行程 10/15(四)14:30 深圳湾口岸 → 香港国际机场 已安排，费用 HK$1,000，请按链接查看并确认：https://x.test/c/xyz?lang=zh-Hans');
+
+  const firstLeg = { ...order, legIndex: 1, showPassengerPrice: true, passengerPriceMinor: 150000 };
+  const secondLeg = { ...order, legIndex: 2, origin: '皇崗口岸', destination: '廣州南站', showPassengerPrice: false, passengerPriceMinor: null };
+  const handoffEn = passengerShareText(firstLeg, 'https://x.test/c/xyz?lang=en', [firstLeg, secondLeg], 'en');
+  assert.match(handoffEn, /2-car border handoff/);
+  assert.match(handoffEn, /Fare: HK\$1,500/);
+
+  const roundTripOut = { ...order, journeyKind: 'ROUND_TRIP' as const, legIndex: 1, showPassengerPrice: true };
+  const roundTripBack = { ...order, journeyKind: 'ROUND_TRIP' as const, legIndex: 2, origin: '香港國際機場', destination: '深圳灣口岸', showPassengerPrice: false, passengerPriceMinor: null };
+  const roundEn = passengerShareText(roundTripOut, 'https://x.test/c/xyz?lang=en', [roundTripOut, roundTripBack], 'en');
+  assert.match(roundEn, /round-trip booking \(Outbound .*Return /);
+
+  const charterEn = passengerShareText({ ...charter, showPassengerPrice: true }, 'https://x.test/c/xyz?lang=en', undefined, 'en');
+  assert.match(charterEn, /8-hour private charter starting Oct 25 \(Sun\) 09:00 \(HK Time\) \(pickup at 深圳灣口岸\) is arranged, Fare: HK\$2,400/);
+});

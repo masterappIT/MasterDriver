@@ -118,3 +118,46 @@ test('each square renders to a 600 × 600 JPEG; a driver without a photo gets th
   assert.ok(squareSvg({ kind: 'order', badge: '有單', when: '10/16 02:57' }).includes('10/16 02:57'));
   assert.ok(squareSvg({ kind: 'confirm' }).includes('<tspan fill="#f5c518">行程</tspan>'), '行程 in gold');
 });
+
+test('multilingual profile & confirm cards draw English and Simplified labels and keep HK plate gold', async () => {
+  const enSvg = cardSvg({
+    locale: 'en',
+    kind: 'profile',
+    name: 'Mr. Chan',
+    vehicle: 'Alphard · Black',
+    plates: { regions: ['HK', 'GD-Z'], label: 'Cross-Border Dual-Plate · 7-Seater' },
+    contacts: { whatsapp: true, wechat: true, phone: true },
+    languages: ['粵語', 'English'],
+    intro: 'Experienced private driver for HK, Shenzhen & Macau.',
+    completedTrips: 42,
+    photo: null,
+  });
+  assert.ok(enSvg.includes('PRIVATE DRIVER'));
+  assert.ok(enSvg.includes('Speaks Cantonese'));
+  assert.ok(enSvg.includes('Book Direct · No Sign-Up'));
+  assert.ok(enSvg.includes('42 Trips'));
+  assert.ok(enSvg.includes('#f5c518') && enSvg.includes('>HK</text>'), 'HK stays gold badge in English');
+  const enMeta = await sharp(await sharp(Buffer.from(enSvg)).jpeg().toBuffer()).metadata();
+  assert.equal(enMeta.width, CARD_WIDTH);
+  assert.equal(enMeta.height, CARD_HEIGHT);
+
+  const hansSvg = cardSvg({
+    locale: 'zh-Hans',
+    kind: 'profile',
+    name: '陈师傅',
+    vehicle: '埃尔法・黑',
+    plates: { regions: ['香港', '粤Z'], label: '两地牌・7座' },
+    contacts: { whatsapp: true, wechat: true, phone: true },
+    languages: ['粵語', '普通話'],
+    intro: '十年跨境经验。',
+    completedTrips: 8,
+    photo: null,
+  });
+  assert.ok(hansSvg.includes('司机名片'));
+  assert.ok(hansSvg.includes('会说粤语、普通话'));
+  assert.ok(hansSvg.includes('点开直接约车，不用注册'));
+  assert.ok(hansSvg.includes('已完成 8 单'));
+
+  assert.ok(squareSvg({ kind: 'confirm', locale: 'en' }).includes('>YOUR</text>'));
+  assert.ok(squareSvg({ kind: 'confirm', locale: 'zh-Hans' }).includes('>为你安排</text>'));
+});

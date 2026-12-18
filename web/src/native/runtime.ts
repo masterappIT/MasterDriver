@@ -322,6 +322,39 @@ export async function shareDataUrlImage(dataUrl: string, filename = 'masterdrive
   }
 }
 
+/** Whether the current environment can open a native/system Share Sheet for a URL (Capacitor Share plugin or Web Share API). */
+export function canShareUrl(): boolean {
+  return Boolean(capacitor()?.Plugins?.Share) || (typeof navigator !== 'undefined' && typeof navigator.share === 'function');
+}
+
+/**
+ * Shares a URL via Capacitor's native Share plugin (iOS & Android, where Android WebView lacks `navigator.share`)
+ * or falls back to the browser's Web Share API.
+ */
+export async function shareUrl(url: string, title?: string): Promise<'shared' | 'cancelled' | 'failed'> {
+  const nativeShare = capacitor()?.Plugins?.Share;
+  if (nativeShare) {
+    try {
+      await nativeShare.share({ url, ...(title ? { title } : {}) });
+      return 'shared';
+    } catch (error) {
+      const msg = String((error as { message?: unknown })?.message ?? error ?? '').toLowerCase();
+      if (msg.includes('cancel') || msg.includes('dismiss') || msg.includes('abort')) return 'cancelled';
+      return 'failed';
+    }
+  }
+  if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+    try {
+      await navigator.share({ url, ...(title ? { title } : {}) });
+      return 'shared';
+    } catch (error) {
+      if ((error as { name?: string })?.name === 'AbortError') return 'cancelled';
+      return 'failed';
+    }
+  }
+  return 'failed';
+}
+
 /**
  * Loads an image safely for drawing onto `<canvas>` without cross-origin tainting:
  * in cross-origin Capacitor WebViews, fetches the image bytes into a local `blob:` URL first.

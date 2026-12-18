@@ -1,5 +1,7 @@
+import type { PublicLocale } from '@masterdriver/shared/i18n-terms';
 import type { CarpoolCar } from './carpool';
-import { pickup, type Money } from './format';
+import { pickupForLocale, type Money } from './format';
+import { activeLocale } from './i18n';
 
 /**
  * 特價車 (docs/DECISIONS.md, 2026-10-21 and 2026-10-22): a trip a driver offers at their own price,
@@ -63,21 +65,33 @@ export interface DriverDeal extends DealTrip {
   left: number | null;
   unread: boolean;
   bookings: DealBookingLine[];
-  car: { name: string | null; vehicleType: string | null; seats: number | null; photoUrl: string | null };
+  car: { name: string | null; enName?: string | null; vehicleType: string | null; seats: number | null; photoUrl: string | null };
   share: { wechat: string; whatsapp: string };
+  shareByLocale?: Record<PublicLocale, { url: string; wechat: string; whatsapp: string }>;
 }
 
-/** 「10/25（日）16:00」, or the 時段 「10/25（日）14:00–18:00」 (the end's date too when it runs into the next day). */
-export function dealTime(deal: Pick<DealTrip, 'pickupAt' | 'pickupUntil'>) {
-  const start = pickup(deal.pickupAt);
+/** 「10/25（日）16:00」, or the 時段 「10/25（日）14:00–18:00」; English: "Oct 25 (Sun) 16:00–20:00". */
+export function dealTime(deal: Pick<DealTrip, 'pickupAt' | 'pickupUntil'>, locale: PublicLocale = activeLocale()) {
+  const start = pickupForLocale(deal.pickupAt, locale);
   if (!deal.pickupUntil) return start;
-  const end = pickup(deal.pickupUntil);
+  const end = pickupForLocale(deal.pickupUntil, locale);
+  if (locale === 'en') {
+    const day = (text: string) => text.slice(0, text.indexOf(') ') + 2);
+    return day(start) === day(end) ? `${start}–${end.slice(day(end).length)}` : `${start} – ${end}`;
+  }
   const day = (text: string) => text.slice(0, text.indexOf('）') + 1);
   return day(start) === day(end) ? `${start}–${end.slice(day(end).length)}` : `${start} – ${end}`;
 }
 
-/** 「最多 6 人、6 件行李」, or empty. */
-export function dealLimits(deal: Pick<DealTrip, 'maxPassengers' | 'maxLuggage'>) {
+/** 「最多 6 人、6 件行李」 or "Up to 6 pax, 6 bags", or empty. */
+export function dealLimits(deal: Pick<DealTrip, 'maxPassengers' | 'maxLuggage'>, locale: PublicLocale = activeLocale()) {
+  if (locale === 'en') {
+    const parts = [
+      deal.maxPassengers !== null ? `${deal.maxPassengers} pax` : null,
+      deal.maxLuggage !== null ? `${deal.maxLuggage} ${deal.maxLuggage === 1 ? 'bag' : 'bags'}` : null,
+    ].filter(Boolean);
+    return parts.length ? `Up to ${parts.join(', ')}` : '';
+  }
   const parts = [deal.maxPassengers !== null ? `${deal.maxPassengers} 人` : null, deal.maxLuggage !== null ? `${deal.maxLuggage} 件行李` : null].filter(Boolean);
   return parts.length ? `最多 ${parts.join('、')}` : '';
 }

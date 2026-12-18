@@ -20,7 +20,7 @@ export const passengerPhoneSchema = z
   .trim()
   .transform((value, ctx) => {
     const parts = splitPassengerPhone(value);
-    if (!parts || !/^\+(852|853|86)\s?\d/.test(value.replace(/[\-()]/g, ''))) {
+    if (!parts || !/^\+[1-9]\d{0,2}\s*[\d(]/.test(value.replace(/[\-]/g, ''))) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'INVALID_PASSENGER_PHONE' });
       return z.NEVER;
     }

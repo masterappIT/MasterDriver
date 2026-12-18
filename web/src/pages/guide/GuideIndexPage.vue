@@ -5,6 +5,7 @@ import BrandHeader from '../../components/BrandHeader.vue';
 import PageBack from '../../components/PageBack.vue';
 import GuideLanguage from '../../components/GuideLanguage.vue';
 import { t } from '../../i18n';
+import { isNativeApp } from '../../native';
 
 /**
  * 使用教學 (/guide): every feature's page in reading order, each with what it does for the driver.
@@ -41,6 +42,7 @@ onBeforeUnmount(() => {
     </ol>
 
     <RouterLink class="button block large" to="/app">{{ t('打開 MasterDriver') }}</RouterLink>
+    <a v-if="!isNativeApp" class="button secondary block" href="/download/">{{ t('下載 MasterDriver App') }}</a>
     <p class="guide-index__note">{{ t('有問題？') }}<RouterLink to="/support">{{ t('聯絡客服') }}</RouterLink></p>
   </div>
 </template>

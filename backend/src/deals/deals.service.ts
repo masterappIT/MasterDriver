@@ -11,7 +11,7 @@ import { PrismaService } from '../prisma.service';
 import { ProfilePagesService } from '../profile-pages/profile-pages.service';
 import { MEDIA_STORAGE, type MediaStorage } from '../storage/media-storage';
 import { ACTIVE, WAITING, lockDeal, takeDown } from './deal-hold';
-import { dealShareText } from './deal-share-text';
+import { dealShareByLocale, dealShareText } from './deal-share-text';
 
 const CODE_LENGTH = 10;
 const BOOKING_CODE_LENGTH = 16;
@@ -30,7 +30,7 @@ const driverSelect = {
   select: {
     id: true,
     profile: true,
-    profilePage: { select: { code: true, published: true, blockedAt: true, photos: { select: { id: true, storageKey: true }, orderBy: { createdAt: 'desc' }, take: 1 } } },
+    profilePage: { select: { code: true, published: true, blockedAt: true, enName: true, photos: { select: { id: true, storageKey: true }, orderBy: { createdAt: 'desc' }, take: 1 } } },
   },
 } as const;
 
@@ -321,6 +321,7 @@ export class DealsService {
           quoteCurrency: deal.currency,
           quotedAt: now,
           source: input.source,
+          locale: input.locale,
           ip: ip ?? null,
           createdAt: now,
         },
@@ -369,6 +370,7 @@ export class DealsService {
     const page = deal.driver.profilePage && !deal.driver.profilePage.blockedAt ? deal.driver.profilePage : null;
     return {
       name: profile?.name ?? null,
+      enName: page?.enName || null,
       vehicleType: profile?.vehicleType ?? null,
       seats: profile?.seats ?? null,
       color: profile?.color ?? null,
@@ -425,11 +427,13 @@ export class DealsService {
       // For the 分享圖: the car and its photo, drawn on the driver's phone.
       car: {
         name: profile?.name ?? null,
+        enName: page?.enName || null,
         vehicleType: profile?.vehicleType ?? null,
         seats: profile?.seats ?? null,
         photoUrl: page?.photos[0] ? `/api/public/deals/${deal.code}/photos/${page.photos[0].id}` : null,
       },
-      share: dealShareText(deal, { name: profile?.name ?? null, vehicleType: profile?.vehicleType ?? null, seats: profile?.seats ?? null }, url),
+      share: dealShareText(deal, { name: profile?.name ?? null, enName: page?.enName || null, vehicleType: profile?.vehicleType ?? null, seats: profile?.seats ?? null }, url),
+      shareByLocale: dealShareByLocale(deal, { name: profile?.name ?? null, enName: page?.enName || null, vehicleType: profile?.vehicleType ?? null, seats: profile?.seats ?? null }, url),
     };
   }
 

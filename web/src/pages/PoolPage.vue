@@ -68,7 +68,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="page">
+  <div class="page pool-page">
     <header class="pool-page__head">
       <h1>{{ t('接單池') }}</h1>
       <PoolRadar v-if="session.profile && orders.length" :size="28" />
@@ -105,6 +105,11 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.pool-page {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
 .pool-page__head {
   display: flex;
   align-items: center;
@@ -132,21 +137,28 @@ onBeforeUnmount(() => {
 }
 /* The radar in the middle of the screen while the pool is empty. */
 .pool-page__scan {
+  flex: 1;
   display: flex;
   flex-direction: column;
   align-items: center;
+  justify-content: center;
   gap: var(--space-sm);
-  margin-top: var(--space-xl);
-  padding: 0 var(--space-lg);
+  width: 100%;
+  max-width: 320px;
+  margin: 0 auto;
+  padding: var(--space-md) var(--space-sm) var(--space-xl);
   text-align: center;
 }
 .pool-page__scan strong {
   margin-top: var(--space-md);
-  font-size: var(--font-body-large);
+  font-size: 18px;
+  font-weight: 700;
 }
 .pool-page__scan span {
   color: var(--color-text-secondary);
   font-size: var(--font-label);
+  line-height: 1.6;
+  text-wrap: balance;
 }
 .pool-page__note {
   margin: var(--space-sm) var(--space-xs) 0;

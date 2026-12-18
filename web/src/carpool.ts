@@ -26,6 +26,7 @@ export interface CarpoolTrip {
 
 export interface CarpoolCar {
   name: string | null;
+  enName?: string | null;
   vehicleType: string | null;
   seats: number | null;
   color: string | null;

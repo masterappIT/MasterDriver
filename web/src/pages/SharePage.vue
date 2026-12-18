@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
 import { useRoute } from 'vue-router';
+import { splitPassengerPhone } from '@masterdriver/shared/phone';
+import type { PublicLocale } from '@masterdriver/shared/i18n-terms';
 import { api, errorText } from '../api';
 import AppIcon from '../components/AppIcon.vue';
 import GroupText from '../components/GroupText.vue';
-import { copyText, inWeChat, whatsappLink } from '../device';
+import { copyText, inWeChat, whatsappChat, whatsappLink } from '../device';
 import PageBack from '../components/PageBack.vue';
-import { t } from '../i18n';
+import { language, t } from '../i18n';
 import type { Journey } from '../journey';
 import { toast } from '../toast';
 
@@ -17,10 +19,17 @@ interface Sent {
   selfDrive?: boolean;
   claimedAt: string | null;
   passengerConfirmedAt: string | null;
+  passengerContact?: string | null;
   journey: Journey | null;
   /** The dispatcher's own WeChat ID and WhatsApp, as the driver who takes the order will see them. */
   dispatcherContact?: { wechatId: string | null; whatsapp: string | null };
-  share?: { dispatch: { wechat: string; whatsapp: string }; claimed: string | null; passenger: string };
+  share?: {
+    dispatch: { wechat: string; whatsapp: string };
+    claimed: string | null;
+    passenger: string;
+    passengerLocale?: PublicLocale | null;
+    passengerByLocale?: Record<PublicLocale, string>;
+  };
 }
 
 /**
@@ -62,14 +71,28 @@ function closeAsk() {
   }
 }
 
-async function copy(text: string | undefined, done: string) {
+const passengerLang = ref<PublicLocale>(language.value);
+const PASSENGER_LANGS: { value: PublicLocale; label: string }[] = [
+  { value: 'zh-Hant', label: '繁體' },
+  { value: 'zh-Hans', label: '简体' },
+  { value: 'en', label: 'English' },
+];
+const activePassengerShare = computed(() => {
+  const share = order.value?.share;
+  if (!share) return '';
+  return share.passengerByLocale?.[passengerLang.value] ?? share.passenger;
+});
+const passengerPhone = computed(() => (order.value?.passengerContact ? splitPassengerPhone(order.value.passengerContact) : null));
+
+async function copy(text: string | undefined, done: string, verbatim = false) {
   if (!text) return;
-  toast((await copyText(t(text))) ? done : '複製失敗，請長按文字自行複製');
+  toast((await copyText(verbatim ? text : t(text))) ? done : '複製失敗，請長按文字自行複製');
 }
 
 onMounted(async () => {
   try {
     order.value = await api<Sent>('GET', `/orders/${id}`);
+    if (order.value.share?.passengerLocale) passengerLang.value = order.value.share.passengerLocale;
     let asked = false;
     try {
       asked = localStorage.getItem(ASKED_KEY) === '1';
@@ -131,7 +154,20 @@ onMounted(async () => {
       </section>
 
       <section class="card">
-        <h2 class="share__label">{{ t('傳給乘客確認') }}</h2>
+        <div class="share__lang-bar">
+          <h2 class="share__label">{{ t('傳給乘客確認') }}</h2>
+          <div class="segment share__lang-segment" role="group" :aria-label="t('發送語言')">
+            <button
+              v-for="item in PASSENGER_LANGS"
+              :key="item.value"
+              type="button"
+              :aria-pressed="passengerLang === item.value"
+              @click="passengerLang = item.value"
+            >
+              {{ item.label }}
+            </button>
+          </div>
+        </div>
         <p class="share__passenger-hint">
           {{
             roundTrip
@@ -141,10 +177,19 @@ onMounted(async () => {
                 : t('乘客按連結確認行程；有司機接單後，乘客會看到司機和車牌。')
           }}
         </p>
-        <GroupText :text="order.share.passenger" />
-        <button class="button outline block" type="button" @click="copy(order.share.passenger, '已複製，傳給乘客吧')">
+        <GroupText :text="activePassengerShare" verbatim />
+        <button class="button outline block" type="button" @click="copy(activePassengerShare, '已複製，傳給乘客吧', true)">
           <AppIcon name="copy" :size="18" />{{ t('複製給乘客') }}
         </button>
+        <a
+          v-if="!inWeChat && passengerPhone"
+          class="share__wa"
+          :href="whatsappChat(`${passengerPhone.countryCode}${passengerPhone.phone}`, activePassengerShare)"
+          target="_blank"
+          rel="noopener"
+        >
+          {{ t('直接用 WhatsApp 傳給乘客') }}
+        </a>
       </section>
 
       <p v-if="noContact && !askContact" class="hint share__hint">
@@ -202,6 +247,20 @@ onMounted(async () => {
   border-top-color: var(--color-teal);
   color: var(--color-text);
   font-weight: 700;
+}
+.share__lang-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  margin-bottom: var(--space-sm);
+}
+.share__lang-bar .share__label {
+  margin-bottom: 0;
+  white-space: nowrap;
+}
+.share__lang-segment {
+  max-width: 220px;
 }
 .share__label {
   margin: 0 0 var(--space-sm);

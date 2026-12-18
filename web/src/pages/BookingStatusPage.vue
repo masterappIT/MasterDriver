@@ -1,18 +1,21 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useRoute } from 'vue-router';
+import { QUOTE_TAG_LABELS, formatDriverDisplayName } from '@masterdriver/shared/i18n-terms';
 import { api, errorText } from '../api';
 import { bookingOpen, bookingStatusText, returnRoute, passengerTone, type Booking } from '../booking';
 import PoolRadar from '../components/PoolRadar.vue';
+import PublicLanguage from '../components/PublicLanguage.vue';
 import { copyText } from '../device';
 import { publicUrl } from '../native';
 import { loadLine, money, pickup } from '../format';
-import { t } from '../i18n';
+import { activeLocale, adoptPublicFallbackLanguage, isEnglish, t } from '../i18n';
 import { toast } from '../toast';
 import LinkProblem from '../components/LinkProblem.vue';
 
 interface PassengerBooking extends Booking {
   driverName: string | null;
+  driverEnName?: string | null;
   pageCode: string | null;
   confirmUrl: string | null;
 }
@@ -36,9 +39,18 @@ const waiting = computed(() => {
   return null;
 });
 
+const confirmHref = computed(() => {
+  const raw = booking.value?.confirmUrl;
+  if (!raw) return null;
+  const path = raw.split('?')[0];
+  return `${path}?lang=${activeLocale()}`;
+});
+
 async function load() {
   try {
-    booking.value = await api<PassengerBooking>('GET', `/public/bookings/${code}`);
+    const loaded = await api<PassengerBooking>('GET', `/public/bookings/${code}`);
+    booking.value = loaded;
+    adoptPublicFallbackLanguage(loaded.locale);
     error.value = '';
   } catch (e) {
     if (!booking.value) error.value = errorText(e);
@@ -59,7 +71,8 @@ async function act(action: 'accept' | 'cancel', question?: string) {
 }
 
 async function copyLink() {
-  toast((await copyText(publicUrl(location.pathname))) ? '已複製連結' : '複製失敗，請長按網址自行複製');
+  const url = `${publicUrl(location.pathname)}?lang=${activeLocale()}`;
+  toast((await copyText(url)) ? t('已複製連結') : t('複製失敗，請長按網址自行複製'));
 }
 
 /** The driver answers later: keep the page current while the request is open, and when the passenger comes back to it. */
@@ -80,7 +93,10 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="page">
-    <h1>{{ t('我的預約') }}</h1>
+    <div class="booking__head">
+      <h1>{{ t('我的預約') }}</h1>
+      <PublicLanguage />
+    </div>
     <LinkProblem v-if="error && !booking" :message="error" next="請聯絡你詢價的司機，或回到司機的名片頁重新詢價。" />
     <div v-else-if="error" class="notice error">{{ error }}</div>
 
@@ -111,21 +127,26 @@ onBeforeUnmount(() => {
           <span v-if="booking.transfer" class="leg-tag">{{ t('接駁（中途換車）') }}</span>
           <span v-else-if="booking.roundTrip" class="leg-tag">{{ t('往返') }}</span>
         </p>
-        <p v-if="booking.notes" class="booking__note">{{ t(booking.notes) }}</p>
-        <p v-if="booking.driverName" class="hint booking__driver">{{ t(`預約 ${booking.driverName} 的車`) }}</p>
+        <p v-if="booking.notes" class="booking__note">{{ isEnglish() ? booking.notes : t(booking.notes) }}</p>
+        <p v-if="booking.driverName || booking.driverEnName" class="hint booking__driver">
+          {{ t(`預約 ${formatDriverDisplayName(booking.driverName, booking.driverEnName, activeLocale())} 的車`) }}
+        </p>
       </section>
 
       <section v-if="booking.quote && booking.status !== 'CANCELLED' && booking.status !== 'DECLINED'" class="card">
         <span class="section-label">{{ booking.deal ? t('特價（包車）') : t('司機的報價') }}</span>
         <strong class="booking__price">{{ money(booking.quote) }}</strong>
-        <p v-if="booking.quoteNote" class="booking__load">{{ t(booking.quoteNote) }}</p>
+        <div v-if="booking.quoteTags?.length" class="booking__tags">
+          <span v-for="tag in booking.quoteTags" :key="tag" class="booking__tag">{{ QUOTE_TAG_LABELS[tag][activeLocale()] }}</span>
+        </div>
+        <p v-if="booking.quoteNote" class="booking__load">{{ isEnglish() ? booking.quoteNote : t(booking.quoteNote) }}</p>
         <p class="hint">{{ t('車費由你和司機自行約定並直接支付給司機，平台不收款。') }}</p>
         <button v-if="booking.status === 'QUOTED'" class="button block large" type="button" :disabled="busy" @click="act('accept')">
           {{ t('同意這個報價') }}
         </button>
       </section>
 
-      <a v-if="booking.confirmUrl" class="button block large booking__next" :href="booking.confirmUrl">{{ t('查看司機與車牌，確認行程') }}</a>
+      <a v-if="confirmHref" class="button block large booking__next" :href="confirmHref">{{ t('查看司機與車牌，確認行程') }}</a>
 
       <button v-if="bookingOpen(booking.status)" class="booking__cancel" type="button" :disabled="busy" @click="act('cancel', '確定取消這個預約？')">
         {{ t('取消預約') }}
@@ -134,7 +155,7 @@ onBeforeUnmount(() => {
       <RouterLink v-else-if="booking.deal && !booking.deal.deleted && booking.status !== 'ORDERED'" class="button secondary block" :to="`/d/${booking.deal.code}`">
         {{ t('回到特價車') }}
       </RouterLink>
-      <RouterLink v-else-if="booking.pageCode && booking.status !== 'ORDERED'" class="button secondary block" :to="`/p/${booking.pageCode}`">
+      <RouterLink v-else-if="booking.pageCode && booking.status !== 'ORDERED'" class="button secondary block" :to="`/p/${booking.pageCode}?lang=${activeLocale()}`">
         {{ t('再預約一次') }}
       </RouterLink>
     </template>
@@ -142,6 +163,30 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.booking__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  margin-bottom: var(--space-md);
+}
+.booking__head h1 {
+  margin: 0;
+}
+.booking__tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+  margin: var(--space-xs) 0 var(--space-sm);
+}
+.booking__tag {
+  padding: 4px var(--space-sm);
+  border-radius: var(--radius-pill);
+  background: var(--color-tint);
+  color: var(--color-primary-dark);
+  font-size: var(--font-caption);
+  font-weight: 600;
+}
 .booking__sent {
   display: flex;
   flex-direction: column;

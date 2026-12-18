@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { COUNTRY_CODES, formatPassengerPhone, isValidPassengerPhone, splitPassengerPhone, type CountryCode } from '@masterdriver/shared/phone';
+import { COUNTRY_CODES, formatPassengerPhone, isValidPassengerPhone, passengerPhoneErrorText, splitPassengerPhone } from '@masterdriver/shared/phone';
+import type { PublicLocale } from '@masterdriver/shared/i18n-terms';
 import { api, ApiError, errorText, session } from '../api';
 import BottomSheet from '../components/BottomSheet.vue';
 import ContactLines from '../components/ContactLines.vue';
@@ -14,14 +15,14 @@ import RevealSelect, { revealLabel } from '../components/RevealSelect.vue';
 import RoutePoints from '../components/RoutePoints.vue';
 import StatusBadge from '../components/StatusBadge.vue';
 import TripGroupJoin, { type TripGroup } from '../components/TripGroupJoin.vue';
-import { copyText, inWeChat, whatsappLink } from '../device';
+import { copyText, inWeChat, whatsappChat, whatsappLink } from '../device';
 import { imageForUpload } from '../image';
 import { fromLocalInput, loadLine, money, pickup, plateKind, shortTime, toLocalInput, type Money } from '../format';
 import { APP_RESUME_EVENT, hapticLight, isNativeApp, readOfflineOrderDetail, saveOfflineOrderDetail } from '../native';
 import PageBack from '../components/PageBack.vue';
 import AppIcon from '../components/AppIcon.vue';
 import GroupText from '../components/GroupText.vue';
-import { t } from '../i18n';
+import { language, t } from '../i18n';
 import { PROGRESS_STEPS, legLabel, legName, plateRequirement, progressLine, type Journey, type PlateRegion, type TripProgress } from '../journey';
 import { charterHours } from '@masterdriver/shared/charter';
 import CharterRules from '../components/CharterRules.vue';
@@ -113,8 +114,32 @@ interface Detail {
   links?: { dispatch: string; passengerConfirm: string };
   /** Made from a passenger's booking request: their booking link already leads to the confirmation page. */
   fromBooking?: boolean;
-  share?: { dispatch: { wechat: string; whatsapp: string }; claimed: string | null; passenger: string };
+  share?: {
+    dispatch: { wechat: string; whatsapp: string };
+    claimed: string | null;
+    passenger: string;
+    passengerLocale?: PublicLocale | null;
+    passengerByLocale?: Record<PublicLocale, string>;
+  };
 }
+
+const PASSENGER_LANGS: { value: PublicLocale; label: string }[] = [
+  { value: 'zh-Hant', label: '繁體' },
+  { value: 'zh-Hans', label: '简体' },
+  { value: 'en', label: 'English' },
+];
+const passengerLang = ref<PublicLocale>(language.value);
+let passengerLangForId = '';
+function pickPassengerLang(next: PublicLocale) {
+  passengerLang.value = next;
+  passengerLangForId = id.value;
+}
+const passengerPhoneParsed = computed(() => (order.value?.passengerContact ? splitPassengerPhone(order.value.passengerContact) : null));
+const activePassengerShare = computed(() => {
+  const share = order.value?.share;
+  if (!share) return '';
+  return share.passengerByLocale?.[passengerLang.value] ?? share.passenger;
+});
 
 const route = useRoute();
 const router = useRouter();
@@ -444,9 +469,9 @@ async function saveTrip() {
   }
 }
 
-function defaultCountry(): CountryCode {
+function defaultCountry(): string {
   const own = session.user?.countryCode;
-  return (COUNTRY_CODES as readonly string[]).includes(own ?? '') ? (own as CountryCode) : '+852';
+  return (COUNTRY_CODES as readonly string[]).includes(own ?? '') ? own! : '+852';
 }
 
 /** 修改乘客: correct or replace the passenger's name or phone right inside the 乘客 card. */
@@ -494,7 +519,7 @@ async function savePassenger() {
     return;
   }
   if (!isValidPassengerPhone(passengerForm.country, passengerForm.phone)) {
-    toast(passengerForm.country === '+86' ? '乘客電話請填 11 位內地手機號碼' : '乘客電話請填 8 位數字');
+    toast(passengerPhoneErrorText(passengerForm.country));
     document.getElementById('detail-passenger-phone')?.focus();
     return;
   }
@@ -533,6 +558,10 @@ async function savePassenger() {
 async function load() {
   try {
     order.value = await api<Detail>('GET', `/orders/${id.value}`);
+    if (passengerLangForId !== id.value) {
+      passengerLangForId = id.value;
+      passengerLang.value = order.value?.share?.passengerLocale ?? language.value;
+    }
     error.value = '';
     offlineAt.value = null;
     if (session.user && order.value) void saveOfflineOrderDetail(session.user.id, order.value);
@@ -760,6 +789,13 @@ async function copy(text: string | undefined | null, done: string) {
   toast(ok ? done : '複製失敗，請長按文字自行複製');
 }
 
+async function copyRaw(text: string | undefined | null, done: string) {
+  if (!text) return;
+  const ok = await copyText(text);
+  if (ok) hapticLight();
+  toast(ok ? done : '複製失敗，請長按文字自行複製');
+}
+
 function editPrices() {
   const o = order.value;
   if (!o) return;
@@ -958,7 +994,18 @@ watch(id, () => {
             {{ selfDriven ? t('這單你自己做，把確認連結傳給乘客') : t(`${order.driver?.name ?? '司機'} 接了這張單，把確認連結傳給乘客`) }}
             <small>{{ t('乘客會看到司機和車牌，按一下就確認行程') }}</small>
           </p>
-          <button class="button" type="button" @click="copy(order.share.passenger, '已複製，傳給乘客吧')">
+          <div class="segment segment--block" role="group" :aria-label="t('發送語言')">
+            <button
+              v-for="item in PASSENGER_LANGS"
+              :key="item.value"
+              type="button"
+              :aria-pressed="passengerLang === item.value"
+              @click="pickPassengerLang(item.value)"
+            >
+              {{ item.label }}
+            </button>
+          </div>
+          <button class="button" type="button" @click="copyRaw(activePassengerShare, '已複製，傳給乘客吧')">
             <AppIcon name="copy" :size="18" />{{ t('複製給乘客') }}
           </button>
           <!-- 出單者代確認: many passengers say yes by phone and never press the link. -->
@@ -1111,6 +1158,15 @@ watch(id, () => {
         </p>
         <div v-if="order.passengerContact" class="detail__pair detail__gap">
           <a class="button secondary" :href="`tel:${order.passengerContact.replace(/\s/g, '')}`"><AppIcon name="call" :size="18" />{{ t('致電乘客') }}</a>
+          <a
+            v-if="!inWeChat && passengerPhoneParsed"
+            class="button secondary"
+            :href="whatsappChat(`${passengerPhoneParsed.countryCode}${passengerPhoneParsed.phone}`)"
+            target="_blank"
+            rel="noopener"
+          >
+            WhatsApp
+          </a>
           <button class="button secondary" type="button" @click="copy(order.passengerContact, '已複製')">{{ t('複製號碼') }}</button>
         </div>
         </template>
@@ -1206,41 +1262,56 @@ watch(id, () => {
       </details>
 
       <!-- Dispatcher: texts to paste into groups and to the passenger -->
-      <section v-if="isDispatcher && order.share && live && !ownTrip" class="card" :style="{ order: waitingForDriver ? 6 : taken ? 8 : 15 }">
-        <!-- Taken: the group needs to hear that, and the order must not be pasted again. -->
-        <template v-if="taken">
-          <span class="section-label">{{ t('已有人接，貼回群裡讓大家知道') }}</span>
-          <GroupText :text="order.share.claimed ?? ''" />
-          <button class="button block" type="button" @click="copy(order.share.claimed, '已複製，貼回群裡吧')">
-            <AppIcon name="copy" :size="18" />{{ t('複製「已派出」貼回群') }}
-          </button>
+      <section v-if="isDispatcher && order.share && live && (!ownTrip || (!order.carpool && !remindPassenger))" class="card" :style="{ order: waitingForDriver ? 6 : taken ? 8 : 15 }">
+        <template v-if="!ownTrip">
+          <!-- Taken: the group needs to hear that, and the order must not be pasted again. -->
+          <template v-if="taken">
+            <span class="section-label">{{ t('已有人接，貼回群裡讓大家知道') }}</span>
+            <GroupText :text="order.share.claimed ?? ''" />
+            <button class="button block" type="button" @click="copy(order.share.claimed, '已複製，貼回群裡吧')">
+              <AppIcon name="copy" :size="18" />{{ t('複製「已派出」貼回群') }}
+            </button>
+          </template>
+          <template v-else>
+            <span class="section-label">{{ t('貼到群裡') }}</span>
+            <GroupText :text="order.share.dispatch.wechat" :link-note="t('藍色的搶單連結會一起複製')" />
+            <!-- One main button: the app this page is most likely open next to. -->
+            <div class="detail__stack" :class="{ 'detail__stack--whatsapp-first': !inWeChat }">
+              <button class="button" :class="{ outline: !inWeChat }" type="button" @click="copy(order.share.dispatch.wechat, '已複製，回到微信群長按輸入框貼上')">
+                <AppIcon name="copy" :size="18" />{{ t('複製到微信群') }}
+              </button>
+              <button class="button" :class="{ outline: inWeChat }" type="button" @click="copy(order.share.dispatch.whatsapp, '已複製，回到 WhatsApp 群長按輸入框貼上')">
+                <AppIcon name="copy" :size="18" />{{ t('複製到 WhatsApp') }}
+              </button>
+            </div>
+            <a v-if="!inWeChat" class="detail__wa" :href="whatsappLink(t(order.share.dispatch.whatsapp))" target="_blank" rel="noopener">
+              {{ t('直接用 WhatsApp 傳送') }}
+            </a>
+            <label v-if="order.status === 'OPEN'" class="detail__switch detail__divided">
+              <span>
+                {{ t('放到接單池') }}
+                <small>{{ order.inPool ? t('所有登入的司機都看得到並可以搶') : t('現在只有拿到連結的人看得到') }}</small>
+              </span>
+              <input class="switch" type="checkbox" :checked="order.inPool" :disabled="busy" @change="setPool(!order.inPool)" />
+            </label>
+          </template>
         </template>
-        <template v-else>
-          <span class="section-label">{{ t('貼到群裡') }}</span>
-          <GroupText :text="order.share.dispatch.wechat" :link-note="t('藍色的搶單連結會一起複製')" />
-          <!-- One main button: the app this page is most likely open next to. -->
-          <div class="detail__stack" :class="{ 'detail__stack--whatsapp-first': !inWeChat }">
-            <button class="button" :class="{ outline: !inWeChat }" type="button" @click="copy(order.share.dispatch.wechat, '已複製，回到微信群長按輸入框貼上')">
-              <AppIcon name="copy" :size="18" />{{ t('複製到微信群') }}
-            </button>
-            <button class="button" :class="{ outline: inWeChat }" type="button" @click="copy(order.share.dispatch.whatsapp, '已複製，回到 WhatsApp 群長按輸入框貼上')">
-              <AppIcon name="copy" :size="18" />{{ t('複製到 WhatsApp') }}
-            </button>
+        <div v-if="!order.carpool" :class="{ detail__divided: !ownTrip }">
+          <div class="detail__lang-bar">
+            <span class="section-label">{{ t('傳給乘客') }}</span>
+            <div class="segment detail__lang-segment" role="group" :aria-label="t('發送語言')">
+              <button
+                v-for="item in PASSENGER_LANGS"
+                :key="item.value"
+                type="button"
+                :aria-pressed="passengerLang === item.value"
+                @click="pickPassengerLang(item.value)"
+              >
+                {{ item.label }}
+              </button>
+            </div>
           </div>
-          <a v-if="!inWeChat" class="detail__wa" :href="whatsappLink(t(order.share.dispatch.whatsapp))" target="_blank" rel="noopener">
-            {{ t('直接用 WhatsApp 傳送') }}
-          </a>
-          <label v-if="order.status === 'OPEN'" class="detail__switch detail__divided">
-            <span>
-              {{ t('放到接單池') }}
-              <small>{{ order.inPool ? t('所有登入的司機都看得到並可以搶') : t('現在只有拿到連結的人看得到') }}</small>
-            </span>
-            <input class="switch" type="checkbox" :checked="order.inPool" :disabled="busy" @change="setPool(!order.inPool)" />
-          </label>
-        </template>
-        <div v-if="!order.carpool" class="detail__divided">
-          <span class="section-label">{{ t('傳給乘客') }}</span>
-          <button class="detail__link" type="button" @click="copy(order.share.passenger, '已複製，傳給乘客吧')">
+          <button class="detail__link" type="button" @click="copyRaw(activePassengerShare, '已複製，傳給乘客吧')">
             <AppIcon name="copy" :size="18" />{{ t('複製給乘客的確認訊息') }}
           </button>
         </div>
@@ -1612,6 +1683,20 @@ watch(id, () => {
 </template>
 
 <style scoped>
+.detail__lang-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  margin-bottom: var(--space-xs);
+}
+.detail__lang-bar .section-label {
+  margin-bottom: 0;
+  white-space: nowrap;
+}
+.detail__lang-segment {
+  max-width: 210px;
+}
 .detail__body {
   display: flex;
   flex-direction: column;

@@ -57,7 +57,11 @@ test('the passenger contact is a phone with its country code, stored in one form
   assert.equal(stored('+852 2345-6789'), '+852 23456789', 'a Hong Kong landline is a phone too');
   assert.equal(stored('+86 138 0013 8000'), '+86 13800138000');
   assert.equal(stored('+853 6612 3456'), '+853 66123456');
-  for (const rejected of ['wechat: wang-test', 'wang_test', '91234567', '13800138000', '+852 9123', '+86 2345 6789', '+1 4155550172']) {
+  assert.equal(stored('+1 (415) 555-0172'), '+1 4155550172', 'international passenger numbers are accepted');
+  assert.equal(stored('+65 9123 4567'), '+65 91234567');
+  assert.equal(stored('+44 7700 900123'), '+44 7700900123');
+  assert.equal(stored('+819012345678'), '+81 9012345678');
+  for (const rejected of ['wechat: wang-test', 'wang_test', '91234567', '13800138000', '+852 9123', '+86 2345 6789', '+1 12345', '+44 123']) {
     const result = contact(rejected);
     assert.equal(result.success, false, rejected);
     if (!result.success) assert.equal(result.error.issues[0].message, 'INVALID_PASSENGER_PHONE', rejected);

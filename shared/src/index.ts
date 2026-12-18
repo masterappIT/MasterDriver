@@ -12,3 +12,5 @@ export * from './deal';
 export * from './charter';
 export * from './guides';
 export * from './app-interest';
+export * from './i18n-terms';
+export * from './zh-hans';

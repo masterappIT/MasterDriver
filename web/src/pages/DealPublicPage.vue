@@ -1,13 +1,15 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue';
+import { computed, onMounted, reactive, ref, watchEffect } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { formatPassengerPhone, isValidPassengerPhone, type CountryCode } from '@masterdriver/shared/phone';
+import { formatPassengerPhone, isValidPassengerPhone, passengerPhoneErrorText } from '@masterdriver/shared/phone';
 import { api, errorText } from '../api';
 import { DEAL_STATE, dealLimits, dealTime, type PublicDeal } from '../deal';
 import CarpoolCarCard from '../components/CarpoolCar.vue';
+import PageBack from '../components/PageBack.vue';
 import PhoneField from '../components/PhoneField.vue';
+import PublicLanguage from '../components/PublicLanguage.vue';
 import { fromLocalInput, money, toLocalInput } from '../format';
-import { t } from '../i18n';
+import { activeLocale, isEnglish, t } from '../i18n';
 
 /**
  * The link a driver gives passengers for a 特價車: when, where, the whole car's price for a party,
@@ -29,7 +31,7 @@ const form = reactive({
   origin: '',
   destination: '',
   passengerName: '',
-  passengerCountry: '+852' as CountryCode,
+  passengerCountry: '+852',
   passengerPhone: '',
   passengerWechat: '',
   notes: '',
@@ -54,12 +56,13 @@ const earliest = computed(() => {
 async function submit() {
   formError.value = '';
   if (!isValidPassengerPhone(form.passengerCountry, form.passengerPhone)) {
-    formError.value = t(form.passengerCountry === '+86' ? '電話請填 11 位內地手機號碼' : '電話請填 8 位數字');
+    formError.value = t(passengerPhoneErrorText(form.passengerCountry));
     document.getElementById('deal-phone')?.focus();
     return;
   }
   busy.value = true;
   try {
+    const submitLocale = activeLocale();
     const sent = await api<{ code: string }>('POST', `/public/deals/${code}/bookings`, {
       // Without a 時段 the deal's own time is the one; the server keeps to it either way.
       pickupAt: deal.value?.pickupUntil ? fromLocalInput(form.pickupAt) : deal.value?.pickupAt,
@@ -72,8 +75,9 @@ async function submit() {
       passengerWechat: form.passengerWechat,
       notes: form.notes,
       source,
+      locale: submitLocale,
     });
-    await router.push(`/b/${sent.code}?sent=1`);
+    await router.push({ path: `/b/${sent.code}`, query: { sent: '1', lang: submitLocale } });
   } catch (e) {
     formError.value = errorText(e);
     // Someone else may have got it while the passenger filled in the form.
@@ -83,11 +87,17 @@ async function submit() {
   }
 }
 
+watchEffect(() => {
+  if (!deal.value) return;
+  document.title = isEnglish()
+    ? `Special Deal ${deal.value.origin} → ${deal.value.destination} | MasterDriver`
+    : `${t('特價車')} ${t(deal.value.origin)} → ${t(deal.value.destination)}｜MasterDriver ${t('司機幫')}`;
+});
+
 async function load() {
   try {
     deal.value = await api<PublicDeal>('GET', `/public/deals/${code}`);
     if (deal.value.pickupUntil && !form.pickupAt) form.pickupAt = earliest.value;
-    document.title = `${t('特價車')} ${deal.value.origin} → ${deal.value.destination}｜MasterDriver ${t('司機幫')}`;
   } catch (e) {
     error.value = errorText(e);
   }
@@ -98,21 +108,25 @@ onMounted(load);
 
 <template>
   <div class="page deal-public">
+    <div class="deal-public__top">
+      <PageBack fallback="/app/deals" history only-in-app />
+      <PublicLanguage class="deal-public__lang" />
+    </div>
     <div v-if="error" class="notice error">{{ error }}</div>
 
     <template v-if="deal">
       <h1 class="deal-public__title">{{ t('特價車') }}</h1>
       <section class="card deal-public__trip">
         <span v-if="!open" class="deal-public__state">{{ t(DEAL_STATE[deal.state].passenger) }}</span>
-        <strong class="deal-public__time">{{ t(dealTime(deal)) }}</strong>
-        <div class="deal-public__route">{{ t(`${deal.origin} 至 ${deal.destination}`) }}</div>
+        <strong class="deal-public__time">{{ isEnglish() ? dealTime(deal) : t(dealTime(deal)) }}</strong>
+        <div class="deal-public__route">{{ isEnglish() ? `${deal.origin} → ${deal.destination}` : t(`${deal.origin} 至 ${deal.destination}`) }}</div>
         <div class="deal-public__price">
           <strong>{{ t(`包車 ${money(deal.price)}`) }}</strong>
           <s v-if="deal.originalPrice">{{ t(`原價 ${money(deal.originalPrice)}`) }}</s>
         </div>
-        <p v-if="dealLimits(deal)" class="deal-public__line">{{ t(dealLimits(deal)) }}</p>
+        <p v-if="dealLimits(deal)" class="deal-public__line">{{ isEnglish() ? dealLimits(deal) : t(dealLimits(deal)) }}</p>
         <p v-if="deal.pickupUntil" class="deal-public__line">{{ t('在這個時段內，你自己選出發時間') }}</p>
-        <p v-if="deal.notes" class="deal-public__note">{{ t(deal.notes) }}</p>
+        <p v-if="deal.notes" class="deal-public__note">{{ isEnglish() ? deal.notes : t(deal.notes) }}</p>
       </section>
 
       <section class="card">
@@ -122,7 +136,7 @@ onMounted(load);
 
       <div v-if="!open" class="notice">
         {{ t(closedText) }}
-        <RouterLink v-if="deal.driver.pageCode" :to="`/p/${deal.driver.pageCode}`">{{ t('打開司機的名片頁，問問有沒有其他車') }}</RouterLink>
+        <RouterLink v-if="deal.driver.pageCode" :to="`/p/${deal.driver.pageCode}?lang=${activeLocale()}`">{{ t('打開司機的名片頁，問問有沒有其他車') }}</RouterLink>
       </div>
 
       <form v-else class="card deal-public__form" @submit.prevent="submit">
@@ -185,6 +199,15 @@ onMounted(load);
 </template>
 
 <style scoped>
+.deal-public__top {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  margin-bottom: var(--space-xs);
+}
+.deal-public__lang {
+  margin-left: auto;
+}
 .deal-public__title {
   margin: var(--space-sm) 0 var(--space-md);
 }

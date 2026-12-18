@@ -1,7 +1,14 @@
 <script setup lang="ts">
+import {
+  formatColorForLocale,
+  formatDriverDisplayName,
+  formatPlateKindForLocale,
+  formatSeatsForLocale,
+  formatVehicleTermForLocale,
+} from '@masterdriver/shared/i18n-terms';
 import type { CarpoolCar } from '../carpool';
 import { plateKind } from '../format';
-import { t } from '../i18n';
+import { activeLocale, isEnglish, t } from '../i18n';
 import { mediaUrl } from '../native';
 import ContactLines from './ContactLines.vue';
 import PlateTag from './PlateTag.vue';
@@ -12,9 +19,22 @@ import PlateTag from './PlateTag.vue';
  */
 defineProps<{ car: CarpoolCar; showPlates?: boolean }>();
 
+const displayName = (car: CarpoolCar) => {
+  const name = formatDriverDisplayName(car.name, car.enName, activeLocale());
+  return isEnglish() ? name : t(name);
+};
+
 const vehicleLine = (car: CarpoolCar) => {
+  if (isEnglish()) {
+    const vehicle = formatVehicleTermForLocale(car.vehicleType, 'en');
+    const seats = formatSeatsForLocale(car.seats, 'en');
+    const seatsPart = seats && !vehicle.toLowerCase().includes(`${car.seats}-seater`) ? seats : '';
+    const color = formatColorForLocale(car.color, 'en');
+    const kind = formatPlateKindForLocale(car.plateType, 'en');
+    return [vehicle, seatsPart, color, kind].filter(Boolean).join(' · ');
+  }
   const seats = car.seats ? `${car.seats}座` : '';
-  return [car.vehicleType, car.vehicleType?.includes(seats) ? '' : seats, car.color, plateKind(car)].filter(Boolean).join('・');
+  return t([car.vehicleType, car.vehicleType?.includes(seats) ? '' : seats, car.color, plateKind(car)].filter(Boolean).join('・'));
 };
 </script>
 
@@ -23,15 +43,15 @@ const vehicleLine = (car: CarpoolCar) => {
     <div v-if="car.photos.length" class="carpool-car__photos">
       <img v-for="photo in car.photos" :key="photo" :src="mediaUrl(photo)" :alt="t('司機的車')" loading="lazy" />
     </div>
-    <strong class="carpool-car__name">{{ car.name ? t(car.name) : t('司機') }}</strong>
-    <span class="carpool-car__vehicle">{{ t(vehicleLine(car)) }}</span>
+    <strong class="carpool-car__name">{{ displayName(car) }}</strong>
+    <span class="carpool-car__vehicle">{{ vehicleLine(car) }}</span>
     <span v-if="car.completedTrips > 0" class="carpool-car__trips">{{ t(`已在 MasterDriver 完成 ${car.completedTrips} 張單`) }}</span>
     <template v-if="showPlates">
       <p v-if="car.platesHidden" class="carpool-car__no-plate">{{ t('司機沒有公開車牌。上車前請先打給司機，確認是哪一輛車。') }}</p>
       <div v-else class="carpool-car__plates"><PlateTag :hk="car.hkPlate" :macau="car.macauPlate" :mainland="car.mainlandPlate" /></div>
     </template>
     <ContactLines v-if="car.phones.length || car.wechatId || car.whatsapp" :phones="car.phones" :wechat-id="car.wechatId" :whatsapp="car.whatsapp" />
-    <RouterLink v-if="car.pageCode" class="carpool-car__page" :to="`/p/${car.pageCode}`">{{ t('看司機的名片頁') }}</RouterLink>
+    <RouterLink v-if="car.pageCode" class="carpool-car__page" :to="`/p/${car.pageCode}?lang=${activeLocale()}`">{{ t('看司機的名片頁') }}</RouterLink>
   </div>
 </template>
 

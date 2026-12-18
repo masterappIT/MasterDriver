@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { COUNTRY_CODES, type CountryCode, formatPassengerPhone, isValidPassengerPhone, splitPassengerPhone } from '@masterdriver/shared/phone';
+import { COUNTRY_CODES, formatPassengerPhone, isValidPassengerPhone, passengerPhoneErrorText, splitPassengerPhone } from '@masterdriver/shared/phone';
 import { parseQuickOrder } from '@masterdriver/shared/quick-order';
 import {
   CHARTER_EXTRAS,
@@ -23,6 +23,7 @@ import PageBack from '../components/PageBack.vue';
 import { t } from '../i18n';
 import AppIcon from '../components/AppIcon.vue';
 import BottomSheet from '../components/BottomSheet.vue';
+import PhoneField from '../components/PhoneField.vue';
 import { pickedPassenger, type BookPassenger } from '../passenger-pick';
 
 interface PastOrder {
@@ -66,9 +67,9 @@ const busy = ref(false);
 const error = ref('');
 const inAnHour = new Date(Date.now() + 60 * 60 * 1000);
 /** The dispatcher's own country code is the likeliest one for their passengers. */
-function defaultCountry(): CountryCode {
+function defaultCountry(): string {
   const own = session.user?.countryCode;
-  return (COUNTRY_CODES as readonly string[]).includes(own ?? '') ? (own as CountryCode) : '+852';
+  return (COUNTRY_CODES as readonly string[]).includes(own ?? '') ? own! : '+852';
 }
 
 /** A contact brought over from a booking or the 通訊錄 that is not a phone, shown so it can be retyped. */
@@ -466,7 +467,7 @@ async function submit() {
   error.value = '';
   // Checked here first so the driver hears about a wrong number before anything is sent; the API checks it again.
   if (!isValidPassengerPhone(form.passengerCountry, form.passengerPhone)) {
-    error.value = t(form.passengerCountry === '+86' ? '乘客電話請填 11 位內地手機號碼' : '乘客電話請填 8 位數字');
+    error.value = t(passengerPhoneErrorText(form.passengerCountry));
     document.getElementById('passenger-phone')?.focus();
     return;
   }
@@ -991,22 +992,7 @@ onMounted(async () => {
       <input v-model.trim="form.passengerName" class="line-input new-order__name" maxlength="40" :aria-label="t('乘客稱呼')" :placeholder="t('稱呼，例如：王小姐')" :required="!fromBooking" />
       <div class="line-field new-order__last">
         <label for="passenger-phone">{{ t('電話') }}</label>
-        <div class="new-order__phone">
-          <select v-model="form.passengerCountry" class="new-order__country" :aria-label="t('區號')">
-            <option v-for="code in COUNTRY_CODES" :key="code" :value="code">{{ code }}</option>
-          </select>
-          <input
-            id="passenger-phone"
-            v-model="form.passengerPhone"
-            class="line-input"
-            type="tel"
-            inputmode="tel"
-            autocomplete="off"
-            maxlength="20"
-            :placeholder="form.passengerCountry === '+86' ? t('11 位手機號碼') : t('8 位數字')"
-            required
-          />
-        </div>
+        <PhoneField id="passenger-phone" v-model:country="form.passengerCountry" v-model:phone="form.passengerPhone" />
         <span v-if="carriedContact" class="hint new-order__carried">{{ t(`原本留的聯絡方式是「${carriedContact}」，不是電話號碼，請向乘客要電話後填上。`) }}</span>
       </div>
       <p class="hint new-order__private">{{ t('只有搶到單的司機，在你設定的時間後才看得到乘客電話。') }}</p>
@@ -1333,27 +1319,6 @@ onMounted(async () => {
   color: var(--color-text-secondary);
   font-size: var(--font-caption);
   font-weight: 400;
-}
-.new-order__phone {
-  display: flex;
-  align-items: center;
-  gap: var(--space-sm);
-}
-.new-order__country {
-  flex-shrink: 0;
-  min-height: 34px;
-  padding: 0 var(--space-sm);
-  border: none;
-  border-radius: var(--radius-pill);
-  background: var(--color-tint);
-  color: var(--color-primary-dark);
-  font: inherit;
-  font-weight: 700;
-}
-.new-order__phone .line-input {
-  font-size: 20px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
 }
 .new-order__name {
   margin-bottom: var(--space-lg);

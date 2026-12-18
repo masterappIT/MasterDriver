@@ -222,3 +222,15 @@ test('包鐘: anyone sees the hours and what the driver is paid an hour; the pas
   assert.deepEqual(toPassengerView({ ...charter, showPassengerPrice: true }).charter?.hourly, { amount: 300, currency: 'HKD' });
   assert.equal(toOrderView(order, 'other', 'https://x.test').charter, null, 'any other order has no 包鐘');
 });
+
+test('exposes booking locale on passenger view and falls back to the first leg for multi-leg trips', () => {
+  assert.equal(toPassengerView(order).locale, null);
+  assert.equal(toPassengerView({ ...order, booking: { id: 'b-1', locale: 'en' } } as OrderWithPeople).locale, 'en');
+
+  const first = { ...order, id: 'leg-1', legIndex: 1, booking: { id: 'b-1', locale: 'en' } };
+  const second = { ...order, id: 'leg-2', code: 'KLMNOPQRST', legIndex: 2, booking: null };
+  const journeyHead = { journeyLegs: [first, second], tripGroup: null, booking: { id: 'b-1', locale: 'en' } };
+  const leg2 = { ...second, journeyHead } as unknown as OrderWithPeople;
+  assert.equal(toPassengerView(leg2).locale, 'en');
+  assert.equal(toOrderView(leg2, 'dispatcher', 'https://x.test').fromBooking, true);
+});

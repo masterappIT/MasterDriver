@@ -1,5 +1,18 @@
-import { charterExtrasLine, charterHours, overtimeCount, overtimeRule, type CharterExtra } from '@masterdriver/shared';
+import { charterExtrasLine, charterHours, overtimeCount, overtimeRule, toSimplified, type CharterExtra, type PublicLocale } from '@masterdriver/shared';
 import { formatPickup } from '../common/hong-kong-time';
+
+const MONTHS_EN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const DAYS_EN = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const pad2 = (n: number) => String(n).padStart(2, '0');
+
+function formatPickupEn(date: Date): string {
+  const hk = new Date(date.getTime() + 8 * 60 * 60 * 1000);
+  return `${MONTHS_EN[hk.getUTCMonth()]} ${hk.getUTCDate()} (${DAYS_EN[hk.getUTCDay()]}) ${pad2(hk.getUTCHours())}:${pad2(hk.getUTCMinutes())} (HK Time)`;
+}
+
+function formatPickupHans(date: Date): string {
+  return formatPickup(date).replace(/（/g, '(').replace(/）/g, ')');
+}
 
 const CURRENCY_PREFIX = { HKD: 'HK$', CNY: 'RMB¥', MOP: 'MOP$' } as const;
 const PLATE_NAME = { HK: '香港', MACAU: '澳門', MAINLAND: '內地' } as const;
@@ -281,10 +294,12 @@ export function claimedShareText(order: ShareOrder, driver: ShareDriver, legs?: 
 }
 
 /** The passenger price to quote: the shown prices added up, when they share one currency. */
-function shownPassengerPrice(legs: ShareOrder[]) {
+function shownPassengerPrice(legs: ShareOrder[], locale: PublicLocale = 'zh-Hant') {
   const shown = legs.filter((leg) => leg.showPassengerPrice && leg.passengerPriceMinor !== null);
   if (shown.length === 0 || new Set(shown.map((leg) => leg.passengerCurrency)).size > 1) return '';
   const total = shown.reduce((sum, leg) => sum + (leg.passengerPriceMinor as number), 0);
+  if (locale === 'en') return `, Fare: ${formatPrice(total, shown[0].passengerCurrency)}`;
+  if (locale === 'zh-Hans') return `，费用 ${formatPrice(total, shown[0].passengerCurrency)}`;
   return `，費用 ${formatPrice(total, shown[0].passengerCurrency)}`;
 }
 
@@ -294,7 +309,48 @@ function shownPassengerPrice(legs: ShareOrder[]) {
  * trip with 接駁, pass its legs that are not cancelled: the message covers the
  * whole trip and the link (the first leg's) shows every leg.
  */
-export function passengerShareText(order: ShareOrder, confirmUrl: string, legs?: ShareOrder[]): string {
+export function passengerShareText(order: ShareOrder, confirmUrl: string, legs?: ShareOrder[], locale: PublicLocale = 'zh-Hant'): string {
+  if (locale === 'en') {
+    if (legs && legs.length > 1 && isRoundTrip(legs[0])) {
+      const trips = legs
+        .map((leg) => `${(leg.legIndex ?? 1) === 1 ? 'Outbound' : 'Return'} ${formatPickupEn(leg.pickupAt)} ${route(leg)}`)
+        .join('; ');
+      return `Hello, your round-trip booking (${trips}) is arranged${shownPassengerPrice(legs, 'en')}. View driver details and confirm here: ${confirmUrl}`;
+    }
+    if (legs && legs.length > 1) {
+      const first = legs[0];
+      const last = legs[legs.length - 1];
+      return `Hello, your trip on ${formatPickupEn(first.pickupAt)} from ${first.origin} to ${last.destination} (2-car border handoff) is arranged${shownPassengerPrice(legs, 'en')}. View both drivers and confirm here: ${confirmUrl}`;
+    }
+    const minutes = charterOf(order);
+    if (minutes) {
+      const hours = Number.isInteger(minutes / 60) ? `${minutes / 60}` : (minutes / 60).toFixed(1);
+      const where = order.destination === order.origin ? `pickup at ${order.origin}` : `${order.origin} to ${order.destination}`;
+      return `Hello, your ${hours}-hour private charter starting ${formatPickupEn(order.pickupAt)} (${where}) is arranged${shownPassengerPrice([order], 'en')}. View details and confirm here: ${confirmUrl}`;
+    }
+    return `Hello, your trip on ${formatPickupEn(order.pickupAt)} (${route(order)}) is arranged${shownPassengerPrice([order], 'en')}. View driver details and confirm here: ${confirmUrl}`;
+  }
+  if (locale === 'zh-Hans') {
+    if (legs && legs.length > 1 && isRoundTrip(legs[0])) {
+      const trips = legs
+        .map((leg) => `${(leg.legIndex ?? 1) === 1 ? '去程' : '回程'} ${formatPickupHans(leg.pickupAt)} ${toSimplified(route(leg))}`)
+        .join('，');
+      return `您好，您的往返行程（${trips}）已安排${shownPassengerPrice(legs, 'zh-Hans')}，请按链接查看并确认：${confirmUrl}`;
+    }
+    if (legs && legs.length > 1) {
+      const first = legs[0];
+      const last = legs[legs.length - 1];
+      const trip = `${toSimplified(first.origin)} → ${toSimplified(last.destination)}（接驳，中途换车）`;
+      return `您好，您的行程 ${formatPickupHans(first.pickupAt)} ${trip} 已安排${shownPassengerPrice(legs, 'zh-Hans')}，请按链接查看两位司机并确认：${confirmUrl}`;
+    }
+    const minutes = charterOf(order);
+    if (minutes) {
+      const hours = charterHours(minutes).replace('小時', '小时');
+      const where = order.destination === order.origin ? `${toSimplified(order.origin)}上车` : `${toSimplified(order.origin)}上车，${toSimplified(order.destination)}结束`;
+      return `您好，您的包钟行程（按小时计）${formatPickupHans(order.pickupAt)} 起 ${hours}（${where}）已安排${shownPassengerPrice([order], 'zh-Hans')}，请按链接查看并确认：${confirmUrl}`;
+    }
+    return `您好，您的行程 ${formatPickupHans(order.pickupAt)} ${toSimplified(route(order))} 已安排${shownPassengerPrice([order], 'zh-Hans')}，请按链接查看并确认：${confirmUrl}`;
+  }
   if (legs && legs.length > 1 && isRoundTrip(legs[0])) {
     // 往返: the passenger sees both times and the way back.
     const trips = legs.map((leg) => `${roundTripLegName(leg.legIndex ?? 1)} ${formatPickup(leg.pickupAt)} ${route(leg)}`).join('，');

@@ -236,6 +236,8 @@ export class AdminDataService {
         blockedAt: iso(user.profilePage.blockedAt),
         blockedReason: user.profilePage.blockedReason,
         intro: user.profilePage.intro,
+        enName: user.profilePage.enName || null,
+        enIntro: user.profilePage.enIntro || null,
         routes: user.profilePage.routes,
         languages: user.profilePage.languages,
         regions: user.profilePage.regions,

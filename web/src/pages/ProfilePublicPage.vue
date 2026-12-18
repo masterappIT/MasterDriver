@@ -1,25 +1,36 @@
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
+import { nextTick, onBeforeUnmount, onMounted, reactive, ref, watchEffect } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { formatPassengerPhone, isValidPassengerPhone, type CountryCode } from '@masterdriver/shared/phone';
+import { formatPassengerPhone, isValidPassengerPhone, passengerPhoneErrorText } from '@masterdriver/shared/phone';
+import {
+  formatColorForLocale,
+  formatDriverDisplayName,
+  formatPlateKindForLocale,
+  formatSeatsForLocale,
+  formatSpokenLanguagesLine,
+  formatVehicleTermForLocale,
+} from '@masterdriver/shared/i18n-terms';
 import { api, errorText } from '../api';
 import BrandMark from '../components/BrandMark.vue';
 import ContactLines from '../components/ContactLines.vue';
 import { fromLocalInput, plateKind, toLocalInput } from '../format';
 import PageBack from '../components/PageBack.vue';
 import PhoneField from '../components/PhoneField.vue';
-import { t } from '../i18n';
+import PublicLanguage from '../components/PublicLanguage.vue';
+import { activeLocale, isEnglish, t } from '../i18n';
 import { mediaUrl } from '../native';
 import LinkProblem from '../components/LinkProblem.vue';
 
 interface Page {
   code: string;
   name: string | null;
+  enName?: string;
   vehicleType: string | null;
   seats: number | null;
   color: string | null;
   plateType?: 'SINGLE' | 'DUAL' | 'TRIPLE' | null;
   intro: string;
+  enIntro?: string;
   languages: string[];
   /** The driver's numbers: the one they sign in with, then their 港澳 and 內地 numbers. */
   phones: string[];
@@ -61,7 +72,7 @@ const form = reactive({
   returnDestination: '',
   passengerName: '',
   // A phone is required so the driver can always reach the passenger and make the trip an order.
-  passengerCountry: '+852' as CountryCode,
+  passengerCountry: '+852',
   passengerPhone: '',
   passengerWechat: '',
   notes: '',
@@ -76,10 +87,30 @@ function setMode(mode: 'direct' | 'roundTrip' | 'transfer') {
   }
 }
 
-/** "7座商務車・黑"; the seat count is left out when the vehicle type already says it. */
+/** Display name, intro and car summary adapted to the active public locale. */
+function displayName(shown: Page) {
+  const name = formatDriverDisplayName(shown.name, shown.enName, activeLocale());
+  return isEnglish() ? name : t(name);
+}
+
+function displayIntro(shown: Page) {
+  if (isEnglish() && shown.enIntro?.trim()) return shown.enIntro.trim();
+  return shown.intro;
+}
+
+/** "7座商務車・黑", or "Alphard · 7-Seater · Black · Cross-Border Dual-Plate" in English. */
 function vehicleLine(shown: Page) {
+  const locale = activeLocale();
+  if (locale === 'en') {
+    const vehicle = formatVehicleTermForLocale(shown.vehicleType, 'en');
+    const seats = formatSeatsForLocale(shown.seats, 'en');
+    const seatsPart = seats && !vehicle.toLowerCase().includes(`${shown.seats}-seater`) ? seats : '';
+    const color = formatColorForLocale(shown.color, 'en');
+    const kind = formatPlateKindForLocale(shown.plateType, 'en');
+    return [vehicle, seatsPart, color, kind].filter(Boolean).join(' · ');
+  }
   const seats = shown.seats ? `${shown.seats}座` : '';
-  return [shown.vehicleType, shown.vehicleType?.includes(seats) ? '' : seats, shown.color, plateKind(shown)].filter(Boolean).join('・');
+  return t([shown.vehicleType, shown.vehicleType?.includes(seats) ? '' : seats, shown.color, plateKind(shown)].filter(Boolean).join('・'));
 }
 
 async function submit() {
@@ -90,13 +121,14 @@ async function submit() {
     return;
   }
   if (!isValidPassengerPhone(form.passengerCountry, form.passengerPhone)) {
-    formError.value = t(form.passengerCountry === '+86' ? '電話請填 11 位內地手機號碼' : '電話請填 8 位數字');
+    formError.value = t(passengerPhoneErrorText(form.passengerCountry));
     document.getElementById('booking-phone')?.focus();
     return;
   }
   busy.value = true;
   try {
     const source = typeof route.query.from === 'string' && /^[A-Za-z0-9_-]{1,30}$/.test(route.query.from) ? route.query.from : undefined;
+    const submitLocale = activeLocale();
     const sent = await api<{ code: string }>('POST', `/public/profiles/${code}/bookings`, {
       pickupAt: fromLocalInput(form.pickupAt),
       origin: form.origin,
@@ -113,8 +145,9 @@ async function submit() {
       passengerWechat: form.passengerWechat,
       notes: form.notes,
       source,
+      locale: submitLocale,
     });
-    await router.push(`/b/${sent.code}?sent=1`);
+    await router.push({ path: `/b/${sent.code}`, query: { sent: '1', lang: submitLocale } });
   } catch (e) {
     formError.value = errorText(e);
   } finally {
@@ -128,10 +161,16 @@ function goToForm() {
   formEl.value?.querySelector('input')?.focus({ preventScroll: true });
 }
 
+watchEffect(() => {
+  if (!page.value) return;
+  document.title = isEnglish()
+    ? `${displayName(page.value)} | MasterDriver`
+    : `${t(page.value.name ?? '司機')}｜MasterDriver ${t('司機幫')}`;
+});
+
 onMounted(async () => {
   try {
     page.value = await api<Page>('GET', `/public/profiles/${code}`);
-    document.title = `${page.value.name ?? t('司機')}｜MasterDriver ${t('司機幫')}`;
   } catch (e) {
     error.value = errorText(e);
   }
@@ -146,7 +185,10 @@ onBeforeUnmount(() => watcher?.disconnect());
 
 <template>
   <div class="page profile" :class="{ 'has-action-bar': Boolean(page?.published && !formInView) }">
-    <PageBack fallback="/app/profile-page" history only-in-app />
+    <div class="profile__top">
+      <PageBack fallback="/app/profile-page" history only-in-app />
+      <PublicLanguage class="profile__lang" />
+    </div>
     <LinkProblem v-if="error && !page" :message="error" next="請向介紹你來的司機要一條新的連結。" />
     <div v-else-if="error" class="notice error">{{ error }}</div>
 
@@ -160,12 +202,12 @@ onBeforeUnmount(() => watcher?.disconnect());
       </section>
 
       <section class="card">
-        <h1 class="profile__name">{{ page.name ? t(page.name) : t('司機') }}</h1>
-        <p class="profile__car">{{ t(vehicleLine(page)) }}</p>
+        <h1 class="profile__name">{{ displayName(page) }}</h1>
+        <p class="profile__car">{{ vehicleLine(page) }}</p>
         <p v-if="page.completedTrips > 0" class="profile__trips">{{ t(`已在 MasterDriver 完成 ${page.completedTrips} 張單`) }}</p>
-        <p v-if="page.intro" class="profile__intro">{{ t(page.intro) }}</p>
+        <p v-if="displayIntro(page)" class="profile__intro">{{ isEnglish() && page.enIntro?.trim() ? page.enIntro.trim() : t(page.intro) }}</p>
         <p v-if="page.languages.length" class="profile__facts">
-          <span>{{ t(`會說${page.languages.join('、')}`) }}</span>
+          <span>{{ isEnglish() ? formatSpokenLanguagesLine(page.languages, 'en') : t(formatSpokenLanguagesLine(page.languages, activeLocale())) }}</span>
         </p>
       </section>
 
@@ -262,6 +304,16 @@ onBeforeUnmount(() => watcher?.disconnect());
 </template>
 
 <style scoped>
+.profile__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  margin-bottom: var(--space-sm);
+}
+.profile__lang {
+  margin-left: auto;
+}
 .profile__form {
   scroll-margin-top: var(--space-lg);
 }

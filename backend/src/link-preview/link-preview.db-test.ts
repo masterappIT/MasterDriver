@@ -288,7 +288,7 @@ test('search engines: nothing is indexed until the admin allows it, and a 名片
 test('a 使用教學 link names its guide over the generic picture; an unknown guide gets the generic preview', async () => {
   const deal = await previews.page('/guide/deal');
   assert.equal(deal.title, '特價車｜MasterDriver 司機幫使用教學');
-  assert.equal(deal.description, '開你自己的專屬路線，乘客用專屬連結直接向你下單，不經任何中介。');
+  assert.equal(deal.description, '開你自己的專屬路線，支援繁體、简体、English，乘客用專屬連結直接向你下單，不經任何中介。');
   assert.equal(deal.url, 'https://md.test/guide/deal');
   assert.equal(deal.image, 'https://md.test/share-card.jpg');
   assert.equal((await previews.page('/guide/')).title, 'MasterDriver 司機幫使用教學');
@@ -308,4 +308,36 @@ test('link previews are the same whatever the search settings say', async () => 
   await ctx.prisma.seoSiteSetting.upsert({ where: { id: 'default' }, update: { allowIndexing: true }, create: { id: 'default', allowIndexing: true } });
   await ctx.profilePages.update(owner, { searchable: true });
   assert.deepEqual([await previews.page('/'), await previews.page(`/p/${page.code}`)], before);
+});
+
+test('multilingual link previews serve English and Simplified Chinese cards with ?lang=', async () => {
+  const owner = await createDriver(ctx, '陳師傅');
+  await ctx.prisma.driverProfile.update({ where: { userId: owner }, data: { vehicleType: '埃爾法', color: '黑', seats: 7, plateType: 'DUAL' } });
+  const page = await ctx.profilePages.update(owner, {
+    published: true,
+    intro: '十年跨境經驗',
+    enName: 'Mr. Chan',
+    enIntro: 'Experienced cross-border private driver.',
+    languages: ['粵語', 'English'],
+  });
+
+  const enMeta = await previews.page(`/p/${page.code}`, 'en');
+  assert.equal(enMeta.title, 'Mr. Chan | Cross-Border Private Driver');
+  assert.equal(enMeta.description, 'Alphard · Black · Cross-Border Dual-Plate 7-Seater. Book direct online, no sign-up required.');
+  assert.equal(enMeta.url, `https://md.test/p/${page.code}?lang=en`);
+  assert.equal(enMeta.lang, 'en');
+  assert.match(enMeta.image, /&lang=en$/);
+  assert.ok(await previews.card('p', page.code, Date.now(), 'en'));
+
+  const hansMeta = await previews.page(`/p/${page.code}?lang=zh-Hans`);
+  assert.equal(hansMeta.title, '陈师傅｜跨境司机名片');
+  assert.equal(hansMeta.url, `https://md.test/p/${page.code}?lang=zh-Hans`);
+  assert.match(hansMeta.image, /&lang=zh-Hans$/);
+
+  const order = await ctx.orders.create(owner, sampleOrder);
+  const confirmCode = order.links.passengerConfirm.split('/c/')[1];
+  const confirmEn = await previews.page(`/c/${confirmCode}`, 'en');
+  assert.equal(confirmEn.title, 'Trip Arranged by Mr. Chan');
+  assert.equal(confirmEn.url, `https://md.test/c/${confirmCode}?lang=en`);
+  assert.match(confirmEn.image, /&lang=en$/);
 });

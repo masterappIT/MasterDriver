@@ -1,21 +1,81 @@
 <script setup lang="ts">
-import { COUNTRY_CODES, type CountryCode } from '@masterdriver/shared/phone';
-import { t } from '../i18n';
+import { computed, nextTick, ref, watch } from 'vue';
+import {
+  PASSENGER_COUNTRY_CODES,
+  PASSENGER_COUNTRY_OPTIONS,
+  passengerPhonePlaceholder,
+} from '@masterdriver/shared/phone';
+import { activeLocale, t } from '../i18n';
 
 /**
- * A passenger's phone: the country code as a small pill, then the number. Hong Kong and Macau
- * take 8 digits, the mainland 11; the form checks the number with isValidPassengerPhone.
+ * A passenger's phone: international country code selector (with Hong Kong, mainland China and
+ * Macau pinned at the top, plus an "Other +code" option), then the number. Validated with
+ * isValidPassengerPhone.
  */
-const country = defineModel<CountryCode>('country', { required: true });
+const OTHER = '__other__';
+const country = defineModel<string>('country', { required: true });
 const phone = defineModel<string>('phone', { required: true });
 defineProps<{ id?: string }>();
+
+const customMode = ref(Boolean(country.value && !PASSENGER_COUNTRY_CODES.includes(country.value)));
+let fromCustomInput = false;
+
+watch(country, (val) => {
+  if (fromCustomInput || !val || val === '+') return;
+  customMode.value = !PASSENGER_COUNTRY_CODES.includes(val);
+});
+
+const selectedOption = computed({
+  get: () => (customMode.value ? OTHER : country.value),
+  set: (value: string) => {
+    if (value === OTHER) {
+      customMode.value = true;
+      if (PASSENGER_COUNTRY_CODES.includes(country.value)) country.value = '+';
+      return;
+    }
+    customMode.value = false;
+    country.value = value;
+  },
+});
+
+const customCode = computed({
+  get: () => country.value,
+  set: (value: string) => {
+    fromCustomInput = true;
+    const digits = value.replace(/[^0-9]/g, '').slice(0, 3);
+    country.value = digits ? `+${digits}` : '+';
+    void nextTick(() => {
+      fromCustomInput = false;
+    });
+  },
+});
+
+function optionLabel(code: string, zhHant: string, zhHans: string, en: string) {
+  const locale = activeLocale();
+  const region = locale === 'en' ? en : locale === 'zh-Hans' ? zhHans : zhHant;
+  return `${code} ${region}`;
+}
 </script>
 
 <template>
   <div class="phone-field">
-    <select v-model="country" class="phone-field__country" :aria-label="t('區號')">
-      <option v-for="code in COUNTRY_CODES" :key="code" :value="code">{{ code }}</option>
+    <select v-model="selectedOption" class="phone-field__country" :aria-label="t('區號')">
+      <option v-for="item in PASSENGER_COUNTRY_OPTIONS" :key="item.code" :value="item.code">
+        {{ optionLabel(item.code, item.zhHant, item.zhHans, item.en) }}
+      </option>
+      <option :value="OTHER">{{ activeLocale() === 'en' ? 'Other +code' : t('其他區號') }}</option>
     </select>
+    <input
+      v-if="customMode"
+      v-model="customCode"
+      class="line-input phone-field__custom-code"
+      type="tel"
+      inputmode="tel"
+      maxlength="4"
+      placeholder="+code"
+      :aria-label="t('區號')"
+      required
+    />
     <input
       :id="id"
       v-model="phone"
@@ -24,7 +84,7 @@ defineProps<{ id?: string }>();
       inputmode="tel"
       autocomplete="off"
       maxlength="20"
-      :placeholder="country === '+86' ? t('11 位手機號碼') : t('8 位數字')"
+      :placeholder="t(passengerPhonePlaceholder(country))"
       required
     />
   </div>
@@ -38,6 +98,7 @@ defineProps<{ id?: string }>();
 }
 .phone-field__country {
   flex-shrink: 0;
+  max-width: 124px;
   min-height: 34px;
   padding: 0 var(--space-sm);
   border: none;
@@ -45,7 +106,15 @@ defineProps<{ id?: string }>();
   background: var(--color-tint);
   color: var(--color-primary-dark);
   font: inherit;
+  font-size: var(--font-label);
   font-weight: 700;
+}
+.phone-field__custom-code {
+  flex: 0 0 68px;
+  text-align: center;
+  font-size: 16px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
 }
 .phone-field .line-input {
   font-size: 20px;

@@ -15,7 +15,7 @@ export const GUIDES = [
   {
     slug: 'start',
     title: '開始使用',
-    description: '驗證手機就能用，免費，不用下載 App。三步開始派單、接單。',
+    description: '驗證手機就能用，微信、WhatsApp 打開即可，也可下載 App。三步開始派單、接單。',
   },
   {
     slug: 'dispatch',
@@ -35,7 +35,7 @@ export const GUIDES = [
   {
     slug: 'deal',
     title: '特價車',
-    description: '開你自己的專屬路線，乘客用專屬連結直接向你下單，不經任何中介。',
+    description: '開你自己的專屬路線，支援繁體、简体、English，乘客用專屬連結直接向你下單，不經任何中介。',
   },
   {
     slug: 'orders',
@@ -45,7 +45,7 @@ export const GUIDES = [
   {
     slug: 'profile-page',
     title: '名片頁找客人',
-    description: '一條屬於你的連結，放到朋友圈和小紅書，客人不用註冊就直接向你詢價、約車。',
+    description: '一條屬於你的多語言連結（繁體、简体、English），放到朋友圈、小紅書或傳給海外客，客人不用註冊就直接向你詢價、約車。',
   },
   {
     slug: 'carpool',

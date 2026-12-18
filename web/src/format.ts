@@ -1,9 +1,12 @@
-import { t } from './i18n';
+import { formatVehicleTermForLocale, type PublicLocale } from '@masterdriver/shared/i18n-terms';
+import { activeLocale, isEnglish, t } from './i18n';
 
 export type Money = { amount: number; currency: string } | null | undefined;
 
 const CURRENCY_PREFIX: Record<string, string> = { HKD: 'HK$', CNY: 'RMB¥', MOP: 'MOP$' };
 const WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六'];
+const MONTHS_EN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const WEEKDAYS_EN = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const pad = (value: number) => String(value).padStart(2, '0');
 
 export function money(value: Money): string {
@@ -16,10 +19,17 @@ function local(iso: string) {
   return new Date(new Date(iso).getTime() + 8 * 60 * 60 * 1000);
 }
 
-/** e.g. "10/15（四）14:30" */
-export function pickup(iso: string): string {
+/** e.g. "10/15（四）14:30", or "Oct 15 (Thu) 14:30" in English. */
+export function pickupForLocale(iso: string, locale: PublicLocale): string {
   const d = local(iso);
+  if (locale === 'en') {
+    return `${MONTHS_EN[d.getUTCMonth()]} ${d.getUTCDate()} (${WEEKDAYS_EN[d.getUTCDay()]}) ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
+  }
   return `${d.getUTCMonth() + 1}/${d.getUTCDate()}（${WEEKDAYS[d.getUTCDay()]}）${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
+}
+
+export function pickup(iso: string): string {
+  return pickupForLocale(iso, activeLocale());
 }
 
 export function shortTime(iso: string | null): string {
@@ -35,8 +45,12 @@ export function toLocalInput(date: Date): string {
 
 export const fromLocalInput = (value: string) => `${value}:00+08:00`;
 
-/** "4人｜3件行李｜7座", as in the group text; no luggage is said too, as "0件行李". */
+/** "4人｜3件行李｜7座", or "4 pax · 3 bags · Alphard" in English; no luggage is said too. */
 export function loadLine(passengers: number, luggage: number, vehicleType?: string | null): string {
+  if (isEnglish()) {
+    const vehicle = vehicleType ? formatVehicleTermForLocale(vehicleType, 'en') : null;
+    return [`${passengers} pax`, `${luggage} ${luggage === 1 ? 'bag' : 'bags'}`, vehicle].filter(Boolean).join(' · ');
+  }
   return [`${passengers}人`, `${luggage}件行李`, vehicleType].filter(Boolean).join('｜');
 }
 

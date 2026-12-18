@@ -287,3 +287,66 @@ test('booking limits from the admin: per address and per page; an unpublished pa
   await ctx.profilePages.update(userId, { published: false });
   await rejectsWith(ctx.profilePages.createBooking(code, request(), '5.5.5.5'), 'PROFILE_PAGE_NOT_FOUND');
 });
+
+test('multilingual profile card, international passenger booking, bilingual quote tags and English confirm link', async () => {
+  const driverId = await createDriver(ctx, '陳師傅');
+  await ctx.prisma.driverProfile.update({ where: { userId: driverId }, data: { vehicleType: '埃爾法', seats: 7, plateType: 'DUAL' } });
+  const updated = await ctx.profilePages.update(driverId, {
+    published: true,
+    intro: '十年跨境經驗',
+    enName: 'Mr. Chan',
+    enIntro: 'Experienced cross-border private driver.',
+    languages: ['粵語', 'English'],
+  });
+
+  assert.equal(updated.enName, 'Mr. Chan');
+  assert.equal(updated.enIntro, 'Experienced cross-border private driver.');
+  assert.equal(updated.shareByLocale['zh-Hant'].url, `https://md.test/p/${updated.code}?lang=zh-Hant`);
+  assert.equal(updated.shareByLocale['zh-Hans'].url, `https://md.test/p/${updated.code}?lang=zh-Hans`);
+  assert.match(updated.shareByLocale.en.text, /\[Cross-Border Private Car\] Mr\. Chan/);
+  assert.match(updated.shareByLocale.en.text, new RegExp(`https://md\\.test/p/${updated.code}\\?lang=en`));
+
+  const pub = await ctx.profilePages.publicPage(updated.code);
+  assert.equal(pub.enName, 'Mr. Chan');
+  assert.equal(pub.enIntro, 'Experienced cross-border private driver.');
+
+  const sent = await ctx.profilePages.createBooking(
+    updated.code,
+    {
+      ...request(),
+      passengerName: 'Alice',
+      passengerContact: '+44 7700900123',
+      locale: 'en',
+    },
+    '9.9.9.9',
+  );
+  assert.match(sent.url, /\?lang=en$/);
+
+  const [listed] = await ctx.profilePages.bookings(driverId);
+  assert.equal(listed.locale, 'en');
+  assert.equal(listed.passengerContact, '+44 7700900123');
+
+  const quoted = await ctx.profilePages.quote(driverId, listed.id, {
+    amount: 950,
+    currency: 'HKD',
+    tags: ['TOLLS_INCLUDED', 'AIRPORT_WAIT_60'],
+    note: 'Direct Alphard',
+  });
+  assert.deepEqual(quoted.quoteTags, ['TOLLS_INCLUDED', 'AIRPORT_WAIT_60']);
+
+  await ctx.profilePages.passengerAccept(sent.code);
+  const created = await ctx.orders.create(driverId, {
+    ...sampleOrder,
+    passengerName: 'Alice',
+    passengerContact: '+44 7700900123',
+    selfDrive: true,
+    bookingId: listed.id,
+  });
+  assert.equal(created.share.passengerLocale, 'en');
+  assert.match(created.share.passengerByLocale.en, /\?lang=en$/);
+
+  const passengerView = await ctx.profilePages.passengerBooking(sent.code);
+  assert.equal(passengerView.driverEnName, 'Mr. Chan');
+  assert.deepEqual(passengerView.quoteTags, ['TOLLS_INCLUDED', 'AIRPORT_WAIT_60']);
+  assert.match(passengerView.confirmUrl ?? '', /^\/c\/.+\?lang=en$/);
+});

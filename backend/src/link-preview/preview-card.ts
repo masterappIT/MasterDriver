@@ -15,6 +15,8 @@
  * network), docs/DESIGN.md.
  */
 
+import { formatSpokenLanguagesLine, type PublicLocale } from '@masterdriver/shared';
+
 export const CARD_WIDTH = 1200;
 export const CARD_HEIGHT = 630;
 export const PHOTO_WIDTH = 560;
@@ -23,6 +25,8 @@ export const PHOTO_HEIGHT = 420;
 const BAND = (CARD_HEIGHT - PHOTO_HEIGHT) / 2;
 
 export interface CardData {
+  /** Locale for card chrome labels; defaults to Traditional Chinese. */
+  locale?: PublicLocale;
   /** 司機名片 on a 名片頁 link, 為你安排的行程 on a confirmation link. */
   kind: 'profile' | 'confirm';
   name: string;
@@ -65,6 +69,8 @@ export interface PreviewMeta {
   image: string;
   /** The image is the 600 × 600 square (squareSvg) rather than the wide card. */
   square?: boolean;
+  /** Optional language for og:site_name and html lang attribute. */
+  lang?: PublicLocale;
 }
 
 /**
@@ -77,7 +83,7 @@ export interface PreviewMeta {
  */
 export type SquareData =
   | { kind: 'driver'; name: string; photo: string | null }
-  | { kind: 'confirm' }
+  | { kind: 'confirm'; locale?: PublicLocale }
   | { kind: 'order'; badge: string; when: string };
 
 export const SQUARE = 600;
@@ -92,8 +98,9 @@ export const escapeHtml = (text: string) =>
 /** The preview tags themselves, one per line. */
 export function previewTags(meta: PreviewMeta): string[] {
   const size = meta.square ? SQUARE : null;
+  const siteName = meta.lang === 'en' ? 'MasterDriver' : meta.lang === 'zh-Hans' ? 'MasterDriver 司机帮' : 'MasterDriver 司機幫';
   const tags = [
-    ['property', 'og:site_name', 'MasterDriver 司機幫'],
+    ['property', 'og:site_name', siteName],
     ['property', 'og:type', 'website'],
     ['property', 'og:title', meta.title],
     ['property', 'og:description', meta.description],
@@ -111,7 +118,7 @@ export function previewTags(meta: PreviewMeta): string[] {
 export function previewHtml(meta: PreviewMeta): string {
   return [
     '<!doctype html>',
-    '<html lang="zh-Hant"><head><meta charset="utf-8" />',
+    `<html lang="${escapeHtml(meta.lang ?? 'zh-Hant')}"><head><meta charset="utf-8" />`,
     `<title>${escapeHtml(meta.title)}</title>`,
     ...previewTags(meta),
     '<meta name="robots" content="noindex, nofollow" />',
@@ -193,9 +200,48 @@ export function cardSvg(card: CardData): string {
   const blocks: { height: number; gap: number; draw: (top: number) => string }[] = [];
   const add = (height: number, gap: number, draw: (top: number) => string) => blocks.push({ height, gap, draw });
 
-  add(30, 0, (top) => text(card.kind === 'profile' ? '司機名片' : '為你安排的行程', left, top + 24, 24, 800, '#0e9f9a'));
+  const locale: PublicLocale = card.locale ?? 'zh-Hant';
+  const copy =
+    locale === 'en'
+      ? {
+          kickerProfile: 'PRIVATE DRIVER',
+          kickerConfirm: 'YOUR ARRANGED TRIP',
+          via: 'Via',
+          wechat: 'WeChat',
+          phone: 'Phone',
+          tripsDone: (n: number) => `${n} Trips`,
+          tripsArranged: (n: number) => `${n} Trips Arranged`,
+          actionProfile: 'Book Direct · No Sign-Up',
+          actionConfirm: 'View Driver & Confirm Trip',
+        }
+      : locale === 'zh-Hans'
+        ? {
+            kickerProfile: '司机名片',
+            kickerConfirm: '为你安排的行程',
+            via: '可用',
+            wechat: '微信',
+            phone: '电话',
+            tripsDone: (n: number) => `已完成 ${n} 单`,
+            tripsArranged: (n: number) => `已在 MasterDriver 安排 ${n} 趟`,
+            actionProfile: '点开直接约车，不用注册',
+            actionConfirm: '点开链接，确认时间与上车地点',
+          }
+        : {
+            kickerProfile: '司機名片',
+            kickerConfirm: '為你安排的行程',
+            via: '可用',
+            wechat: '微信',
+            phone: '電話',
+            tripsDone: (n: number) => `已完成 ${n} 張`,
+            tripsArranged: (n: number) => `已在 MasterDriver 安排 ${n} 趟`,
+            actionProfile: '點開直接約車，不用註冊',
+            actionConfirm: '點開連結，確認時間與上車地點',
+          };
+
+  add(30, 0, (top) => text(card.kind === 'profile' ? copy.kickerProfile : copy.kickerConfirm, left, top + 24, 24, 800, '#0e9f9a'));
   add(68, 14, (top) => text(card.name, left, top + 58, 64, 800, '#142033'));
-  const facts = [card.vehicle, card.kind === 'profile' && card.languages?.length ? `會說${card.languages.join('、')}` : null].filter(Boolean).join(' · ');
+  const langLine = card.kind === 'profile' && card.languages?.length ? formatSpokenLanguagesLine(card.languages, locale) : null;
+  const facts = [card.vehicle, langLine].filter(Boolean).join(' · ');
   if (facts) add(32, 18, (top) => text(facts, left, top + 26, 26, 600, '#34445a'));
   if (card.kind === 'profile' && card.intro?.trim()) {
     const lines = wrap(card.intro, 23, column - 36, 2);
@@ -208,12 +254,12 @@ export function cardSvg(card: CardData): string {
   const chips: { label: string; fill: string; ink: string }[] = [];
   if (card.kind === 'profile' && card.contacts) {
     if (card.contacts.whatsapp) chips.push({ label: 'WhatsApp', fill: '#dcf5e6', ink: '#137044' });
-    if (card.contacts.wechat) chips.push({ label: '微信', fill: '#e5edfb', ink: '#1f5fd6' });
-    if (card.contacts.phone) chips.push({ label: '電話', fill: '#e5edfb', ink: '#1f5fd6' });
+    if (card.contacts.wechat) chips.push({ label: copy.wechat, fill: '#e5edfb', ink: '#1f5fd6' });
+    if (card.contacts.phone) chips.push({ label: copy.phone, fill: '#e5edfb', ink: '#1f5fd6' });
   }
   if (card.completedTrips > 0) {
     chips.push({
-      label: card.kind === 'confirm' ? `已在 MasterDriver 安排 ${card.completedTrips} 趟` : `已完成 ${card.completedTrips} 張`,
+      label: card.kind === 'confirm' ? copy.tripsArranged(card.completedTrips) : copy.tripsDone(card.completedTrips),
       fill: '#fff3d6',
       ink: '#8a5a00',
     });
@@ -223,8 +269,8 @@ export function cardSvg(card: CardData): string {
       const parts: string[] = [];
       let x = left;
       if (card.kind === 'profile' && card.contacts) {
-        parts.push(text('可用', x, top + 28, 20, 600, '#8f9db0'));
-        x += 52;
+        parts.push(text(copy.via, x, top + 28, 20, 600, '#8f9db0'));
+        x += textWidth(copy.via, 20) + 12;
       }
       for (const chip of chips) {
         const drawn = pill(chip.label, x, top, 21, chip.fill, chip.ink);
@@ -245,7 +291,7 @@ export function cardSvg(card: CardData): string {
     );
   }
   // What opening the link does, as a button across the column.
-  const action = card.kind === 'confirm' ? '點開連結，確認時間與上車地點' : '點開直接約車，不用註冊';
+  const action = card.kind === 'confirm' ? copy.actionConfirm : copy.actionProfile;
   add(72, 26, (top) =>
     `<rect x="${left}" y="${top}" width="${column}" height="72" rx="36" fill="#1f5fd6" />${text(action, left + column / 2, top + 46, 27, 800, '#ffffff', column - 40, 'middle')}`,
   );
@@ -284,7 +330,7 @@ export function cardSvg(card: CardData): string {
     let x = (PHOTO_WIDTH - width) / 2;
     const y = CARD_HEIGHT - BAND / 2 - 22;
     for (const tag of tags) {
-      const hk = tag.region === '香港';
+      const hk = tag.region === '香港' || tag.region === 'HK';
       frame.push(
         `<rect x="${x}" y="${y}" width="${tag.width}" height="44" rx="8" fill="${hk ? '#f5c518' : '#16191f'}" stroke="${hk ? 'rgba(23,23,23,0.55)' : 'rgba(255,255,255,0.7)'}" stroke-width="2" />`,
         text(tag.region, x + 16, y + 31, 24, 800, hk ? '#171717' : '#ffffff', tag.width),
@@ -338,11 +384,20 @@ export function squareSvg(square: SquareData): string {
   } else {
     // The logo large, then 為你安排 / 的行程 with 行程 in the gold of 有單:
     // the word a thumbnail still carries. No car: someone else drives it.
-    body.push(
-      brandMarkLightSvg(SQUARE / 2 - 102, 72, 174),
-      label('為你安排', SQUARE / 2, 372, 108, 900, '#ffffff'),
-      `<text x="${SQUARE / 2}" y="500" text-anchor="middle" font-family="${FONT}" font-size="108" font-weight="900" letter-spacing="${108 * 0.06}"><tspan fill="#ffffff">的</tspan><tspan fill="#f5c518">行程</tspan></text>`,
-    );
+    if (square.locale === 'en') {
+      body.push(
+        brandMarkLightSvg(SQUARE / 2 - 102, 72, 174),
+        label('YOUR', SQUARE / 2, 372, 108, 900, '#ffffff'),
+        label('TRIP', SQUARE / 2, 500, 108, 900, '#f5c518'),
+      );
+    } else {
+      const firstLine = square.locale === 'zh-Hans' ? '为你安排' : '為你安排';
+      body.push(
+        brandMarkLightSvg(SQUARE / 2 - 102, 72, 174),
+        label(firstLine, SQUARE / 2, 372, 108, 900, '#ffffff'),
+        `<text x="${SQUARE / 2}" y="500" text-anchor="middle" font-family="${FONT}" font-size="108" font-weight="900" letter-spacing="${108 * 0.06}"><tspan fill="#ffffff">的</tspan><tspan fill="#f5c518">行程</tspan></text>`,
+      );
+    }
   }
   return [
     `<svg xmlns="http://www.w3.org/2000/svg" width="${SQUARE}" height="${SQUARE}" viewBox="0 0 ${SQUARE} ${SQUARE}">`,

@@ -1135,6 +1135,9 @@ model ProfilePage {
   /// list it in the sitemap, while the platform's SEO setting allows indexing. Off by default.
   searchable    Boolean   @default(false)
   intro         String    @default("")
+  /// Optional English display name & intro written/picked by the driver for overseas passengers.
+  enName        String    @default("")
+  enIntro       String    @default("")
   routes        String[]  @default([])
   languages     String[]  @default([])
   regions       String[]  @default([])
@@ -1212,6 +1215,10 @@ model BookingRequest {
   quoteMinor       Int?
   quoteCurrency    Currency      @default(HKD)
   quoteNote        String?
+  /// Passenger page locale when submitted ('zh-Hant' | 'zh-Hans' | 'en').
+  locale           String        @default("zh-Hant")
+  /// Structured bilingual quote condition keys selected by the driver.
+  quoteTags        String[]      @default([])
   quotedAt         DateTime?
   /// Something the driver has not opened yet: a new request, or the passenger's answer.
   driverUnread     Boolean       @default(true)

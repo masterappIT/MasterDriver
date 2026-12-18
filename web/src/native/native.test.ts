@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { apiUrl, mediaUrl, photoSaveErrorText, publicUrl, saveDataUrlToPhotos } from './runtime';
+import { apiUrl, canShareUrl, mediaUrl, photoSaveErrorText, publicUrl, saveDataUrlToPhotos, shareUrl } from './runtime';
 import {
   clearOfflineTrips,
   readOfflineHomeTrips,
@@ -142,5 +142,52 @@ test('saveDataUrlToPhotos uses Android GallerySaver directly and distinguishes p
   } finally {
     if (previousWindow === undefined) delete win.window;
     else win.window = previousWindow;
+  }
+});
+
+test('canShareUrl and shareUrl use Capacitor Share plugin when Web Share API is absent', async () => {
+  const win = globalThis as unknown as { window?: { Capacitor?: unknown } };
+  const previousWindow = win.window;
+  const previousShareDescriptor = Object.getOwnPropertyDescriptor(globalThis.navigator, 'share');
+  try {
+    Object.defineProperty(globalThis.navigator, 'share', { value: undefined, configurable: true });
+    let sharedArgs: { url?: string; title?: string } | null = null;
+    win.window = {
+      Capacitor: {
+        isNativePlatform: () => true,
+        getPlatform: () => 'android',
+        Plugins: {
+          Share: {
+            share: async (opts: { url?: string; title?: string }) => {
+              sharedArgs = opts;
+            },
+          },
+        },
+      },
+    };
+    assert.equal(canShareUrl(), true);
+    const shared = await shareUrl('https://masterdriverapp.masterappinc.com/p/ABC?lang=en');
+    assert.equal(shared, 'shared');
+    assert.deepEqual(sharedArgs, { url: 'https://masterdriverapp.masterappinc.com/p/ABC?lang=en' });
+
+    win.window = {
+      Capacitor: {
+        isNativePlatform: () => true,
+        getPlatform: () => 'android',
+        Plugins: {
+          Share: {
+            share: async () => {
+              throw new Error('Share canceled');
+            },
+          },
+        },
+      },
+    };
+    assert.equal(await shareUrl('https://masterdriverapp.masterappinc.com/p/ABC?lang=en'), 'cancelled');
+  } finally {
+    if (previousWindow === undefined) delete win.window;
+    else win.window = previousWindow;
+    if (previousShareDescriptor) Object.defineProperty(globalThis.navigator, 'share', previousShareDescriptor);
+    else delete (globalThis.navigator as unknown as { share?: unknown }).share;
   }
 });
