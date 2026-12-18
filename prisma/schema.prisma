@@ -676,6 +676,21 @@ model AppInterestSurvey {
   updatedBy String?
 }
 
+/// App 版本更新提示 (2026-12-19): one row per platform ("ANDROID" | "IOS"), controlled in 一般設定.
+model AppReleaseSetting {
+  platform          String   @id
+  enabled           Boolean  @default(false)
+  latestVersionCode Int      @default(1)
+  latestVersionName String   @default("1.0.0")
+  /// Optional force-update floor (0 = optional prompt). Installs with build/versionCode < minVersionCode must update.
+  minVersionCode    Int      @default(0)
+  releaseNotes      String   @default("")
+  /// Blank defaults to /download/masterdriver.apk (Android) or App Store id6846207468 (iOS) on the client.
+  downloadUrl       String   @default("")
+  updatedAt         DateTime @updatedAt
+  updatedBy         String?
+}
+
 enum AppInterestChoice {
   MINIPROGRAM
   IOS_APP

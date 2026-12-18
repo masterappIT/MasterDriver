@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { createOrderSchema, driverProfileSchema, groupInviteCreateSchema, otpRequestSchema, updateOrderPassengerSchema } from './schemas';
 import { defaultLocaleFor, isValidMobile } from './phone';
 import { bookingCreateSchema } from './profile-page';
+import { appReleaseUpdateSchema } from './site';
 
 test('accepts Hong Kong, mainland and Macau mobile numbers', () => {
   assert.equal(isValidMobile('+852', '91234567'), true);
@@ -244,4 +245,36 @@ test('updateOrderPassengerSchema takes a trimmed name, a formatted phone, or bot
   assert.equal(updateOrderPassengerSchema.safeParse({}).success, false, 'at least one field is required');
   assert.equal(updateOrderPassengerSchema.safeParse({ passengerName: '   ' }).success, false, 'blank name is rejected');
   assert.equal(updateOrderPassengerSchema.safeParse({ passengerContact: 'wechat_id' }).success, false, 'non-phone is rejected');
+});
+
+test('appReleaseUpdateSchema validates version floor and https download URL', () => {
+  const valid = appReleaseUpdateSchema.safeParse({
+    enabled: true,
+    latestVersionCode: 7,
+    latestVersionName: '1.0.1',
+    minVersionCode: 6,
+    releaseNotes: '支援多語言名片頁與特價車',
+    downloadUrl: '',
+  });
+  assert.equal(valid.success, true);
+
+  const floorTooHigh = appReleaseUpdateSchema.safeParse({
+    enabled: true,
+    latestVersionCode: 2,
+    latestVersionName: '1.0.0',
+    minVersionCode: 3,
+    releaseNotes: '',
+    downloadUrl: '',
+  });
+  assert.equal(floorTooHigh.success, false);
+
+  const insecureUrl = appReleaseUpdateSchema.safeParse({
+    enabled: true,
+    latestVersionCode: 2,
+    latestVersionName: '1.0.0',
+    minVersionCode: 0,
+    releaseNotes: '',
+    downloadUrl: 'http://example.com/app.apk',
+  });
+  assert.equal(insecureUrl.success, false);
 });

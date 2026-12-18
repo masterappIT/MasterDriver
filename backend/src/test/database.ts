@@ -57,6 +57,7 @@ const TABLES = [
   'UpdateNotice',
   'AppInterestAnswer',
   'AppInterestSurvey',
+  'AppReleaseSetting',
   'SupportMessage',
   'SupportMedia',
   'SupportConversation',

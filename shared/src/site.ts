@@ -62,6 +62,23 @@ export const appInterestAnswerSchema = z.discriminatedUnion('skipped', [
 ]);
 export type AppInterestAnswer = z.infer<typeof appInterestAnswerSchema>;
 
+/** App 版本更新提示（Android / iOS）: configured in 一般設定. */
+export const APP_RELEASE_PLATFORMS = ['android', 'ios'] as const;
+export type AppReleasePlatform = (typeof APP_RELEASE_PLATFORMS)[number];
+export const appReleaseUpdateSchema = z
+  .object({
+    enabled: z.boolean(),
+    latestVersionCode: z.number().int().min(1).max(999_999),
+    latestVersionName: text(30).min(1),
+    minVersionCode: z.number().int().min(0).max(999_999),
+    releaseNotes: text(500),
+    downloadUrl: httpsUrl,
+  })
+  .refine((value) => value.minVersionCode <= value.latestVersionCode, {
+    message: 'MIN_VERSION_EXCEEDS_LATEST',
+  });
+export type AppReleaseUpdate = z.infer<typeof appReleaseUpdateSchema>;
+
 /** 防濫用設定. Zero switches the thing off: for example no pictures from guests. */
 export const limitSettingUpdateSchema = z
   .object({

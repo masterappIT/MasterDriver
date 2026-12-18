@@ -1,6 +1,17 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { apiUrl, canShareUrl, mediaUrl, photoSaveErrorText, publicUrl, saveDataUrlToPhotos, shareUrl } from './runtime';
+import {
+  apiUrl,
+  canShareUrl,
+  DEFAULT_IOS_STORE_URL,
+  evaluateAppUpdate,
+  mediaUrl,
+  openExternalUrl,
+  photoSaveErrorText,
+  publicUrl,
+  saveDataUrlToPhotos,
+  shareUrl,
+} from './runtime';
 import {
   clearOfflineTrips,
   readOfflineHomeTrips,
@@ -189,5 +200,94 @@ test('canShareUrl and shareUrl use Capacitor Share plugin when Web Share API is 
     else win.window = previousWindow;
     if (previousShareDescriptor) Object.defineProperty(globalThis.navigator, 'share', previousShareDescriptor);
     else delete (globalThis.navigator as unknown as { share?: unknown }).share;
+  }
+});
+
+test('evaluateAppUpdate handles android and ios optional, dismissed, forced, and default URLs', () => {
+  const androidFallback = 'https://masterdriverapp.masterappinc.com/download/masterdriver.apk';
+  const baseRelease = {
+    latestVersionCode: 3,
+    latestVersionName: '1.0.1',
+    minVersionCode: 0,
+    releaseNotes: '修正問題',
+    downloadUrl: null,
+  };
+
+  assert.equal(evaluateAppUpdate('android', 3, baseRelease, 0, androidFallback).status, 'none');
+  assert.equal(evaluateAppUpdate('android', null, baseRelease, 0, androidFallback).status, 'none');
+  assert.equal(evaluateAppUpdate(null, 1, baseRelease, 0, androidFallback).status, 'none');
+
+  const optional = evaluateAppUpdate('android', 2, baseRelease, 0, androidFallback);
+  assert.equal(optional.status, 'optional');
+  assert.equal(optional.available, true);
+  assert.equal(optional.downloadUrl, androidFallback);
+
+  const dismissed = evaluateAppUpdate('android', 2, baseRelease, 3, androidFallback);
+  assert.equal(dismissed.status, 'none');
+  assert.equal(dismissed.available, true);
+
+  const newer = evaluateAppUpdate('android', 2, { ...baseRelease, latestVersionCode: 4 }, 3, androidFallback);
+  assert.equal(newer.status, 'optional');
+
+  const forced = evaluateAppUpdate('android', 1, { ...baseRelease, minVersionCode: 2 }, 3, androidFallback);
+  assert.equal(forced.status, 'required');
+  assert.equal(forced.available, true);
+
+  const iosDefault = evaluateAppUpdate('ios', 6, { ...baseRelease, latestVersionCode: 7 }, 0, androidFallback);
+  assert.equal(iosDefault.status, 'optional');
+  assert.equal(iosDefault.downloadUrl, DEFAULT_IOS_STORE_URL);
+
+  const iosCustom = evaluateAppUpdate(
+    'ios',
+    6,
+    { ...baseRelease, latestVersionCode: 7, downloadUrl: 'https://testflight.apple.com/join/abc' },
+    0,
+    androidFallback,
+  );
+  assert.equal(iosCustom.downloadUrl, 'https://testflight.apple.com/join/abc');
+});
+
+test('openExternalUrl delegates to native plugins per platform and rejects non-https URLs', async () => {
+  const win = globalThis as unknown as { window?: unknown };
+  const previousWindow = win.window;
+  let openedUrl = '';
+  try {
+    win.window = {
+      Capacitor: {
+        isNativePlatform: () => true,
+        getPlatform: () => 'android',
+        Plugins: {
+          GallerySaver: {
+            openExternalUrl: async ({ url }: { url: string }) => {
+              openedUrl = url;
+            },
+          },
+        },
+      },
+    };
+    assert.equal(await openExternalUrl('http://insecure.example/app.apk'), false);
+    assert.equal(openedUrl, '');
+    assert.equal(await openExternalUrl('https://masterdriverapp.masterappinc.com/download/masterdriver.apk'), true);
+    assert.equal(openedUrl, 'https://masterdriverapp.masterappinc.com/download/masterdriver.apk');
+
+    openedUrl = '';
+    win.window = {
+      Capacitor: {
+        isNativePlatform: () => true,
+        getPlatform: () => 'ios',
+        Plugins: {
+          MasterBoxSupport: {
+            openExternalUrl: async ({ url }: { url: string }) => {
+              openedUrl = url;
+            },
+          },
+        },
+      },
+    };
+    assert.equal(await openExternalUrl('https://testflight.apple.com/join/abc'), true);
+    assert.equal(openedUrl, 'https://testflight.apple.com/join/abc');
+  } finally {
+    if (previousWindow === undefined) delete win.window;
+    else win.window = previousWindow;
   }
 });

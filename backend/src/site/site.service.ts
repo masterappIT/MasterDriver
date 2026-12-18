@@ -4,6 +4,8 @@ import type {
   AdPositionKey,
   AdUpdate,
   AppInterestAnswer,
+  AppReleasePlatform,
+  AppReleaseUpdate,
   AppInterestChoice,
   AppSettingUpdate,
   LeadUpdate,
@@ -240,6 +242,51 @@ export class SiteService {
     return this.appInterestStatus();
   }
 
+  // ------------------------------------------------------- App 版本更新提示（雙平台）
+
+  private releasePlatformKey(platform: AppReleasePlatform): 'ANDROID' | 'IOS' {
+    return platform === 'ios' ? 'IOS' : 'ANDROID';
+  }
+
+  private appRelease(platform: AppReleasePlatform) {
+    const key = this.releasePlatformKey(platform);
+    return retryFirstWrite(() =>
+      this.prisma.appReleaseSetting.upsert({ where: { platform: key }, update: {}, create: { platform: key } }),
+    );
+  }
+
+  async appReleases() {
+    const [android, ios] = await Promise.all([this.appRelease('android'), this.appRelease('ios')]);
+    return { android, ios };
+  }
+
+  async updateAppRelease(platform: AppReleasePlatform, input: AppReleaseUpdate, actor: string) {
+    const key = this.releasePlatformKey(platform);
+    await this.appRelease(platform);
+    return this.prisma.appReleaseSetting.update({
+      where: { platform: key },
+      data: { ...input, updatedBy: actor },
+    });
+  }
+
+  private publicRelease(row: {
+    enabled: boolean;
+    latestVersionCode: number;
+    latestVersionName: string;
+    minVersionCode: number;
+    releaseNotes: string;
+    downloadUrl: string;
+  }) {
+    if (!row.enabled) return null;
+    return {
+      latestVersionCode: row.latestVersionCode,
+      latestVersionName: row.latestVersionName,
+      minVersionCode: row.minVersionCode,
+      releaseNotes: row.releaseNotes,
+      downloadUrl: row.downloadUrl || null,
+    };
+  }
+
   /**
    * The Master Travel 升級 entry in 我的: the admin's link, only for a driver who put out more than
    * 30 trips in the last 30 days. A 接駁 trip counts once (its first leg), and cancelled orders do not count.
@@ -259,12 +306,16 @@ export class SiteService {
   }
 
   async publicSettings() {
-    const setting = await this.appSetting();
+    const [setting, logoUrl, releases] = await Promise.all([this.appSetting(), this.logoUrl(), this.appReleases()]);
     return {
-      logoUrl: await this.logoUrl(),
+      logoUrl,
       upgradeUrl: setting.upgradeUrl || null,
       support: { wechatId: setting.supportWechatId || null, whatsapp: setting.supportWhatsapp || null },
       announcement: setting.announcementEnabled && setting.announcementText ? setting.announcementText : null,
+      appReleases: {
+        android: this.publicRelease(releases.android),
+        ios: this.publicRelease(releases.ios),
+      },
     };
   }
 

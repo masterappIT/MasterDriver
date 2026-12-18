@@ -148,6 +148,153 @@ async function setInterestEnabled(enabled: boolean) {
   }
 }
 
+/** App 版本更新提示（Android 與 iOS）: one panel per platform, saved independently. */
+type ReleasePlatform = 'android' | 'ios';
+interface AppRelease {
+  platform: 'ANDROID' | 'IOS';
+  enabled: boolean;
+  latestVersionCode: number;
+  latestVersionName: string;
+  minVersionCode: number;
+  releaseNotes: string;
+  downloadUrl: string;
+  updatedAt: string;
+  updatedBy: string | null;
+}
+type ForceMode = 'none' | 'below' | 'all';
+interface ReleaseForm {
+  enabled: boolean;
+  latestVersionCode: number;
+  latestVersionName: string;
+  forceMode: ForceMode;
+  minVersionCode: number;
+  releaseNotes: string;
+  downloadUrl: string;
+  updatedAt: string;
+  updatedBy: string | null;
+}
+const FORCE_MODES: { value: ForceMode; label: string }[] = [
+  { value: 'none', label: '僅普通更新' },
+  { value: 'below', label: '低於指定 Build 強制' },
+  { value: 'all', label: '全部舊版強制' },
+];
+const RELEASE_META: { key: ReleasePlatform; title: string; codeLabel: string; urlPlaceholder: string }[] = [
+  {
+    key: 'android',
+    title: 'Android App',
+    codeLabel: '最新 versionCode',
+    urlPlaceholder: '留空預設：官網 /download/masterdriver.apk',
+  },
+  {
+    key: 'ios',
+    title: 'iOS App',
+    codeLabel: '最新 Build',
+    urlPlaceholder: '留空預設：App Store (id6846207468)，內測可填 TestFlight 連結',
+  },
+];
+const releases = reactive<Record<ReleasePlatform, ReleaseForm | null>>({ android: null, ios: null });
+const savingRelease = reactive<Record<ReleasePlatform, boolean>>({ android: false, ios: false });
+
+function deriveForceMode(latestVersionCode: number, minVersionCode: number): ForceMode {
+  if (minVersionCode <= 0) return 'none';
+  if (minVersionCode >= latestVersionCode) return 'all';
+  return 'below';
+}
+
+function effectiveMinCode(item: ReleaseForm): number {
+  const latest = Number(item.latestVersionCode) || 1;
+  if (item.forceMode === 'none') return 0;
+  if (item.forceMode === 'all') return latest;
+  return Number(item.minVersionCode) || 0;
+}
+
+function setForceMode(platform: ReleasePlatform, mode: ForceMode) {
+  const item = releases[platform];
+  if (!item) return;
+  item.forceMode = mode;
+  const latest = Math.max(1, Number(item.latestVersionCode) || 1);
+  if (mode === 'none') {
+    item.minVersionCode = 0;
+  } else if (mode === 'all') {
+    item.minVersionCode = latest;
+  } else if (item.minVersionCode <= 0 || item.minVersionCode >= latest) {
+    item.minVersionCode = Math.max(1, latest - 1);
+  }
+}
+
+function releaseRuleLines(platform: ReleasePlatform): { kind: 'forced' | 'normal' | 'ok'; text: string }[] {
+  const item = releases[platform];
+  if (!item) return [];
+  const codeWord = platform === 'ios' ? 'Build' : 'versionCode';
+  const latest = Math.max(1, Math.floor(Number(item.latestVersionCode) || 1));
+  const min = effectiveMinCode(item);
+  const lines: { kind: 'forced' | 'normal' | 'ok'; text: string }[] = [];
+  if (item.forceMode === 'all' && latest > 1) {
+    lines.push({ kind: 'forced', text: `${codeWord} < ${latest}（所有舊版）→ 強制更新（不可略過）` });
+  } else if (item.forceMode === 'below' && min > 1) {
+    lines.push({ kind: 'forced', text: `${codeWord} ≤ ${min - 1} → 強制更新（不可略過）` });
+  }
+  if (item.forceMode !== 'all' && latest > 1 && min < latest) {
+    if (min <= 0) {
+      lines.push({ kind: 'normal', text: `${codeWord} ≤ ${latest - 1} → 普通更新（可點「稍後再說」）` });
+    } else if (min === latest - 1) {
+      lines.push({ kind: 'normal', text: `${codeWord} ${min} → 普通更新（可點「稍後再說」）` });
+    } else {
+      lines.push({ kind: 'normal', text: `${codeWord} ${min} ～ ${latest - 1} → 普通更新（可點「稍後再說」）` });
+    }
+  }
+  lines.push({ kind: 'ok', text: `${codeWord} ≥ ${latest} → 不提示（已是最新）` });
+  return lines;
+}
+
+function fillRelease(platform: ReleasePlatform, row: AppRelease) {
+  releases[platform] = {
+    enabled: row.enabled,
+    latestVersionCode: row.latestVersionCode,
+    latestVersionName: row.latestVersionName,
+    forceMode: deriveForceMode(row.latestVersionCode, row.minVersionCode),
+    minVersionCode: row.minVersionCode,
+    releaseNotes: row.releaseNotes,
+    downloadUrl: row.downloadUrl,
+    updatedAt: row.updatedAt,
+    updatedBy: row.updatedBy,
+  };
+}
+
+async function saveRelease(platform: ReleasePlatform) {
+  const item = releases[platform];
+  if (!item) return;
+  error.value = '';
+  message.value = '';
+  const latest = Math.floor(Number(item.latestVersionCode));
+  const min = Math.floor(effectiveMinCode(item));
+  if (item.forceMode === 'below' && (min < 1 || min >= latest)) {
+    error.value = `${platform === 'ios' ? 'iOS' : 'Android'} 指定強制更新的門檻須介於 1 與 ${latest - 1} 之間`;
+    return;
+  }
+  if (min > latest) {
+    error.value = `${platform === 'ios' ? 'iOS' : 'Android'} 強制更新最低 Build 不能大於最新 Build / versionCode`;
+    return;
+  }
+  savingRelease[platform] = true;
+  try {
+    const saved = await api<AppRelease>('PUT', `/settings/app-releases/${platform}`, {
+      enabled: item.enabled,
+      latestVersionCode: latest,
+      latestVersionName: item.latestVersionName,
+      minVersionCode: min,
+      releaseNotes: item.releaseNotes,
+      downloadUrl: item.downloadUrl,
+    });
+    fillRelease(platform, saved);
+    message.value = `${platform === 'ios' ? 'iOS' : 'Android'} App 更新設定已儲存`;
+  } catch (e) {
+    error.value = (e as Error).message;
+  } finally {
+    savingRelease[platform] = false;
+  }
+}
+
 function fill(setting: Setting) {
   const { updatedAt, updatedBy, ...fields } = setting;
   Object.assign(form, Object.fromEntries(Object.keys(form).map((key) => [key, fields[key as keyof typeof fields]])));
@@ -171,6 +318,9 @@ onMounted(async () => {
     logoUrl.value = (await api<{ logoUrl: string | null }>('GET', '/settings/logo')).logoUrl;
     notice.value = await api<UpdateNotice>('GET', '/settings/update-notice');
     interest.value = await api<AppInterest>('GET', '/settings/app-interest');
+    const loadedReleases = await api<{ android: AppRelease; ios: AppRelease }>('GET', '/settings/app-releases');
+    fillRelease('android', loadedReleases.android);
+    fillRelease('ios', loadedReleases.ios);
   } catch (e) {
     error.value = (e as Error).message;
   }
@@ -286,6 +436,99 @@ onMounted(async () => {
         </div>
       </template>
       <p v-else class="hint">還沒有司機留下建議。</p>
+    </div>
+
+    <div v-if="releases.android && releases.ios" class="card general-settings__card general-settings__notice">
+      <h2>App 版本更新提示</h2>
+      <p class="muted">控制 Android 與 iOS 原生 App 的版本更新提醒。開啟後，當司機安裝的 Build / versionCode 低於設定值時，進入 App 會彈出更新提示；「我的」頁底部也會顯示更新按鈕。</p>
+      <div class="general-settings__releases">
+        <form
+          v-for="metaInfo in RELEASE_META"
+          :key="metaInfo.key"
+          class="general-settings__release"
+          @submit.prevent="saveRelease(metaInfo.key)"
+        >
+          <div class="general-settings__notice-head">
+            <h3>{{ metaInfo.title }}</h3>
+            <span class="general-settings__notice-state" :class="{ 'general-settings__notice-state--on': releases[metaInfo.key]!.enabled }">
+              {{ releases[metaInfo.key]!.enabled ? '已開啟' : '已關閉' }}
+            </span>
+            <label class="switch" :title="releases[metaInfo.key]!.enabled ? `關閉 ${metaInfo.title} 更新提示` : `開啟 ${metaInfo.title} 更新提示`">
+              <input v-model="releases[metaInfo.key]!.enabled" type="checkbox" :aria-label="`開啟 ${metaInfo.title} 更新提示`" />
+              <span class="slider"></span>
+            </label>
+          </div>
+          <div class="general-settings__release-row">
+            <label class="field">
+              {{ metaInfo.codeLabel }}
+              <input v-model.number="releases[metaInfo.key]!.latestVersionCode" class="input" type="number" min="1" max="999999" required />
+            </label>
+            <label class="field">
+              最新版本號
+              <input v-model.trim="releases[metaInfo.key]!.latestVersionName" class="input" maxlength="30" placeholder="1.0.0" required />
+            </label>
+          </div>
+          <div class="field">
+            <span>強制更新模式</span>
+            <div class="general-settings__force-modes" role="radiogroup" :aria-label="`${metaInfo.title} 強制更新模式`">
+              <button
+                v-for="mode in FORCE_MODES"
+                :key="mode.value"
+                type="button"
+                role="radio"
+                class="general-settings__force-btn"
+                :class="{ 'general-settings__force-btn--on': releases[metaInfo.key]!.forceMode === mode.value }"
+                :aria-checked="releases[metaInfo.key]!.forceMode === mode.value"
+                :disabled="mode.value === 'below' && releases[metaInfo.key]!.latestVersionCode <= 1"
+                @click="setForceMode(metaInfo.key, mode.value)"
+              >
+                {{ mode.label }}
+              </button>
+            </div>
+          </div>
+          <label v-if="releases[metaInfo.key]!.forceMode === 'below'" class="field">
+            低於此 {{ metaInfo.key === 'ios' ? 'Build' : 'versionCode' }} 強制更新
+            <input
+              v-model.number="releases[metaInfo.key]!.minVersionCode"
+              class="input"
+              type="number"
+              min="1"
+              :max="Math.max(1, releases[metaInfo.key]!.latestVersionCode - 1)"
+              required
+            />
+          </label>
+          <div class="general-settings__rule-box" aria-live="polite">
+            <strong>目前生效規則預覽</strong>
+            <ul>
+              <li
+                v-for="line in releaseRuleLines(metaInfo.key)"
+                :key="line.text"
+                :class="`general-settings__rule--${line.kind}`"
+              >
+                {{ line.text }}
+              </li>
+            </ul>
+          </div>
+          <label class="field">
+            下載連結（選填）
+            <input v-model.trim="releases[metaInfo.key]!.downloadUrl" class="input" type="url" maxlength="500" :placeholder="metaInfo.urlPlaceholder" />
+          </label>
+          <label class="field">
+            更新說明（選填，自動轉繁簡）
+            <textarea v-model="releases[metaInfo.key]!.releaseNotes" class="input general-settings__release-notes" maxlength="500" placeholder="例如：支援多語言名片頁與特價車分享" />
+          </label>
+          <div class="general-settings__release-foot">
+            <button class="button secondary" type="submit" :disabled="savingRelease[metaInfo.key]">
+              {{ savingRelease[metaInfo.key] ? '儲存中…' : `儲存 ${metaInfo.key === 'ios' ? 'iOS' : 'Android'} 設定` }}
+            </button>
+            <span class="hint">
+              最後更新：{{ dateTime(releases[metaInfo.key]!.updatedAt) }}
+              <template v-if="releases[metaInfo.key]!.updatedBy">（{{ releases[metaInfo.key]!.updatedBy }}）</template>
+            </span>
+          </div>
+        </form>
+      </div>
+      <p class="hint">僅對已安裝含更新檢查機制的 App 生效；早於此機制的舊版請透過上方的「更新說明彈窗」或「公告」引導更新。</p>
     </div>
 
     <form id="general-settings-form" class="general-settings" @submit.prevent="save">
@@ -430,5 +673,107 @@ onMounted(async () => {
 .general-settings__text {
   min-height: 160px;
   resize: vertical;
+}
+
+.general-settings__releases {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: var(--space-lg);
+}
+
+.general-settings__release {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+  padding: var(--space-md);
+  border: 1px solid var(--color-border, #d3dce7);
+  border-radius: 12px;
+}
+
+.general-settings__release h3 {
+  margin: 0 auto 0 0;
+  font-size: 16px;
+}
+
+.general-settings__release-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-md);
+}
+
+.general-settings__release-notes {
+  min-height: 84px;
+  resize: vertical;
+}
+
+.general-settings__release-foot {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-md);
+}
+
+.general-settings__force-modes {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.general-settings__force-btn {
+  min-height: 36px;
+  padding: 6px 8px;
+  border: 1px solid var(--color-border, #d3dce7);
+  border-radius: 8px;
+  background: var(--color-surface, #ffffff);
+  color: var(--color-text-secondary, #556579);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.general-settings__force-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.general-settings__force-btn--on {
+  border-color: var(--color-primary);
+  background: var(--color-tint, #e5edfb);
+  color: var(--color-primary-dark, #1749a8);
+}
+
+.general-settings__rule-box {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--color-bg, #f4f7fb);
+  border: 1px solid var(--color-border, #d3dce7);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.general-settings__rule-box strong {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--color-text-secondary, #556579);
+}
+
+.general-settings__rule-box ul {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.general-settings__rule--forced {
+  color: #8c5a00;
+  font-weight: 600;
+}
+
+.general-settings__rule--normal {
+  color: #1749a8;
+  font-weight: 600;
+}
+
+.general-settings__rule--ok {
+  color: var(--color-text-secondary, #556579);
 }
 </style>

@@ -3,7 +3,9 @@ import {
   adCreateSchema,
   adPositionQuerySchema,
   adUpdateSchema,
+  APP_RELEASE_PLATFORMS,
   appInterestAnswerSchema,
+  appReleaseUpdateSchema,
   appInterestSettingSchema,
   appSettingUpdateSchema,
   leadUpdateSchema,
@@ -20,6 +22,8 @@ import {
   type AdCreate,
   type AdUpdate,
   type AppInterestAnswer,
+  type AppReleasePlatform,
+  type AppReleaseUpdate,
   type AppInterestSetting,
   type AppSettingUpdate,
   type LeadUpdate,
@@ -294,6 +298,35 @@ export class AdminSiteController {
   async setAppInterest(@Body(new ZodPipe(appInterestSettingSchema)) body: AppInterestSetting, @CurrentAdmin() admin: AdminUser, @Req() request: Request) {
     const result = await this.site.setAppInterestEnabled(body.enabled, `admin:${admin.username}`);
     await this.log(admin, 'settings.appInterest', request, { action: body.enabled ? 'on' : 'off' });
+    return result;
+  }
+
+  @Get('settings/app-releases')
+  @AdminRoles(...WRITE_ROLES)
+  appReleases() {
+    return this.site.appReleases();
+  }
+
+  @Put('settings/app-releases/:platform')
+  @AdminRoles(...WRITE_ROLES)
+  async updateAppRelease(
+    @Param('platform') rawPlatform: string,
+    @Body(new ZodPipe(appReleaseUpdateSchema)) body: AppReleaseUpdate,
+    @CurrentAdmin() admin: AdminUser,
+    @Req() request: Request,
+  ) {
+    if (!(APP_RELEASE_PLATFORMS as readonly string[]).includes(rawPlatform)) {
+      throw apiError(HttpStatus.NOT_FOUND, 'APP_RELEASE_PLATFORM_NOT_FOUND', 'Unknown platform');
+    }
+    const platform = rawPlatform as AppReleasePlatform;
+    const result = await this.site.updateAppRelease(platform, body, `admin:${admin.username}`);
+    await this.log(admin, 'settings.appRelease', request, {
+      platform,
+      enabled: body.enabled,
+      latestVersionCode: body.latestVersionCode,
+      latestVersionName: body.latestVersionName,
+      minVersionCode: body.minVersionCode,
+    });
     return result;
   }
 

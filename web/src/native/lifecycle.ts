@@ -1,6 +1,7 @@
 import { watch } from 'vue';
 import type { Router } from 'vue-router';
 import { api, registerBeforeSignOut, session } from '../api';
+import { popups } from '../popups';
 import { toast } from '../toast';
 import { refreshUnread } from '../unread';
 import {
@@ -138,8 +139,12 @@ export function initNativeLifecycle(router: Router) {
   const appPlugin = capacitor()?.Plugins?.App;
   if (!appPlugin) return;
 
-  // Android hardware back button: navigate back in-app, or exit to home screen on root tabs.
+  // Android hardware back button: block navigation behind a forced update dialog.
   void appPlugin.addListener('backButton', ({ canGoBack }) => {
+    if (popups.appUpdateRequired) {
+      void appPlugin.exitApp?.();
+      return;
+    }
     const current = router.currentRoute.value.path;
     if (ROOT_PATHS.has(current) || !canGoBack) {
       void appPlugin.exitApp?.();

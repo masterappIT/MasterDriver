@@ -34,11 +34,16 @@ interface CapacitorBridge {
     GallerySaver?: {
       saveImage(options: { dataUrl?: string; path?: string; filename?: string }): Promise<{ uri?: string }>;
       openNotificationSettings?(): Promise<void>;
+      openExternalUrl?(options: { url: string }): Promise<void>;
+    };
+    MasterBoxSupport?: {
+      openExternalUrl?(options: { url: string }): Promise<void>;
     };
     Share?: {
       share(options: { title?: string; text?: string; url?: string; files?: string[] }): Promise<unknown>;
     };
     App?: {
+      getInfo?(): Promise<{ name?: string; id?: string; build?: string; version?: string }>;
       addListener(
         eventName: 'backButton',
         listenerFunc: (event: { canGoBack: boolean }) => void,
@@ -381,4 +386,128 @@ export async function loadCanvasImage(src: string): Promise<HTMLImageElement> {
     };
     image.src = target;
   });
+}
+
+// ------------------------------------------------ App version & external update links
+
+export const DEFAULT_IOS_STORE_URL = 'https://apps.apple.com/app/id6846207468';
+
+export interface NativeAppInfo {
+  version: string;
+  build: number | null;
+}
+
+export interface AppReleaseConfig {
+  latestVersionCode: number;
+  latestVersionName: string;
+  minVersionCode: number;
+  releaseNotes: string;
+  downloadUrl: string | null;
+}
+
+export interface AppUpdateCheck {
+  status: 'none' | 'optional' | 'required';
+  available: boolean;
+  latestVersionCode: number;
+  latestVersionName: string;
+  releaseNotes: string;
+  downloadUrl: string;
+}
+
+export async function getNativeAppInfo(): Promise<NativeAppInfo> {
+  try {
+    const info = await capacitor()?.Plugins?.App?.getInfo?.();
+    if (info) {
+      const parsedBuild = info.build ? Number.parseInt(info.build, 10) : NaN;
+      return {
+        version: info.version?.trim() || APP_VERSION,
+        build: Number.isFinite(parsedBuild) && parsedBuild > 0 ? parsedBuild : null,
+      };
+    }
+  } catch {
+    /* fall back to bundled version */
+  }
+  return { version: APP_VERSION, build: null };
+}
+
+export function evaluateAppUpdate(
+  platform: NativePlatform | null,
+  installedBuild: number | null,
+  release: AppReleaseConfig | null | undefined,
+  dismissedBuild: number,
+  fallbackDownloadUrl: string,
+): AppUpdateCheck {
+  const defaultUrl = platform === 'ios' ? DEFAULT_IOS_STORE_URL : fallbackDownloadUrl;
+  if (!platform || !release) {
+    return { status: 'none', available: false, latestVersionCode: 0, latestVersionName: '', releaseNotes: '', downloadUrl: defaultUrl };
+  }
+  const downloadUrl = release.downloadUrl?.trim() || defaultUrl;
+  const available = Boolean(installedBuild && installedBuild > 0 && installedBuild < release.latestVersionCode);
+  if (!available || !installedBuild) {
+    return {
+      status: 'none',
+      available: false,
+      latestVersionCode: release.latestVersionCode,
+      latestVersionName: release.latestVersionName,
+      releaseNotes: release.releaseNotes,
+      downloadUrl,
+    };
+  }
+  if (release.minVersionCode > 0 && installedBuild < release.minVersionCode) {
+    return {
+      status: 'required',
+      available: true,
+      latestVersionCode: release.latestVersionCode,
+      latestVersionName: release.latestVersionName,
+      releaseNotes: release.releaseNotes,
+      downloadUrl,
+    };
+  }
+  if (dismissedBuild >= release.latestVersionCode) {
+    return {
+      status: 'none',
+      available: true,
+      latestVersionCode: release.latestVersionCode,
+      latestVersionName: release.latestVersionName,
+      releaseNotes: release.releaseNotes,
+      downloadUrl,
+    };
+  }
+  return {
+    status: 'optional',
+    available: true,
+    latestVersionCode: release.latestVersionCode,
+    latestVersionName: release.latestVersionName,
+    releaseNotes: release.releaseNotes,
+    downloadUrl,
+  };
+}
+
+/** Opens an external `https://` URL in the system browser / App Store / TestFlight. */
+export async function openExternalUrl(url: string): Promise<boolean> {
+  const trimmed = url.trim();
+  if (!/^https:\/\//i.test(trimmed)) return false;
+  const platform = nativePlatform();
+  const plugins = capacitor()?.Plugins;
+  if (platform === 'android' && plugins?.GallerySaver?.openExternalUrl) {
+    try {
+      await plugins.GallerySaver.openExternalUrl({ url: trimmed });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  if (platform === 'ios' && plugins?.MasterBoxSupport?.openExternalUrl) {
+    try {
+      await plugins.MasterBoxSupport.openExternalUrl({ url: trimmed });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  if (typeof window !== 'undefined' && typeof window.open === 'function') {
+    window.open(trimmed, '_blank', 'noopener');
+    return true;
+  }
+  return false;
 }

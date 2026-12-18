@@ -2,6 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import AppInterestSurvey from './components/AppInterestSurvey.vue';
+import AppUpdatePrompt from './components/AppUpdatePrompt.vue';
 import TabBar from './components/TabBar.vue';
 import UpdateNotice from './components/UpdateNotice.vue';
 import { network, session } from './api';
@@ -85,6 +86,8 @@ async function openBanner() {
   </div>
   <!-- 更新說明彈窗: once per account, over everything but the toast and new notifications. -->
   <UpdateNotice />
+  <!-- App 版本更新提示: native Android & iOS only. -->
+  <AppUpdatePrompt />
   <!-- App 意向問卷: web-only (drivers inside the native App are already using the App). -->
   <AppInterestSurvey v-if="!isNativeApp" />
   <div v-if="toastState.visible" class="toast" role="status">{{ toastState.text }}</div>

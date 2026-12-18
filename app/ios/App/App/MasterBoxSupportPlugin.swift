@@ -17,7 +17,8 @@ public class MasterBoxSupportPlugin: CAPPlugin, CAPBridgedPlugin {
     public let jsName = "MasterBoxSupport"
     public let pluginMethods: [CAPPluginMethod] = [
         CAPPluginMethod(name: "open", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "close", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "close", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "openExternalUrl", returnType: CAPPluginReturnPromise)
     ]
 
     private weak var presentedChat: MasterBoxSupportViewController?
@@ -78,6 +79,24 @@ public class MasterBoxSupportPlugin: CAPPlugin, CAPBridgedPlugin {
             }
             existing.dismissChat {
                 call.resolve()
+            }
+        }
+    }
+
+    @objc func openExternalUrl(_ call: CAPPluginCall) {
+        guard let raw = call.getString("url")?.trimmingCharacters(in: .whitespacesAndNewlines),
+              let url = URL(string: raw),
+              url.scheme?.lowercased() == "https" else {
+            call.reject("HTTPS URL required")
+            return
+        }
+        DispatchQueue.main.async {
+            UIApplication.shared.open(url, options: [:]) { ok in
+                if ok {
+                    call.resolve()
+                } else {
+                    call.reject("Unable to open external URL")
+                }
             }
         }
     }

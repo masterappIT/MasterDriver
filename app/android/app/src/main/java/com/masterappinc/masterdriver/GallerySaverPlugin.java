@@ -101,6 +101,28 @@ public class GallerySaverPlugin extends Plugin {
         }
     }
 
+    @PluginMethod
+    public void openExternalUrl(PluginCall call) {
+        String raw = call.getString("url");
+        if (raw == null) {
+            call.reject("HTTPS URL required", EC_ARG_ERROR);
+            return;
+        }
+        String trimmed = raw.trim();
+        if (!trimmed.toLowerCase(Locale.ROOT).startsWith("https://")) {
+            call.reject("HTTPS URL required", EC_ARG_ERROR);
+            return;
+        }
+        try {
+            Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(trimmed));
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(intent);
+            call.resolve();
+        } catch (Exception ex) {
+            call.reject("Unable to open external URL: " + ex.getMessage());
+        }
+    }
+
     private void performSave(PluginCall call) {
         String dataUrl = call.getString("dataUrl");
         String filePath = call.getString("path");

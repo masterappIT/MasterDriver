@@ -11,7 +11,17 @@ import PlateTag from '../components/PlateTag.vue';
 import RevealSelect, { revealLabel } from '../components/RevealSelect.vue';
 import { money, pickup, plateKind } from '../format';
 import { language, setLanguage, t } from '../i18n';
-import { APP_VERSION, isNativeApp } from '../native';
+import {
+  APP_VERSION,
+  evaluateAppUpdate,
+  getNativeAppInfo,
+  isNativeApp,
+  nativePlatform,
+  openExternalUrl,
+  publicUrl,
+  type NativeAppInfo,
+} from '../native';
+import { loadSite, site } from '../site';
 import { toast } from '../toast';
 import { refreshUnread, unread } from '../unread';
 
@@ -45,6 +55,27 @@ async function saveReveal(value: number | null) {
   }
 }
 const settings = ref<Settings | null>(null);
+const appInfo = ref<NativeAppInfo>({ version: APP_VERSION, build: null });
+const platform = nativePlatform();
+const appVersionLabel = computed(() =>
+  appInfo.value.build ? `${appInfo.value.version} (${appInfo.value.build})` : appInfo.value.version,
+);
+const appUpdate = computed(() =>
+  evaluateAppUpdate(
+    platform,
+    appInfo.value.build,
+    platform ? (site.settings?.appReleases?.[platform] ?? null) : null,
+    0,
+    publicUrl('/download/masterdriver.apk'),
+  ),
+);
+
+async function openUpdate() {
+  const opened = await openExternalUrl(appUpdate.value.downloadUrl);
+  if (!opened) {
+    toast(platform === 'ios' ? '無法開啟更新頁面，請前往 App Store 或 TestFlight 更新' : '無法開啟瀏覽器，請前往官網下載頁更新');
+  }
+}
 /** The Master Travel entry; the API sends a link only to drivers putting out more than 30 trips a month. */
 const upgradeUrl = ref<string | null>(null);
 const credits = ref<{ balance: { amount: number; currency: string }; serviceFee: { enabled: boolean; feePerOrder: { amount: number; currency: string }; exempt: boolean } } | null>(null);
@@ -138,6 +169,10 @@ onMounted(async () => {
     api<Settings>('GET', '/public/settings').catch(() => null),
     isNativeApp ? Promise.resolve(null) : api<NonNullable<typeof credits.value>>('GET', '/me/credits').catch(() => null),
   ]);
+  if (isNativeApp) {
+    void loadSite();
+    appInfo.value = await getNativeAppInfo();
+  }
 });
 </script>
 
@@ -238,7 +273,12 @@ onMounted(async () => {
     <button class="me__logout" type="button" @click="logout">{{ t('登出') }}</button>
     <div class="me__footer-actions">
       <button class="me__delete-entry" type="button" @click="openDeleteAccount">{{ t('刪除帳號') }}</button>
-      <span v-if="isNativeApp" class="me__version">MasterDriver v{{ APP_VERSION }}</span>
+      <template v-if="isNativeApp">
+        <span class="me__version">MasterDriver v{{ appVersionLabel }}</span>
+        <button v-if="appUpdate.available" class="me__update-link" type="button" @click="openUpdate">
+          {{ t(`有新版本 v${appUpdate.latestVersionName}，立即更新`) }}
+        </button>
+      </template>
     </div>
 
     <!-- Self-service account deletion (Apple Guideline 5.1.1(v) & Google Play Data Safety). -->
@@ -505,6 +545,16 @@ onMounted(async () => {
 .me__version {
   color: var(--color-text-muted);
   font-size: var(--font-caption);
+}
+.me__update-link {
+  border: none;
+  background: none;
+  padding: 2px var(--space-sm);
+  color: var(--color-primary);
+  font: inherit;
+  font-size: var(--font-caption);
+  font-weight: 600;
+  cursor: pointer;
 }
 .me__blocking-list {
   display: flex;

@@ -226,3 +226,64 @@ test('App 意向問卷 asks each driver once, keeps the first answer, and counts
   await ctx.prisma.user.delete({ where: { id: a } });
   assert.equal(await ctx.prisma.appInterestAnswer.count({ where: { userId: a } }), 0);
 });
+
+test('public settings expose appReleases per platform only when enabled', async () => {
+  assert.deepEqual((await ctx.site.publicSettings()).appReleases, { android: null, ios: null });
+
+  await ctx.site.updateAppRelease(
+    'android',
+    {
+      enabled: true,
+      latestVersionCode: 3,
+      latestVersionName: '1.0.1',
+      minVersionCode: 2,
+      releaseNotes: '新增多語言名片頁與特價車分享',
+      downloadUrl: '',
+    },
+    'admin:root',
+  );
+  await ctx.site.updateAppRelease(
+    'ios',
+    {
+      enabled: true,
+      latestVersionCode: 7,
+      latestVersionName: '1.0.1',
+      minVersionCode: 0,
+      releaseNotes: '支援更新提醒',
+      downloadUrl: 'https://testflight.apple.com/join/example',
+    },
+    'admin:root',
+  );
+
+  assert.deepEqual((await ctx.site.publicSettings()).appReleases, {
+    android: {
+      latestVersionCode: 3,
+      latestVersionName: '1.0.1',
+      minVersionCode: 2,
+      releaseNotes: '新增多語言名片頁與特價車分享',
+      downloadUrl: null,
+    },
+    ios: {
+      latestVersionCode: 7,
+      latestVersionName: '1.0.1',
+      minVersionCode: 0,
+      releaseNotes: '支援更新提醒',
+      downloadUrl: 'https://testflight.apple.com/join/example',
+    },
+  });
+
+  await ctx.site.updateAppRelease(
+    'android',
+    {
+      enabled: false,
+      latestVersionCode: 3,
+      latestVersionName: '1.0.1',
+      minVersionCode: 2,
+      releaseNotes: '新增多語言名片頁與特價車分享',
+      downloadUrl: 'https://masterdriverapp.masterappinc.com/download/masterdriver.apk',
+    },
+    'admin:root',
+  );
+  assert.equal((await ctx.site.publicSettings()).appReleases.android, null);
+  assert.equal((await ctx.site.publicSettings()).appReleases.ios?.latestVersionCode, 7);
+});

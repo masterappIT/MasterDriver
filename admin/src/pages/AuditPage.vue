@@ -68,6 +68,7 @@ const ACTION: Record<string, string> = {
   'settings.logo': '修改 Logo',
   'settings.updateNotice': '修改更新說明彈窗',
   'settings.appInterest': '開關 App 意向問卷',
+  'settings.appRelease': '修改 App 版本更新設定',
   'channels.spug.save': '修改 Spug 設定',
   'channels.spug.testSend': 'Spug 發送測試簡訊',
 };
