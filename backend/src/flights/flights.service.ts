@@ -1,4 +1,4 @@
-import { HttpStatus, Inject, Injectable, Logger } from '@nestjs/common';
+import { HttpStatus, Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { apiError } from '../common/errors';
 import { telemetry } from '../observability/telemetry';
 import type {
@@ -103,6 +103,13 @@ export interface HkgFlightQueryParams {
   limit?: number;
 }
 
+export const FLIGHTS_SERVICE_OPTIONS = Symbol('FLIGHTS_SERVICE_OPTIONS');
+
+export interface FlightsServiceOptions {
+  nowFn?: () => Date;
+  rateLimitPerMinute?: number;
+}
+
 @Injectable()
 export class FlightsService {
   private readonly logger = new Logger(FlightsService.name);
@@ -111,7 +118,7 @@ export class FlightsService {
 
   constructor(
     @Inject(HkiaFlightProvider) private readonly hkia: FlightProvider,
-    options?: { nowFn?: () => Date; rateLimitPerMinute?: number },
+    @Optional() @Inject(FLIGHTS_SERVICE_OPTIONS) options?: FlightsServiceOptions,
   ) {
     this.nowFn = options?.nowFn ?? (() => new Date());
     this.allowQuery = createUserRateLimiter(options?.rateLimitPerMinute ?? QUERIES_PER_MINUTE, () => this.nowFn().getTime());

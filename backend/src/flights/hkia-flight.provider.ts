@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Inject, Optional } from '@nestjs/common';
 import { resolveAirport } from './airports';
 import type {
   FlightBoardResult,
@@ -44,6 +44,8 @@ interface CacheEntry {
   expiresAt: number;
   value: FlightBoardResult;
 }
+
+export const HKIA_PROVIDER_OPTIONS = Symbol('HKIA_PROVIDER_OPTIONS');
 
 export interface HkiaProviderOptions {
   fetchFn?: typeof fetch;
@@ -158,7 +160,7 @@ export class HkiaFlightProvider implements FlightProvider {
   private readonly cache = new Map<string, CacheEntry>();
   private readonly inflight = new Map<string, Promise<FlightBoardResult>>();
 
-  constructor(options?: HkiaProviderOptions) {
+  constructor(@Optional() @Inject(HKIA_PROVIDER_OPTIONS) options?: HkiaProviderOptions) {
     this.fetchFn = options?.fetchFn ?? fetch;
     this.nowFn = options?.nowFn ?? Date.now;
     this.cacheTtlMs = options?.cacheTtlMs ?? CACHE_TTL_MS;
