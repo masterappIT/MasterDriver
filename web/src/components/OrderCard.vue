@@ -18,6 +18,8 @@ export interface OrderSummary {
   vehicleType: string | null;
   /** 即時單: pickupAt is when it was put out to leave now. */
   immediate?: boolean;
+  /** 航班號 of an airport pickup or drop-off. */
+  flightNo?: string | null;
   driverPrice: { amount: number; currency: string } | null;
   passengerConfirmedAt: string | null;
   dispatcherName: string | null;

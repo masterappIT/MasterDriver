@@ -1,0 +1,60 @@
+export type FlightDirection = 'arrival' | 'departure';
+export type FlightQueryDirection = 'all' | FlightDirection;
+export type FlightLang = 'zh_HK' | 'zh_CN' | 'en';
+export type FlightStatusTone = 'arrived' | 'scheduled' | 'delayed' | 'cancelled' | 'neutral';
+
+export interface FlightAirportRef {
+  code: string;
+  name: string;
+}
+
+export interface FlightItem {
+  provider: 'HKIA';
+  airport: 'HKG';
+  /** Scheduled date (YYYY-MM-DD) reported by HKIA; may differ from requested date on cross-midnight flights. */
+  date: string;
+  direction: FlightDirection;
+  /** Scheduled local time (HH:mm). */
+  time: string;
+  /** Operating / first listed flight number (e.g. "CX 123"). */
+  flightNo: string;
+  /** Codeshare flight numbers excluding `flightNo`. */
+  codeshares: string[];
+  /** All flight numbers associated with this movement (primary + codeshares). */
+  allFlightNos: string[];
+  status: string;
+  statusTone: FlightStatusTone;
+  origin: FlightAirportRef[];
+  destination: FlightAirportRef[];
+  terminal: string | null;
+  /** Arrivals: baggage reclaim belt number. */
+  baggage: string | null;
+  /** Arrivals: arrival hall (A / B). */
+  hall: string | null;
+  /** Arrivals: parking stand. */
+  stand: string | null;
+  /** Departures: check-in aisle letter (e.g. F / G / Q). */
+  aisle: string | null;
+  /** Departures: boarding gate. */
+  gate: string | null;
+}
+
+export interface FlightBoardResult {
+  flights: FlightItem[];
+  lastUpdatedAt: string | null;
+}
+
+export interface FlightQueryResult {
+  airport: 'HKG';
+  date: string;
+  direction: FlightQueryDirection;
+  query: string;
+  flights: FlightItem[];
+  total: number;
+  lastUpdatedAt: string | null;
+}
+
+export interface FlightProvider {
+  readonly airport: string;
+  fetchBoard(date: string, direction: FlightDirection, lang: FlightLang): Promise<FlightBoardResult>;
+}

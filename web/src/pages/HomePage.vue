@@ -2,8 +2,10 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { api, ApiError, errorText, session } from '../api';
 import AdBanner from '../components/AdBanner.vue';
+import HomeFlightCard, { type TripFlightShortcut } from '../components/HomeFlightCard.vue';
 import NotificationBell from '../components/NotificationBell.vue';
 import { type OrderSummary } from '../components/OrderCard.vue';
+import { hkDateOffset, hkDateOfIso } from '../flights';
 import { money, pickup, shortTime } from '../format';
 import { t } from '../i18n';
 import { APP_RESUME_EVENT, isNativeApp, readOfflineHomeTrips, saveOfflineHomeTrips } from '../native';
@@ -72,6 +74,30 @@ const myTrips = computed(() =>
     .filter((order) => order.status === 'ASSIGNED' && new Date(order.pickupAt).getTime() <= endOfTomorrow.value)
     .sort((a, b) => a.pickupAt.localeCompare(b.pickupAt)),
 );
+
+/**
+ * Flights attached to today's and tomorrow's trips, deduplicated so drivers can
+ * check live status in one tap without typing.
+ */
+const tripFlights = computed<TripFlightShortcut[]>(() => {
+  const todayStr = hkDateOffset(0, now.value.getTime());
+  const seen = new Set<string>();
+  const items: TripFlightShortcut[] = [];
+  for (const order of myTrips.value) {
+    const raw = order.flightNo?.trim();
+    if (!raw) continue;
+    const date = hkDateOfIso(order.pickupAt);
+    const key = `${date}:${raw.replace(/[\s-]+/g, '').toUpperCase()}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    items.push({
+      flightNo: raw.toUpperCase(),
+      date,
+      dayLabel: date === todayStr ? '今天' : '明天',
+    });
+  }
+  return items;
+});
 
 /** How the orders they put out stand: waiting for a driver, taken, confirmed by the passenger. */
 const sent = computed(() => {
@@ -220,6 +246,8 @@ onBeforeUnmount(() => {
         <span>{{ t('乘客直接下單') }}</span>
       </RouterLink>
     </div>
+
+    <HomeFlightCard :trip-flights="tripFlights" />
 
     <RouterLink v-if="sentTotal" to="/app/orders?tab=dispatched" class="card home__summary">
       <span class="home__label">{{ t('我出的單') }}</span>

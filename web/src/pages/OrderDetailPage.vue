@@ -18,6 +18,7 @@ import TripGroupJoin, { type TripGroup } from '../components/TripGroupJoin.vue';
 import { copyText, inWeChat, whatsappChat, whatsappLink } from '../device';
 import { imageForUpload } from '../image';
 import { fromLocalInput, loadLine, money, pickup, plateKind, shortTime, toLocalInput, type Money } from '../format';
+import { hkDateOfIso } from '../flights';
 import { APP_RESUME_EVENT, hapticLight, isNativeApp, readOfflineOrderDetail, saveOfflineOrderDetail } from '../native';
 import PageBack from '../components/PageBack.vue';
 import AppIcon from '../components/AppIcon.vue';
@@ -1038,7 +1039,15 @@ watch(id, () => {
           <strong v-if="!isDispatcher && !endedForDriver" class="detail__trip-price">{{ money(order.driverPrice) || t('出單價未填') }}</strong>
         </div>
         <p v-if="order.journey && !roundTrip" class="detail__line">{{ t(`在 ${order.journey.transferPlaces.join('、')} 換車`) }}</p>
-        <p v-if="order.flightNo" class="detail__line">{{ t(`航班：${order.flightNo}`) }}</p>
+        <p v-if="order.flightNo" class="detail__line detail__flight-line">
+          <span>{{ t(`航班：${order.flightNo}`) }}</span>
+          <RouterLink
+            class="detail__flight-link"
+            :to="{ path: '/app/flights', query: { q: order.flightNo.trim(), date: hkDateOfIso(order.pickupAt) } }"
+          >
+            {{ t('查動態') }}
+          </RouterLink>
+        </p>
         <!-- 包鐘: until when, and the 超時 and 另計 rules; the prices an hour the driver's, as the group text says. -->
         <CharterRules
           v-if="order.charter"
@@ -1894,6 +1903,23 @@ watch(id, () => {
 .detail__line {
   margin: var(--space-sm) 0 0;
   color: var(--color-text-secondary);
+}
+.detail__flight-line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  flex-wrap: wrap;
+}
+.detail__flight-link {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 10px;
+  border-radius: var(--radius-pill);
+  background: var(--color-tint);
+  color: var(--color-primary-dark);
+  font-size: var(--font-caption);
+  font-weight: 600;
+  white-space: nowrap;
 }
 .detail__note {
   margin: var(--space-md) 0 0;

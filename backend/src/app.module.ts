@@ -4,6 +4,7 @@ import { AuthModule } from './auth/auth.module';
 import { BillingModule } from './billing/billing.module';
 import { CarpoolsModule } from './carpools/carpools.module';
 import { DealsModule } from './deals/deals.module';
+import { FlightsModule } from './flights/flights.module';
 import { GroupsModule } from './groups/groups.module';
 import { PaymentMethodsModule } from './payment-methods/payment-methods.module';
 import { HealthController } from './health.controller';
@@ -22,7 +23,7 @@ import { StorageModule } from './storage/storage.module';
 import { SupportModule } from './support/support.module';
 
 @Module({
-  imports: [PrismaModule, StorageModule, ObservabilityModule, PushModule, NotificationsModule, MasterBoxModule, AuthModule, OrdersModule, BillingModule, AdminModule, SiteModule, GroupsModule, PaymentMethodsModule, SupportModule, ProfilePagesModule, LinkPreviewModule, CarpoolsModule, DealsModule],
+  imports: [PrismaModule, StorageModule, ObservabilityModule, PushModule, NotificationsModule, MasterBoxModule, AuthModule, OrdersModule, BillingModule, AdminModule, SiteModule, GroupsModule, PaymentMethodsModule, SupportModule, ProfilePagesModule, LinkPreviewModule, CarpoolsModule, DealsModule, FlightsModule],
   controllers: [HealthController, ProfileController, PreferencesController],
   providers: [PushSchedulerService],
 })
