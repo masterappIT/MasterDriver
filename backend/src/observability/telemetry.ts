@@ -20,6 +20,9 @@ export interface TelemetryEvent {
   category?: 'application' | 'health';
   region?: string;
   client?: Client;
+  device?: string | null;
+  version?: string | null;
+  scene?: string | null;
 }
 
 export type Client = 'WECHAT' | 'WHATSAPP' | 'IOS_APP' | 'ANDROID_APP' | 'BROWSER' | 'NONE';
@@ -80,6 +83,86 @@ export function clientOf(userAgent: string | undefined, appClientHeader?: string
   if (/WhatsApp/i.test(userAgent)) return 'WHATSAPP';
   if (/Mozilla\//.test(userAgent)) return 'BROWSER';
   return 'NONE';
+}
+
+/** Routes that represent background polling or session bootstrap rather than an active user scenario. */
+const PASSIVE_SCENE_PATHS = new Set([
+  '/api/notifications',
+  '/api/me',
+  '/api/me/bookings/unread',
+  '/api/carpools/unread',
+  '/api/me/push-tokens',
+  '/api/me/update-notice',
+  '/api/me/app-interest',
+  '/api/me/upgrade',
+  '/api/support/masterbox-credential',
+  '/api/public/settings',
+  '/api/public/ads',
+  '/api/public/ads/impressions',
+]);
+
+export const isPassiveScene = (path: string) => PASSIVE_SCENE_PATHS.has(path);
+
+/** Concise Traditional Chinese scenario label for a route and HTTP method. */
+export function sceneOf(method: string | undefined, path: string): string | null {
+  const m = (method ?? 'GET').toUpperCase();
+  if (path === '/api/orders' && m === 'POST') return '出單';
+  if (path === '/api/orders/pool') return '逛接單池';
+  if (path === '/api/orders/passengers') return '客人通訊錄';
+  if (path === '/api/orders' && m === 'GET') return '看我的訂單';
+  if (path === '/api/orders/:id' && m === 'GET') return '看訂單詳情';
+  if (
+    path === '/api/orders/:id/progress' ||
+    path === '/api/orders/:id/complete' ||
+    path === '/api/orders/:id/carpool-seats/:seatId/progress'
+  ) {
+    return '回報行程進度';
+  }
+  if (
+    path === '/api/orders/:id/payment' ||
+    path === '/api/orders/:id/settlement' ||
+    path === '/api/orders/:id/carpool-seats/:seatId/payment'
+  ) {
+    return '標記收款／結清';
+  }
+  if (path.startsWith('/api/orders/')) return '管理訂單';
+
+  if (path === '/api/o/:code/claim' && m === 'POST') return '搶單';
+  if (path.startsWith('/api/o/')) return '看搶單頁';
+
+  if (path === '/api/c/:confirmCode/confirm' && m === 'POST') return '乘客確認行程';
+  if (path.startsWith('/api/c/')) return '乘客確認頁';
+
+  if (path === '/api/carpools' && m === 'POST') return '開拼車';
+  if (path === '/api/carpools/unread') return '開啟／載入司機端';
+  if (path.startsWith('/api/carpools')) return '管理拼車';
+  if (path.startsWith('/api/public/carpools') || path.startsWith('/api/public/carpool-seats') || path.startsWith('/api/s/')) {
+    return '乘客拼車頁';
+  }
+
+  if (path.startsWith('/api/deals')) return '管理特價車';
+  if (path.startsWith('/api/public/deals')) return '乘客特價車頁';
+
+  if (path.startsWith('/api/me/profile-page')) return '編輯名片頁';
+  if (path === '/api/me/bookings/unread') return '開啟／載入司機端';
+  if (path.startsWith('/api/me/bookings')) return '處理預約／報價';
+  if (path.startsWith('/api/public/profiles')) return '乘客名片頁';
+  if (path.startsWith('/api/public/bookings')) return '乘客預約頁';
+
+  if (path.startsWith('/api/flights')) return '查香港航班';
+  if (path === '/api/me/profile') return '司機資料';
+  if (path.startsWith('/api/me/group-invites')) return '派單群設定';
+  if (path.startsWith('/api/me/payment-methods')) return '收款方式設定';
+  if (path.startsWith('/api/me/drivers')) return '我的司機';
+  if (path === '/api/me/credits') return '查點數餘額';
+  if (path.startsWith('/api/notifications') || path === '/api/me/notification-settings') return '通知中心';
+  if (path === '/api/support/masterbox-credential') return '開啟／載入司機端';
+  if (path.startsWith('/api/support')) return '聯絡客服';
+  if (path.startsWith('/api/auth')) return '登入／驗證碼';
+  if (path === '/api/me' || path.startsWith('/api/me/')) return '開啟／載入司機端';
+  if (path.startsWith('/api/admin')) return '後台管理';
+  if (path.startsWith('/api/public')) return '公開設定／載入';
+  return null;
 }
 
 /** "SELECT Order", "UPDATE Notification", from a query Prisma ran; nothing else of the SQL. */

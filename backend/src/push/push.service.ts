@@ -82,6 +82,15 @@ export class PushService {
       await this.prisma.devicePushToken.deleteMany({ where: { id: { in: stale } } });
     }
 
+    // Backfill session client/version for older installed Apps that do not send version headers yet.
+    await this.prisma.session.updateMany({
+      where: { id: user.sessionId },
+      data: {
+        client: input.platform === 'IOS' ? 'IOS_APP' : 'ANDROID_APP',
+        ...(input.appVersion ? { appVersion: input.appVersion } : {}),
+      },
+    });
+
     return { ok: true, id: saved.id, platform: saved.platform };
   }
 

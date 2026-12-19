@@ -2,11 +2,12 @@ import { createHash, randomUUID } from 'node:crypto';
 import { Inject, Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import type { NextFunction, Request, Response } from 'express';
 import { Prisma } from '../../generated/prisma';
+import { extractClientMeta, formatAppVersion, parseUserAgentDevice } from '../common/device-info';
 import { PrismaService } from '../prisma.service';
 import { MEDIA_STORAGE, type MediaStorage } from '../storage/media-storage';
 import { createReportLimiter, normalizeReportedPage, type LoadReport } from './load-report';
 import { createPlaceResolver, lookUpLocalPlace, type Area, type Place } from './region';
-import { categoryOf, clientOf, hongKongDay, observed, queryOperation, sourceOf, telemetry, type Client, type TelemetrySource } from './telemetry';
+import { categoryOf, clientOf, hongKongDay, isPassiveScene, observed, queryOperation, sceneOf, sourceOf, telemetry, type Client, type TelemetrySource } from './telemetry';
 
 /** How often each instance adds its counts to the database and writes its live state. */
 export const FLUSH_MS = 15_000;
@@ -55,11 +56,24 @@ interface LoadCounter {
   totalDataMs: number;
 }
 
+interface DeviceSnapshot {
+  client: Client;
+  appVersion: string | null;
+  appBuild: number | null;
+  deviceLabel: string | null;
+  versionLabel: string | null;
+}
+
 /** Someone active in the last 5 minutes: a signed-in driver by id, a passenger page by an unstored hash. */
 interface Activity {
   kind: 'driver' | 'passenger';
   userId?: string;
   client: Client;
+  appVersion?: string | null;
+  appBuild?: number | null;
+  deviceLabel?: string | null;
+  versionLabel?: string | null;
+  scene?: string | null;
   region: string;
   lastActivityAt: number;
 }
@@ -68,6 +82,10 @@ interface Activity {
 interface Connection {
   userId: string;
   client: Client;
+  appVersion?: string | null;
+  appBuild?: number | null;
+  deviceLabel?: string | null;
+  versionLabel?: string | null;
   region: string;
   connectedAt: number;
 }
@@ -195,17 +213,37 @@ export class ObservabilityService implements OnModuleInit, OnModuleDestroy {
     next();
   };
 
+  private deviceSnapshot(headers: Record<string, string | string[] | undefined>): DeviceSnapshot {
+    const meta = extractClientMeta(headers);
+    const parsed = parseUserAgentDevice(meta.userAgent);
+    let versionLabel: string | null = null;
+    if (meta.client === 'IOS_APP' || meta.client === 'ANDROID_APP') {
+      versionLabel = formatAppVersion(meta.appVersion, meta.appBuild);
+    } else if (parsed.browserName && parsed.browserVersion) {
+      versionLabel = `${parsed.browserName} ${parsed.browserVersion}`;
+    }
+    return {
+      client: meta.client,
+      appVersion: meta.appVersion,
+      appBuild: meta.appBuild,
+      deviceLabel: parsed.deviceLabel,
+      versionLabel,
+    };
+  }
+
   private async recordRequest(request: AuthedRequest, httpStatus: number, durationMs: number, now = new Date()) {
     // The route as written, so a passenger's own link (/c/{code}) never reaches the monitor.
     const route = (request.route as { path?: unknown } | undefined)?.path;
     const path = typeof route === 'string' ? route : '(沒有對應的路徑)';
     if (!observed(path)) return;
     const place = await this.resolvePlace(request.ip);
-    const client = clientOf(request.headers['user-agent'], request.headers['x-md-client']);
+    const info = this.deviceSnapshot(request.headers);
+    const client = info.client;
+    const scene = sceneOf(request.method, path);
     const source = sourceOf(path);
     const category = categoryOf(path);
     this.count({ day: hongKongDay(now), region: place.region, area: place.area, source, client, category }, httpStatus, durationMs);
-    if (category === 'application') this.noteActivity(request, source, client, place, now.getTime());
+    if (category === 'application') this.noteActivity(request, source, info, place, path, scene, now.getTime());
     if (category === 'health') return;
     telemetry.emit({
       type: 'request:end',
@@ -218,6 +256,9 @@ export class ObservabilityService implements OnModuleInit, OnModuleDestroy {
       durationMs,
       region: place.region,
       client,
+      device: info.deviceLabel,
+      version: info.versionLabel,
+      scene,
     });
   }
 
@@ -232,17 +273,46 @@ export class ObservabilityService implements OnModuleInit, OnModuleDestroy {
     this.counters.set(id, counter);
   }
 
-  private noteActivity(request: AuthedRequest, source: TelemetrySource, client: Client, place: Place, at: number) {
+  private noteActivity(
+    request: AuthedRequest,
+    source: TelemetrySource,
+    info: DeviceSnapshot,
+    place: Place,
+    path: string,
+    scene: string | null,
+    at: number,
+  ) {
     if (source === 'driver' && request.user) {
       const key = `driver:${request.user.id}`;
+      const previous = this.activity.get(key);
+      const resolvedScene = isPassiveScene(path) && previous?.scene ? previous.scene : scene;
       this.capActivity(key, at);
-      this.activity.set(key, { kind: 'driver', userId: request.user.id, client, region: place.region, lastActivityAt: at });
+      this.activity.set(key, {
+        kind: 'driver',
+        userId: request.user.id,
+        client: info.client,
+        appVersion: info.appVersion,
+        appBuild: info.appBuild,
+        deviceLabel: info.deviceLabel,
+        versionLabel: info.versionLabel,
+        scene: resolvedScene,
+        region: place.region,
+        lastActivityAt: at,
+      });
     } else if (source === 'passenger') {
       // Kept in memory only, to count one phone once; the address itself is not kept.
       const hash = createHash('sha256').update(`${request.ip}|${request.headers['user-agent'] ?? ''}`).digest('hex').slice(0, 16);
       const key = `passenger:${hash}`;
       this.capActivity(key, at);
-      this.activity.set(key, { kind: 'passenger', client, region: place.region, lastActivityAt: at });
+      this.activity.set(key, {
+        kind: 'passenger',
+        client: info.client,
+        deviceLabel: info.deviceLabel,
+        versionLabel: info.versionLabel,
+        scene,
+        region: place.region,
+        lastActivityAt: at,
+      });
     }
   }
 
@@ -266,8 +336,17 @@ export class ObservabilityService implements OnModuleInit, OnModuleDestroy {
   /** A driver opened the 通知 stream; returns what to call when it closes. */
   connect(userId: string, request: Request) {
     const id = Symbol(userId);
-    const client = clientOf(request.headers['user-agent'], request.headers['x-md-client']);
-    this.connections.set(id, { userId, client, region: '未知地區', connectedAt: Date.now() });
+    const info = this.deviceSnapshot(request.headers);
+    this.connections.set(id, {
+      userId,
+      client: info.client,
+      appVersion: info.appVersion,
+      appBuild: info.appBuild,
+      deviceLabel: info.deviceLabel,
+      versionLabel: info.versionLabel,
+      region: '未知地區',
+      connectedAt: Date.now(),
+    });
     void this.resolvePlace(request.ip).then((place) => {
       const connection = this.connections.get(id);
       if (connection) connection.region = place.region;
@@ -433,7 +512,7 @@ export class ObservabilityService implements OnModuleInit, OnModuleDestroy {
     const day = hongKongDay(now);
     // The day's start in real time: 00:00 in Hong Kong is 16:00 UTC the day before.
     const since = new Date(day.getTime() - 8 * 60 * 60 * 1000);
-    const [instances, regions, areas, clients, loadsByClient, loadsByArea, business, sms, services] = await Promise.all([
+    const [instances, regions, areas, clients, loadsByClient, loadsByArea, loadsByPage, business, sms, services] = await Promise.all([
       this.liveInstances(now),
       this.prisma.observabilityRequestStat.groupBy({ by: ['region', 'source', 'client'], where: { day }, _sum: { count: true } }),
       this.prisma.observabilityRequestStat.groupBy({
@@ -459,6 +538,21 @@ export class ObservabilityService implements OnModuleInit, OnModuleDestroy {
       }),
       this.prisma.observabilityLoadStat.groupBy({
         by: ['area'],
+        where: { day },
+        _sum: {
+          readyCount: true,
+          cachedCount: true,
+          slowCount: true,
+          stalledCount: true,
+          failedCount: true,
+          offlineCount: true,
+          totalBootMs: true,
+          dataCount: true,
+          totalDataMs: true,
+        },
+      }),
+      this.prisma.observabilityLoadStat.groupBy({
+        by: ['page'],
         where: { day },
         _sum: {
           readyCount: true,
@@ -527,6 +621,7 @@ export class ObservabilityService implements OnModuleInit, OnModuleDestroy {
       loads: {
         byClient: loadsByClient.map((row) => ({ client: row.client, ...formatLoadRow(row._sum) })),
         byArea: loadsByArea.map((row) => ({ area: row.area, ...formatLoadRow(row._sum) })),
+        byPage: loadsByPage.map((row) => ({ page: row.page, ...formatLoadRow(row._sum) })),
       },
       business,
       sms,
@@ -579,13 +674,48 @@ export class ObservabilityService implements OnModuleInit, OnModuleDestroy {
   async identities(now = new Date()) {
     const instances = await this.liveInstances(now);
     const presence = this.presenceSummary(instances.states, now.getTime());
-    const byUser = new Map<string, { client: Client; region: string; connected: boolean; lastActivityAt: number | null }>();
+    const byUser = new Map<
+      string,
+      {
+        client: Client;
+        appVersion: string | null;
+        appBuild: number | null;
+        deviceLabel: string | null;
+        versionLabel: string | null;
+        scene: string | null;
+        region: string;
+        connected: boolean;
+        lastActivityAt: number | null;
+      }
+    >();
     for (const entry of presence.activityEntries) {
-      if (entry.userId) byUser.set(entry.userId, { client: entry.client, region: entry.region, connected: false, lastActivityAt: entry.lastActivityAt });
+      if (entry.userId) {
+        byUser.set(entry.userId, {
+          client: entry.client,
+          appVersion: entry.appVersion ?? null,
+          appBuild: entry.appBuild ?? null,
+          deviceLabel: entry.deviceLabel ?? null,
+          versionLabel: entry.versionLabel ?? null,
+          scene: entry.scene ?? null,
+          region: entry.region,
+          connected: false,
+          lastActivityAt: entry.lastActivityAt,
+        });
+      }
     }
     for (const entry of presence.connectionEntries) {
       const known = byUser.get(entry.userId);
-      byUser.set(entry.userId, { client: entry.client, region: known?.region ?? entry.region, connected: true, lastActivityAt: known?.lastActivityAt ?? null });
+      byUser.set(entry.userId, {
+        client: entry.client,
+        appVersion: known?.appVersion ?? entry.appVersion ?? null,
+        appBuild: known?.appBuild ?? entry.appBuild ?? null,
+        deviceLabel: known?.deviceLabel ?? entry.deviceLabel ?? null,
+        versionLabel: known?.versionLabel ?? entry.versionLabel ?? null,
+        scene: known?.scene ?? null,
+        region: known?.region ?? entry.region,
+        connected: true,
+        lastActivityAt: known?.lastActivityAt ?? null,
+      });
     }
     const users = await this.prisma.user.findMany({
       where: { id: { in: [...byUser.keys()] } },
@@ -601,6 +731,11 @@ export class ObservabilityService implements OnModuleInit, OnModuleDestroy {
             phone: `${user.countryCode} ${user.phone}`,
             name: user.profile?.name ?? null,
             client: seen.client,
+            appVersion: seen.appVersion,
+            appBuild: seen.appBuild,
+            deviceLabel: seen.deviceLabel,
+            versionLabel: seen.versionLabel,
+            scene: seen.scene,
             region: seen.region,
             connected: seen.connected,
             lastActivityAt: seen.lastActivityAt ? new Date(seen.lastActivityAt).toISOString() : null,

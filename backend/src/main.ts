@@ -29,7 +29,7 @@ async function bootstrap() {
     },
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'X-MD-Client'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-MD-Client', 'X-MD-App-Version', 'X-MD-App-Build'],
     maxAge: 86_400,
   });
   app.use(noStoreByDefault);

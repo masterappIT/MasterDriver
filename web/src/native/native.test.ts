@@ -3,6 +3,7 @@ import test from 'node:test';
 import {
   apiUrl,
   canShareUrl,
+  clientHeaders,
   DEFAULT_IOS_STORE_URL,
   evaluateAppUpdate,
   mediaUrl,
@@ -11,6 +12,7 @@ import {
   publicUrl,
   saveDataUrlToPhotos,
   shareUrl,
+  warmNativeAppInfo,
 } from './runtime';
 import {
   clearOfflineTrips,
@@ -286,6 +288,40 @@ test('openExternalUrl delegates to native plugins per platform and rejects non-h
     };
     assert.equal(await openExternalUrl('https://testflight.apple.com/join/abc'), true);
     assert.equal(openedUrl, 'https://testflight.apple.com/join/abc');
+  } finally {
+    if (previousWindow === undefined) delete win.window;
+    else win.window = previousWindow;
+  }
+});
+
+test('warmNativeAppInfo caches native version/build and populates clientHeaders', async () => {
+  const win = globalThis as unknown as { window?: unknown };
+  const previousWindow = win.window;
+  let calls = 0;
+  try {
+    win.window = {
+      Capacitor: {
+        isNativePlatform: () => true,
+        getPlatform: () => 'ios',
+        Plugins: {
+          App: {
+            getInfo: async () => {
+              calls += 1;
+              return { version: '1.2.3', build: '42' };
+            },
+          },
+        },
+      },
+    };
+    const [first, second] = await Promise.all([warmNativeAppInfo(), warmNativeAppInfo()]);
+    assert.deepEqual(first, { version: '1.2.3', build: 42 });
+    assert.deepEqual(second, { version: '1.2.3', build: 42 });
+    assert.equal(calls, 1);
+    assert.deepEqual(clientHeaders(), {
+      'x-md-client': 'ios',
+      'x-md-app-version': '1.2.3',
+      'x-md-app-build': '42',
+    });
   } finally {
     if (previousWindow === undefined) delete win.window;
     else win.window = previousWindow;

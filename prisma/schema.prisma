@@ -175,6 +175,14 @@ model Session {
   userId     String
   tokenHash  String    @unique
   userAgent  String?
+  /// Normalized client channel (IOS_APP, ANDROID_APP, WECHAT, WHATSAPP, BROWSER, NONE).
+  client     String?
+  /// Native App marketing version (e.g. "1.0.0"), null for web sessions.
+  appVersion String?
+  /// Native App build / Android versionCode (e.g. 13), null for web or older builds.
+  appBuild   Int?
+  /// Resolved IP region (e.g. "香港", "中国 · 广东", "本機／內網"); raw IP is never stored.
+  ipRegion   String?
   createdAt  DateTime  @default(now())
   lastSeenAt DateTime  @default(now())
   expiresAt  DateTime
@@ -184,6 +192,7 @@ model Session {
   pushTokens DevicePushToken[]
 
   @@index([userId])
+  @@index([userId, lastSeenAt])
 }
 
 // ---------------------------------------------------------------------------

@@ -2,6 +2,8 @@ import { Body, Controller, Delete, Get, HttpCode, Inject, Post, Req, Res, UseGua
 import type { Request, Response } from 'express';
 import { otpRequestSchema, otpVerifySchema, type OtpRequest, type OtpVerify } from '@masterdriver/shared';
 import { APP_CONFIG, type AppConfig } from '../config';
+import { extractClientMeta } from '../common/device-info';
+import { resolveIpRegion } from '../observability/region';
 import { ZodPipe } from '../common/zod-pipe';
 import { PrismaService } from '../prisma.service';
 import { AccountDeletionService } from './account-deletion.service';
@@ -35,7 +37,8 @@ export class AuthController {
     @Req() request: Request,
     @Res({ passthrough: true }) response: Response,
   ) {
-    const result = await this.auth.verifyCode(body, request.headers['user-agent']);
+    const ipRegion = await resolveIpRegion(request.ip);
+    const result = await this.auth.verifyCode(body, extractClientMeta(request.headers, ipRegion));
     response.cookie(SESSION_COOKIE, result.token, {
       httpOnly: true,
       sameSite: 'lax',

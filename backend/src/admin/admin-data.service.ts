@@ -16,6 +16,7 @@ import type { Prisma } from '../../generated/prisma';
 import { AccountDeletionService } from '../auth/account-deletion.service';
 import { CommissionService, COMMISSION_EXEMPT_FEATURE } from '../billing/commission.service';
 import { CreditsService } from '../billing/credits.service';
+import { describeSessionDevice } from '../common/device-info';
 import { apiError } from '../common/errors';
 import { EntitlementsService, FEATURES } from '../entitlements/entitlements.service';
 import { driverPriceOf, isSelfDriven, passengerPriceOf, marginOf, orderInclude } from '../orders/order-view';
@@ -175,7 +176,7 @@ export class AdminDataService {
 
   // ------------------------------------------------------------------ users
 
-  async listUsers(query: AdminUserQuery) {
+  async listUsers(query: AdminUserQuery, now = new Date()) {
     // A complaint usually comes with the 名片頁 link (…/p/{code}): it finds the page's owner too.
     const pageCode = query.q?.match(/\/p\/([A-Za-z0-9]{8})\b/)?.[1] ?? query.q;
     const STATUS: Record<NonNullable<AdminUserQuery['status']>, Prisma.UserWhereInput> = {
@@ -217,32 +218,82 @@ export class AdminDataService {
           profile: { select: { name: true, plateType: true, vehicleType: true, hkPlate: true, macauPlate: true, mainlandPlate: true } },
           profilePage: { select: { published: true, blockedAt: true } },
           creditAccount: { select: { balanceMinor: true } },
+          sessions: {
+            orderBy: { lastSeenAt: 'desc' },
+            take: 1,
+            select: {
+              id: true,
+              client: true,
+              appVersion: true,
+              appBuild: true,
+              ipRegion: true,
+              userAgent: true,
+              createdAt: true,
+              lastSeenAt: true,
+              expiresAt: true,
+              revokedAt: true,
+              pushTokens: { select: { platform: true, appVersion: true }, take: 1 },
+            },
+          },
           _count: { select: { dispatchedOrders: true, claimedOrders: true } },
         },
       }),
     ]);
+    const userIds = users.map((user) => user.id);
+    const activeSessions = userIds.length
+      ? await this.prisma.session.findMany({
+          where: { userId: { in: userIds }, revokedAt: null, expiresAt: { gt: now } },
+          orderBy: { lastSeenAt: 'desc' },
+          select: {
+            id: true,
+            userId: true,
+            client: true,
+            appVersion: true,
+            appBuild: true,
+            ipRegion: true,
+            userAgent: true,
+            createdAt: true,
+            lastSeenAt: true,
+            expiresAt: true,
+            revokedAt: true,
+            pushTokens: { select: { platform: true, appVersion: true }, take: 1 },
+          },
+        })
+      : [];
+    const activeByUser = new Map<string, typeof activeSessions>();
+    for (const session of activeSessions) {
+      const bucket = activeByUser.get(session.userId);
+      if (bucket) bucket.push(session);
+      else activeByUser.set(session.userId, [session]);
+    }
     return {
       total,
       /** Counts over everyone, whatever the search: the cards above the list, each a filter. */
       summary: { all, drivers, published, blockedPages, suspended },
       page: query.page,
       pageSize: PAGE_SIZE,
-      items: users.map((user) => ({
-        id: user.id,
-        code: user.code,
-        phone: `${user.countryCode} ${user.phone}`,
-        name: user.profile?.name ?? null,
-        plates: [user.profile?.hkPlate, user.profile?.macauPlate, user.profile?.mainlandPlate].filter(Boolean),
-        plateType: user.profile?.plateType ?? null,
-        vehicleType: user.profile?.vehicleType ?? null,
-        pagePublished: user.profilePage?.published ?? false,
-        pageBlocked: Boolean(user.profilePage?.blockedAt),
-        dispatched: user._count.dispatchedOrders,
-        claimed: user._count.claimedOrders,
-        credits: (user.creditAccount?.balanceMinor ?? 0) / 100,
-        suspended: Boolean(user.suspendedAt),
-        createdAt: user.createdAt.toISOString(),
-      })),
+      items: users.map((user) => {
+        const activeList = activeByUser.get(user.id) ?? [];
+        const primarySession = activeList[0] ?? user.sessions[0] ?? null;
+        return {
+          id: user.id,
+          code: user.code,
+          phone: `${user.countryCode} ${user.phone}`,
+          name: user.profile?.name ?? null,
+          plates: [user.profile?.hkPlate, user.profile?.macauPlate, user.profile?.mainlandPlate].filter(Boolean),
+          plateType: user.profile?.plateType ?? null,
+          vehicleType: user.profile?.vehicleType ?? null,
+          pagePublished: user.profilePage?.published ?? false,
+          pageBlocked: Boolean(user.profilePage?.blockedAt),
+          dispatched: user._count.dispatchedOrders,
+          claimed: user._count.claimedOrders,
+          credits: (user.creditAccount?.balanceMinor ?? 0) / 100,
+          suspended: Boolean(user.suspendedAt),
+          device: primarySession ? describeSessionDevice(primarySession, now) : null,
+          activeDeviceCount: activeList.length,
+          createdAt: user.createdAt.toISOString(),
+        };
+      }),
     };
   }
 
@@ -263,11 +314,36 @@ export class AdminDataService {
       },
     });
     if (!user) throw apiError(HttpStatus.NOT_FOUND, 'USER_NOT_FOUND', 'User not found');
-    const [credits, orderCreate, commissionExempt, serviceFee] = await Promise.all([
+    const sessionSelect = {
+      id: true,
+      client: true,
+      appVersion: true,
+      appBuild: true,
+      ipRegion: true,
+      userAgent: true,
+      createdAt: true,
+      lastSeenAt: true,
+      expiresAt: true,
+      revokedAt: true,
+      pushTokens: { select: { platform: true, appVersion: true }, take: 1 },
+    } as const;
+    const [credits, orderCreate, commissionExempt, serviceFee, activeSessions, inactiveSessions] = await Promise.all([
       this.credits.summary(id),
       this.entitlements.check(id, FEATURES.orderCreate, now),
       this.entitlements.check(id, COMMISSION_EXEMPT_FEATURE, now),
       this.commission.forUser(id, now),
+      this.prisma.session.findMany({
+        where: { userId: id, revokedAt: null, expiresAt: { gt: now } },
+        orderBy: { lastSeenAt: 'desc' },
+        take: 10,
+        select: sessionSelect,
+      }),
+      this.prisma.session.findMany({
+        where: { userId: id, OR: [{ revokedAt: { not: null } }, { expiresAt: { lte: now } }] },
+        orderBy: { lastSeenAt: 'desc' },
+        take: 5,
+        select: sessionSelect,
+      }),
     ]);
     const iso = (date: Date | null) => date?.toISOString() ?? null;
     return {
@@ -280,6 +356,7 @@ export class AdminDataService {
       suspendedAt: iso(user.suspendedAt),
       suspendedReason: user.suspendedReason,
       profile: user.profile,
+      devices: [...activeSessions, ...inactiveSessions].map((session) => describeSessionDevice(session, now)),
       counts: { dispatched: user._count.dispatchedOrders, claimed: user._count.claimedOrders },
       /**
        * 名片頁 as the driver set it up, with what it says, for looking into a complaint; null when

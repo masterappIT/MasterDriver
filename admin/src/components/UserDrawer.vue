@@ -18,6 +18,24 @@ interface Grant {
   source: string;
 }
 
+interface UserDeviceInfo {
+  client: 'IOS_APP' | 'ANDROID_APP' | 'WECHAT' | 'WHATSAPP' | 'BROWSER' | 'NONE';
+  clientLabel: string;
+  appVersion: string | null;
+  appBuild: number | null;
+  versionLabel: string | null;
+  deviceModel: string | null;
+  osLabel: string | null;
+  deviceLabel: string | null;
+  ipRegion: string | null;
+  active: boolean;
+  status: 'ACTIVE' | 'REVOKED' | 'EXPIRED';
+  pushEnabled: boolean;
+  lastSeenAt: string;
+  createdAt: string;
+  userAgent: string | null;
+}
+
 interface UserDetail {
   id: string;
   code: string;
@@ -26,6 +44,7 @@ interface UserDetail {
   createdAt: string;
   suspendedAt: string | null;
   suspendedReason: string | null;
+  devices: UserDeviceInfo[];
   profile: {
     vehicleOwnership: string | null;
     name: string;
@@ -467,6 +486,16 @@ const plates = computed(() => {
   const p = user.value?.profile;
   return p ? [p.hkPlate, p.macauPlate, p.mainlandPlate].filter(Boolean).join(' / ') || '—' : '—';
 });
+const primaryDevice = computed(() => user.value?.devices?.[0] ?? null);
+const deviceHeadline = (device: UserDeviceInfo) =>
+  device.client === 'IOS_APP' || device.client === 'ANDROID_APP'
+    ? [device.clientLabel, device.versionLabel].filter(Boolean).join(' ')
+    : (device.versionLabel ?? device.clientLabel);
+const DEVICE_STATUS: Record<UserDeviceInfo['status'], { label: string; tone: string }> = {
+  ACTIVE: { label: '使用中', tone: 'completed' },
+  REVOKED: { label: '已登出', tone: '' },
+  EXPIRED: { label: '已過期', tone: '' },
+};
 
 function onKey(event: KeyboardEvent) {
   if (event.key !== 'Escape' || document.querySelector('.feedback__backdrop')) return;
@@ -517,6 +546,8 @@ onBeforeUnmount(() => {
           <span><b>加入日期</b>{{ dateTime(user.createdAt) }}</span>
           <span><b>介面語言</b>{{ user.locale === 'zh-Hans' ? '簡體' : '繁體' }}</span>
           <span><b>派單／接單</b>{{ user.counts.dispatched }} / {{ user.counts.claimed }}</span>
+          <span><b>最近裝置</b>{{ primaryDevice ? deviceHeadline(primaryDevice) : '—' }}</span>
+          <span><b>IP 地區</b>{{ primaryDevice?.ipRegion ?? '—' }}</span>
         </div>
         <div class="mt-drawer-status">
           <span class="mt-status" :class="user.suspendedAt ? 'cancelled' : 'completed'">{{ user.suspendedAt ? '已停用' : '使用中' }}</span>
@@ -614,6 +645,42 @@ onBeforeUnmount(() => {
               </div>
             </div>
           </form>
+        </section>
+
+        <section class="mt-section">
+          <div class="mt-section-head">
+            <div>
+              <h3>使用裝置與版本<template v-if="user.devices.length">（{{ user.devices.length }}）</template></h3>
+            </div>
+          </div>
+          <p v-if="user.devices.length === 0" class="mt-muted">目前沒有裝置紀錄。</p>
+          <div v-else class="mt-history-wrap">
+            <table class="mt-history">
+              <thead>
+                <tr><th>使用端與版本</th><th>裝置與系統</th><th>IP 地區</th><th>狀態</th><th>最後活躍</th></tr>
+              </thead>
+              <tbody>
+                <tr v-for="(item, i) in user.devices" :key="i" :title="item.userAgent ?? undefined">
+                  <td>
+                    <template v-if="item.client === 'IOS_APP' || item.client === 'ANDROID_APP'">
+                      <strong>{{ item.clientLabel }}</strong>
+                      <template v-if="item.versionLabel"> · {{ item.versionLabel }}</template>
+                      <span v-else class="mt-muted"> · 未回報版本</span>
+                    </template>
+                    <strong v-else>{{ item.versionLabel ?? item.clientLabel }}</strong>
+                    <small v-if="item.pushEnabled" class="mt-muted" style="display: block">推播已啟用</small>
+                  </td>
+                  <td>{{ item.deviceLabel ?? '—' }}</td>
+                  <td>{{ item.ipRegion ?? '—' }}</td>
+                  <td><span class="mt-status" :class="DEVICE_STATUS[item.status].tone">{{ DEVICE_STATUS[item.status].label }}</span></td>
+                  <td>
+                    {{ dateTime(item.lastSeenAt) }}
+                    <small class="mt-muted" style="display: block">{{ dateTime(item.createdAt) }} 登入</small>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
         </section>
 
         <section v-if="can.superAdmin()" class="mt-danger-zone">

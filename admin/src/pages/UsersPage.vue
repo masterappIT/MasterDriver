@@ -9,6 +9,24 @@ import { ask, notify } from '../feedback';
 import { dateTime, hkd, money, PLATE_TYPE } from '../format';
 import { useDrawer, useListQuery } from '../list-query';
 
+interface UserDeviceInfo {
+  client: 'IOS_APP' | 'ANDROID_APP' | 'WECHAT' | 'WHATSAPP' | 'BROWSER' | 'NONE';
+  clientLabel: string;
+  appVersion: string | null;
+  appBuild: number | null;
+  versionLabel: string | null;
+  deviceModel: string | null;
+  osLabel: string | null;
+  deviceLabel: string | null;
+  ipRegion: string | null;
+  active: boolean;
+  status: 'ACTIVE' | 'REVOKED' | 'EXPIRED';
+  pushEnabled: boolean;
+  lastSeenAt: string;
+  createdAt: string;
+  userAgent: string | null;
+}
+
 interface UserRow {
   id: string;
   code: string;
@@ -20,6 +38,8 @@ interface UserRow {
   pagePublished: boolean;
   pageBlocked: boolean;
   suspended: boolean;
+  device: UserDeviceInfo | null;
+  activeDeviceCount: number;
   dispatched: number;
   claimed: number;
   credits: number;
@@ -277,6 +297,8 @@ async function act(action: () => Promise<unknown>, done: string) {
                 <th>用戶</th>
                 <th>聯絡電話</th>
                 <th>車輛</th>
+                <th>裝置與版本</th>
+                <th class="users__nowrap">IP 地區</th>
                 <th class="num">派單／接單</th>
                 <th class="num col-wide">點數</th>
                 <th>狀態</th>
@@ -310,6 +332,29 @@ async function act(action: () => Promise<unknown>, done: string) {
                   <template v-if="user.plates.length === 0">—</template>
                   <small v-if="user.vehicleType || user.plateType" class="users__nowrap">{{ [user.vehicleType, user.plateType ? PLATE_TYPE[user.plateType] : null].filter(Boolean).join(' · ') }}</small>
                 </td>
+                <td class="users__device" :title="user.device?.userAgent ?? undefined">
+                  <template v-if="!user.device">
+                    <span class="mt-muted">—</span>
+                  </template>
+                  <template v-else>
+                    <div class="users__device-main">
+                      <template v-if="user.device.client === 'IOS_APP' || user.device.client === 'ANDROID_APP'">
+                        <span class="mt-status confirmed">{{ user.device.clientLabel }}</span>
+                        <span :class="{ 'mt-muted': !user.device.versionLabel }">{{ user.device.versionLabel ?? '未回報版本' }}</span>
+                      </template>
+                      <span v-else>{{ user.device.versionLabel ?? user.device.clientLabel }}</span>
+                    </div>
+                    <small
+                      v-if="user.device.deviceLabel || user.activeDeviceCount > 1 || !user.device.active"
+                      class="users__nowrap mt-muted"
+                    >
+                      {{ [user.device.deviceLabel, user.activeDeviceCount > 1 ? `共 ${user.activeDeviceCount} 台` : !user.device.active ? '已登出' : null].filter(Boolean).join(' · ') }}
+                    </small>
+                  </template>
+                </td>
+                <td class="users__nowrap">
+                  <span :class="{ 'mt-muted': !user.device?.ipRegion }">{{ user.device?.ipRegion ?? '—' }}</span>
+                </td>
                 <td class="num">
                   {{ user.dispatched }} / {{ user.claimed }}
                   <small class="narrow-only">點數 {{ hkd(user.credits) }}</small>
@@ -332,13 +377,13 @@ async function act(action: () => Promise<unknown>, done: string) {
                 </td>
               </tr>
               <tr v-if="result && result.items.length === 0">
-                <td colspan="8" class="mt-empty">
+                <td colspan="10" class="mt-empty">
                   <strong>{{ list.filtered.value ? '找不到符合條件的用戶' : '目前沒有用戶資料' }}</strong>
                   <span v-if="list.filtered.value">請調整搜尋關鍵字或狀態篩選。</span>
                 </td>
               </tr>
               <tr v-if="!result && loading">
-                <td colspan="8" class="mt-empty"><span>載入中…</span></td>
+                <td colspan="10" class="mt-empty"><span>載入中…</span></td>
               </tr>
             </tbody>
           </table>
@@ -458,6 +503,18 @@ async function act(action: () => Promise<unknown>, done: string) {
 .users__plate {
   display: block;
   white-space: nowrap;
+}
+
+.users__device-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.users__device-main .mt-status {
+  margin-left: 0;
 }
 
 .users__tags {

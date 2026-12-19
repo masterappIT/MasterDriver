@@ -174,6 +174,18 @@ test('client load reports aggregate by client and area across flushes with norma
     avgBootMs: 125,
     avgDataMs: 200,
   });
+  const appPage = snapshot.loads.byPage.find((r) => r.page === '/app');
+  assert.deepEqual(appPage, {
+    page: '/app',
+    openings: 2,
+    cached: 2,
+    slow: 0,
+    stalled: 0,
+    failed: 0,
+    offline: 1,
+    avgBootMs: 125,
+    avgDataMs: 200,
+  });
   const wechat = snapshot.loads.byClient.find((r) => r.client === 'WECHAT');
   assert.deepEqual(wechat, {
     client: 'WECHAT',
@@ -186,5 +198,38 @@ test('client load reports aggregate by client and area across flushes with norma
     avgBootMs: 400,
     avgDataMs: 2000,
   });
+  await service.onModuleDestroy();
+});
+
+test('identities expose device, version, and preserve active scenario across passive polls', async () => {
+  const storage = new LocalMediaStorage('/tmp/md-observability-scene-test');
+  const service = new ObservabilityService(ctx.prisma, storage);
+  const driver = await createDriver(ctx, '王師傅');
+  const headers = {
+    'user-agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_3 like Mac OS X) AppleWebKit/605.1.15',
+    'x-md-client': 'ios',
+    'x-md-app-version': '1.0.2',
+    'x-md-app-build': '15',
+  };
+  const send = async (route: string) => {
+    const req = { route: { path: route }, ip: '10.0.0.12', method: 'GET', headers, user: { id: driver } };
+    const res = Object.assign(new EventEmitter(), { statusCode: 200 });
+    service.middleware(req as unknown as Request, res as unknown as Response, () => undefined);
+    res.emit('finish');
+    await new Promise((done) => setImmediate(done));
+  };
+
+  await send('/api/orders/pool');
+  await send('/api/notifications');
+  await service.flush();
+
+  const { users } = await service.identities();
+  assert.equal(users.length, 1);
+  assert.equal(users[0].client, 'IOS_APP');
+  assert.equal(users[0].appVersion, '1.0.2');
+  assert.equal(users[0].appBuild, 15);
+  assert.equal(users[0].versionLabel, 'v1.0.2 (15)');
+  assert.equal(users[0].deviceLabel, 'iPhone · iOS 18.3');
+  assert.equal(users[0].scene, '逛接單池');
   await service.onModuleDestroy();
 });

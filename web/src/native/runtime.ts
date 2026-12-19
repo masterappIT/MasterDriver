@@ -100,6 +100,11 @@ export function nativePlatform(): NativePlatform | null {
 }
 
 export const APP_VERSION: string = envMeta.VITE_APP_VERSION?.trim() || '1.0.0';
+const parsedEnvBuild = envMeta.VITE_APP_BUILD ? Number.parseInt(envMeta.VITE_APP_BUILD.trim(), 10) : NaN;
+export const APP_BUILD: number | null = Number.isFinite(parsedEnvBuild) && parsedEnvBuild > 0 ? parsedEnvBuild : null;
+
+let cachedNativeInfo: NativeAppInfo | null = null;
+let nativeInfoLoading: Promise<NativeAppInfo> | null = null;
 
 const trimSlash = (url: string) => url.replace(/\/+$/, '');
 
@@ -135,10 +140,17 @@ export function publicUrl(path: string): string {
   return `${publicOrigin}${normalized}`;
 }
 
-/** `X-MD-Client: ios | android` header for backend observability when running inside the native App. */
+/** `X-MD-Client` plus native App version/build headers for backend observability & device tracking. */
 export function clientHeaders(): Record<string, string> {
   const platform = nativePlatform();
-  return platform ? { 'x-md-client': platform } : {};
+  if (!platform) return {};
+  const version = cachedNativeInfo?.version || APP_VERSION;
+  const build = cachedNativeInfo?.build ?? APP_BUILD;
+  return {
+    'x-md-client': platform,
+    ...(version ? { 'x-md-app-version': version } : {}),
+    ...(build ? { 'x-md-app-build': String(build) } : {}),
+  };
 }
 
 // ------------------------------------------------ Preferences (UserDefaults / SharedPreferences)
@@ -423,15 +435,27 @@ export async function getNativeAppInfo(): Promise<NativeAppInfo> {
     const info = await capacitor()?.Plugins?.App?.getInfo?.();
     if (info) {
       const parsedBuild = info.build ? Number.parseInt(info.build, 10) : NaN;
-      return {
+      const resolved: NativeAppInfo = {
         version: info.version?.trim() || APP_VERSION,
         build: Number.isFinite(parsedBuild) && parsedBuild > 0 ? parsedBuild : null,
       };
+      cachedNativeInfo = resolved;
+      return resolved;
     }
   } catch {
     /* fall back to bundled version */
   }
-  return { version: APP_VERSION, build: null };
+  return cachedNativeInfo ?? { version: APP_VERSION, build: APP_BUILD };
+}
+
+export function warmNativeAppInfo(): Promise<NativeAppInfo> {
+  if (cachedNativeInfo) return Promise.resolve(cachedNativeInfo);
+  if (!nativeInfoLoading) {
+    nativeInfoLoading = getNativeAppInfo().finally(() => {
+      nativeInfoLoading = null;
+    });
+  }
+  return nativeInfoLoading;
 }
 
 export function evaluateAppUpdate(

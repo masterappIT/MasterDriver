@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { categoryOf, clientOf, hongKongDay, observed, queryOperation, sourceOf, telemetry, type TelemetryEvent } from './telemetry';
+import { categoryOf, clientOf, hongKongDay, isPassiveScene, observed, queryOperation, sceneOf, sourceOf, telemetry, type TelemetryEvent } from './telemetry';
 
 test('requests are sorted into the parts of MasterDriver by their route', () => {
   assert.equal(sourceOf('/api/admin/users/:id'), 'admin');
@@ -47,4 +47,23 @@ test('events are only built while someone watches', () => {
   telemetry.domain('order.cancel');
   assert.deepEqual(seen.map((event) => [event.source, event.operation, event.status]), [['service', 'order.claim', 'lost']]);
   assert.equal(telemetry.watched, false);
+});
+
+test('sceneOf classifies routes into scenarios and marks passive polling paths', () => {
+  assert.equal(sceneOf('POST', '/api/orders'), '出單');
+  assert.equal(sceneOf('GET', '/api/orders/pool'), '逛接單池');
+  assert.equal(sceneOf('GET', '/api/orders'), '看我的訂單');
+  assert.equal(sceneOf('POST', '/api/orders/:id/progress'), '回報行程進度');
+  assert.equal(sceneOf('PATCH', '/api/orders/:id/settlement'), '標記收款／結清');
+  assert.equal(sceneOf('POST', '/api/o/:code/claim'), '搶單');
+  assert.equal(sceneOf('POST', '/api/c/:confirmCode/confirm'), '乘客確認行程');
+  assert.equal(sceneOf('GET', '/api/flights/hkg'), '查香港航班');
+  assert.equal(sceneOf('GET', '/api/public/profiles/:code'), '乘客名片頁');
+  assert.equal(sceneOf('GET', '/api/public/deals/:code'), '乘客特價車頁');
+  assert.equal(sceneOf('GET', '/api/admin/users'), '後台管理');
+  assert.equal(sceneOf('GET', '/api/health/live'), null);
+  assert.equal(isPassiveScene('/api/notifications'), true);
+  assert.equal(isPassiveScene('/api/me'), true);
+  assert.equal(isPassiveScene('/api/support/masterbox-credential'), true);
+  assert.equal(isPassiveScene('/api/orders/pool'), false);
 });

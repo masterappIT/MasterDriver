@@ -104,3 +104,11 @@ export function lookUpLocalPlace(ip: string | undefined): Promise<Place> {
   });
   return readerPromise.then((reader) => placeFromGeoIp(ip, (value) => reader.get(value)));
 }
+
+const sharedResolvePlace = createPlaceResolver(lookUpLocalPlace, () => undefined);
+
+export async function resolveIpRegion(ip: string | undefined): Promise<string | null> {
+  if (!ip) return null;
+  const place = await sharedResolvePlace(ip);
+  return place.area === 'UNKNOWN' ? null : place.region;
+}

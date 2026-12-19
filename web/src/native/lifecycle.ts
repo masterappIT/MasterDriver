@@ -6,12 +6,12 @@ import { popups } from '../popups';
 import { toast } from '../toast';
 import { refreshUnread } from '../unread';
 import {
-  APP_VERSION,
   capacitor,
   hideNativeSplash,
   isNativeApp,
   nativePlatform,
   setNativeStatusBar,
+  warmNativeAppInfo,
   type NativePushPermissionState,
 } from './runtime';
 
@@ -50,11 +50,15 @@ async function setupNativePush(router: Router | null, allowPrompt = true): Promi
     void push.addListener('registration', (token) => {
       activePushToken = token.value;
       if (!session.user) return;
-      void api('POST', '/me/push-tokens', {
-        platform: platform === 'ios' ? 'IOS' : 'ANDROID',
-        token: token.value,
-        appVersion: APP_VERSION,
-      }).catch(() => undefined);
+      void warmNativeAppInfo()
+        .then((info) =>
+          api('POST', '/me/push-tokens', {
+            platform: platform === 'ios' ? 'IOS' : 'ANDROID',
+            token: token.value,
+            appVersion: info.version,
+          }),
+        )
+        .catch(() => undefined);
     });
     void push.addListener('pushNotificationActionPerformed', (action) => {
       const target = action.notification?.data?.path;
@@ -93,6 +97,8 @@ export async function enableNativePushNotifications(): Promise<NativePushPermiss
 
 export function initNativeLifecycle(router: Router) {
   if (!isNativeApp) return;
+
+  void warmNativeAppInfo();
 
   if (typeof document !== 'undefined') {
     document.documentElement.classList.add('is-native-app');
@@ -136,11 +142,15 @@ export function initNativeLifecycle(router: Router) {
       if (activePushToken) {
         const platform = nativePlatform();
         if (platform) {
-          void api('POST', '/me/push-tokens', {
-            platform: platform === 'ios' ? 'IOS' : 'ANDROID',
-            token: activePushToken,
-            appVersion: APP_VERSION,
-          }).catch(() => undefined);
+          void warmNativeAppInfo()
+            .then((info) =>
+              api('POST', '/me/push-tokens', {
+                platform: platform === 'ios' ? 'IOS' : 'ANDROID',
+                token: activePushToken!,
+                appVersion: info.version,
+              }),
+            )
+            .catch(() => undefined);
         }
       } else {
         void setupNativePush(router);

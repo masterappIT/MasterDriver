@@ -21,6 +21,9 @@ interface LiveEvent {
   durationMs?: number;
   region?: string;
   client?: Client;
+  device?: string | null;
+  version?: string | null;
+  scene?: string | null;
 }
 interface PresenceBucket {
   count: number;
@@ -42,6 +45,9 @@ interface ClientLoadRow extends LoadStatsRow {
 interface AreaLoadRow extends LoadStatsRow {
   area: string;
 }
+interface PageLoadRow extends LoadStatsRow {
+  page: string;
+}
 interface Snapshot {
   type: 'snapshot';
   day: string;
@@ -52,7 +58,7 @@ interface Snapshot {
   regions: { region: string; source: string; client: string; count: number }[];
   areas: { area: string; count: number; errors: number; clientErrors: number; slow: number; averageMs: number | null }[];
   clients: { client: Client; source: string; count: number }[];
-  loads?: { byClient: ClientLoadRow[]; byArea: AreaLoadRow[] };
+  loads?: { byClient: ClientLoadRow[]; byArea: AreaLoadRow[]; byPage?: PageLoadRow[] };
   business: { orders: number; claimsWon: number; claimsLost: number; confirmed: number; completed: number; cancelled: number; bookings: number; users: number };
   sms: { today: { provider: string; route: string; status: string; count: number }[]; lastSent: { provider: string; route: string; at: string | null }[] };
   streams: { open: number; capacity: number; perInstance: number };
@@ -63,6 +69,11 @@ interface Identity {
   phone: string;
   name: string | null;
   client: Client;
+  appVersion?: string | null;
+  appBuild?: number | null;
+  deviceLabel?: string | null;
+  versionLabel?: string | null;
+  scene?: string | null;
   region: string;
   connected: boolean;
   lastActivityAt: string | null;
@@ -373,6 +384,115 @@ const areaLoadRows = computed(() =>
   [...(snapshot.value?.loads?.byArea ?? [])].sort((a, b) => AREA_ORDER.indexOf(a.area) - AREA_ORDER.indexOf(b.area)),
 );
 
+function pageSceneLabel(page: string): string {
+  if (page === '/app') return '司機首頁';
+  if (page === '/app/pool') return '接單池';
+  if (page === '/app/orders' || page.startsWith('/app/orders/')) return '我的訂單／詳情';
+  if (page === '/app/new') return '出單';
+  if (page === '/app/me') return '我的';
+  if (page === '/app/flights') return '查香港航班';
+  if (page.startsWith('/app/notifications') || page === '/app/notification-settings') return '通知';
+  if (page === '/app/profile') return '司機資料';
+  if (page === '/app/profile-page') return '名片頁設定';
+  if (page.startsWith('/app/bookings')) return '預約／報價';
+  if (page.startsWith('/app/carpools')) return '拼車管理';
+  if (page.startsWith('/app/deals')) return '特價車管理';
+  if (page === '/app/passengers' || page === '/app/drivers' || page === '/app/payment-methods') return '通訊錄與收款';
+  if (page === '/o' || page.startsWith('/o/')) return '搶單頁';
+  if (page === '/c' || page.startsWith('/c/')) return '乘客確認頁';
+  if (page === '/p' || page.startsWith('/p/')) return '名片公開頁';
+  if (page === '/b' || page.startsWith('/b/')) return '乘客預約頁';
+  if (page === '/r' || page.startsWith('/r/') || page === '/s' || page.startsWith('/s/')) return '乘客拼車頁';
+  if (page === '/d' || page.startsWith('/d/')) return '特價車公開頁';
+  if (page === '/login') return '登入頁';
+  if (page === '/guide' || page.startsWith('/guide/')) return '使用教學';
+  if (page === '/support') return '客服';
+  if (page === '/') return '官網首頁';
+  return '其他頁面';
+}
+
+const sceneLoadRows = computed(() => {
+  const buckets = new Map<
+    string,
+    {
+      scene: string;
+      openings: number;
+      cached: number;
+      slow: number;
+      stalled: number;
+      failed: number;
+      offline: number;
+      bootWeighted: number;
+      bootWeight: number;
+      dataWeighted: number;
+      dataWeight: number;
+    }
+  >();
+  for (const row of snapshot.value?.loads?.byPage ?? []) {
+    const scene = pageSceneLabel(row.page);
+    const current = buckets.get(scene) ?? {
+      scene,
+      openings: 0,
+      cached: 0,
+      slow: 0,
+      stalled: 0,
+      failed: 0,
+      offline: 0,
+      bootWeighted: 0,
+      bootWeight: 0,
+      dataWeighted: 0,
+      dataWeight: 0,
+    };
+    current.openings += row.openings;
+    current.cached += row.cached;
+    current.slow += row.slow;
+    current.stalled += row.stalled;
+    current.failed += row.failed;
+    current.offline += row.offline;
+    if (row.avgBootMs != null && row.openings > 0) {
+      current.bootWeighted += row.avgBootMs * row.openings;
+      current.bootWeight += row.openings;
+    }
+    if (row.avgDataMs != null && row.openings > 0) {
+      current.dataWeighted += row.avgDataMs * row.openings;
+      current.dataWeight += row.openings;
+    }
+    buckets.set(scene, current);
+  }
+  return [...buckets.values()]
+    .map((item) => ({
+      scene: item.scene,
+      openings: item.openings,
+      cached: item.cached,
+      slow: item.slow,
+      stalled: item.stalled,
+      failed: item.failed,
+      offline: item.offline,
+      avgBootMs: item.bootWeight ? Math.round(item.bootWeighted / item.bootWeight) : null,
+      avgDataMs: item.dataWeight ? Math.round(item.dataWeighted / item.dataWeight) : null,
+    }))
+    .sort((a, b) => b.openings + b.stalled - (a.openings + a.stalled));
+});
+
+function clientDisplay(client: Client, versionLabel?: string | null, appVersion?: string | null, appBuild?: number | null): string {
+  if (client === 'IOS_APP' || client === 'ANDROID_APP') {
+    const ver = versionLabel ?? (appVersion ? `v${appVersion}${appBuild ? ` (${appBuild})` : ''}` : null);
+    return [CLIENT_LABEL[client] ?? client, ver].filter(Boolean).join(' ');
+  }
+  return versionLabel ?? CLIENT_LABEL[client] ?? client;
+}
+
+function eventMeta(event: LiveEvent): string {
+  return [
+    event.scene,
+    event.client ? clientDisplay(event.client, event.version) : null,
+    event.device,
+    event.region,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+
 const clientRows = computed(() => {
   const rows = (Object.keys(CLIENT_LABEL) as Client[]).map((client) => {
     const of = (source: string) => snapshot.value?.clients.filter((row) => row.client === client && row.source === source).reduce((sum, row) => sum + row.count, 0) ?? 0;
@@ -487,7 +607,9 @@ const eventState = (event: LiveEvent) =>
             </span>
             <div>
               <strong>{{ anomaly.reason }} · {{ anomaly.count }} 次<span v-if="anomaly.httpStatus"> · HTTP {{ anomaly.httpStatus }}</span></strong>
-              <small class="mt-muted" style="display: block">{{ eventName(anomaly) }} · {{ anomaly.path ?? anomaly.operation ?? 'system' }}</small>
+              <small class="mt-muted" style="display: block">
+                {{ eventName(anomaly) }} · {{ anomaly.path ?? anomaly.operation ?? 'system' }}<template v-if="eventMeta(anomaly)"> · {{ eventMeta(anomaly) }}</template>
+              </small>
             </div>
             <time class="mt-muted mt-nowrap">最近 {{ time(anomaly.timestamp) }}</time>
           </div>
@@ -683,14 +805,16 @@ const eventState = (event: LiveEvent) =>
           <div class="mt-table-wrap">
             <table class="mt-table">
               <thead>
-                <tr><th>司機</th><th>登入號碼</th><th>打開方式</th><th>訪問地區</th><th>狀態</th><th>最近活動</th></tr>
+                <tr><th>司機</th><th>登入號碼</th><th>使用端與版本</th><th>使用裝置</th><th>目前場景</th><th>訪問地區</th><th>狀態</th><th>最近活動</th></tr>
               </thead>
               <tbody>
-                <tr v-if="!identities.length"><td colspan="6" class="mt-empty"><span>目前沒有活動或連線的司機</span></td></tr>
+                <tr v-if="!identities.length"><td colspan="8" class="mt-empty"><span>目前沒有活動或連線的司機</span></td></tr>
                 <tr v-for="user in identities" :key="user.userId">
                   <td><RouterLink :to="`/users/${user.userId}`">{{ user.name ?? '未填資料' }}</RouterLink></td>
                   <td class="mt-nowrap">{{ user.phone }}</td>
-                  <td>{{ CLIENT_LABEL[user.client] }}</td>
+                  <td class="mt-nowrap">{{ clientDisplay(user.client, user.versionLabel, user.appVersion, user.appBuild) }}</td>
+                  <td class="mt-nowrap">{{ user.deviceLabel || '—' }}</td>
+                  <td class="mt-nowrap">{{ user.scene || '—' }}</td>
                   <td>{{ user.region || '未知地區' }}</td>
                   <td><span class="mt-status" :class="user.connected ? 'completed' : 'info'">{{ user.connected ? '連線中' : '近 5 分鐘活動' }}</span></td>
                   <td class="mt-nowrap">{{ user.lastActivityAt ? time(user.lastActivityAt) : '—' }}</td>
@@ -737,6 +861,38 @@ const eventState = (event: LiveEvent) =>
           </div>
         </section>
       </div>
+
+      <section class="mt-card">
+        <div class="mt-card-head">
+          <div>
+            <h2>使用場景分佈（今日）</h2>
+            <p>依手機端實測回報的使用頁面彙整各功能場景的開啟次數與載入速度。</p>
+          </div>
+          <span class="mt-muted">{{ sceneLoadRows.length }} 個場景</span>
+        </div>
+        <div class="mt-table-wrap">
+          <table class="mt-table">
+            <thead>
+              <tr><th>使用場景</th><th class="num">打開</th><th class="num">快取秒開</th><th class="num">外殼均時</th><th class="num">首屏資料</th><th class="num">慢（≥1.5s）</th><th class="num">卡頓</th><th class="num">離線／失敗</th></tr>
+            </thead>
+            <tbody>
+              <tr v-for="row in sceneLoadRows" :key="row.scene" :class="{ 'obs-row-critical': row.stalled > 0 }">
+                <td><strong>{{ row.scene }}</strong></td>
+                <td class="num">{{ row.openings }}</td>
+                <td class="num">{{ cacheRate(row) }}</td>
+                <td class="num">{{ row.avgBootMs == null ? '—' : `${row.avgBootMs} ms` }}</td>
+                <td class="num">{{ row.avgDataMs == null ? '—' : `${row.avgDataMs} ms` }}</td>
+                <td class="num">{{ row.slow }}</td>
+                <td class="num" :style="row.stalled > 0 ? 'color: var(--color-danger-text); font-weight: 700' : ''">{{ row.stalled }}</td>
+                <td class="num">{{ row.offline }} / {{ row.failed }}</td>
+              </tr>
+              <tr v-if="!sceneLoadRows.length">
+                <td colspan="8" class="mt-empty"><span>今天還沒有手機端場景紀錄</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
     </template>
 
     <!-- Tab 3: 即時請求流（深色 Mind Map） -->
@@ -783,7 +939,12 @@ const eventState = (event: LiveEvent) =>
             <span :class="['event-pulse', { 'is-error': event.status === 'error' }]"></span>
             <time>{{ time(event.timestamp) }}</time>
             <b>{{ eventName(event) }}</b>
-            <span class="event-path">{{ event.path ?? SOURCE_LABEL[event.source] ?? 'system' }}</span>
+            <span class="event-path" :title="eventMeta(event) || event.path">
+              {{ event.scene ? `${event.scene} · ${event.path ?? ''}` : (event.path ?? SOURCE_LABEL[event.source] ?? 'system') }}
+              <small v-if="event.device || event.version || event.client" class="obs-event-meta">
+                {{ [event.client ? clientDisplay(event.client, event.version) : null, event.device, event.region].filter(Boolean).join(' · ') }}
+              </small>
+            </span>
             <span v-if="event.durationMs != null" class="event-duration">{{ event.durationMs }} ms</span>
             <span v-else class="event-duration"></span>
             <span class="event-state">{{ eventState(event) }}</span>
@@ -791,7 +952,7 @@ const eventState = (event: LiveEvent) =>
           <div v-if="events.length > PAGE_SIZE" class="event-pagination">
             <button type="button" :disabled="eventPage <= 1" @click="eventPage -= 1">上一頁</button>
             <span>{{ eventPage }} / {{ pageCount }}</span>
-            <button type="button" :disabled="eventPage >= pageCount" @click="eventPage += 1">下一頁</button>
+            <button type="button" :disabled="eventPage >= pageCount" @click="eventPage >= pageCount ? undefined : (eventPage += 1)">下一頁</button>
           </div>
         </div>
       </div>
@@ -971,6 +1132,17 @@ const eventState = (event: LiveEvent) =>
 
 .obs-bar.is-passenger > span {
   background: #137044;
+}
+
+.obs-event-meta {
+  display: block;
+  margin-top: 2px;
+  color: #7890ad;
+  font-size: 10px;
+  font-family: inherit;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .obs-row-critical td {

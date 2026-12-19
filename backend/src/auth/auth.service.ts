@@ -4,7 +4,9 @@ import { APP_CONFIG, type AppConfig } from '../config';
 import { readLimits } from '../common/limits';
 import { apiError } from '../common/errors';
 import { hmac, randomSixDigits, randomToken, safeEqualHex, sha256 } from '../common/crypto';
+import type { RequestClientMeta } from '../common/device-info';
 import { MasterBoxCustomers } from '../masterbox/masterbox-customers';
+import { clientOf } from '../observability/telemetry';
 import { PrismaService } from '../prisma.service';
 import { AppReviewLoginService, appReviewCodeHash } from './app-review-login.service';
 import { DevelopmentLoginService, developmentCodeHash } from './development-login.service';
@@ -133,7 +135,7 @@ export class AuthService {
     return { areas };
   }
 
-  async verifyCode(input: OtpVerify, userAgent: string | undefined, now = new Date()) {
+  async verifyCode(input: OtpVerify, clientInput: string | Partial<RequestClientMeta> | undefined, now = new Date()) {
     const { countryCode, phone, code } = input;
     // The few newest live codes all count: an SMS can take a minute, so the one asked for
     // before 重新發送 may arrive after it. Each is checked by the mode of its own request.
@@ -185,26 +187,79 @@ export class AuthService {
     if (user.suspendedAt) throw apiError(HttpStatus.FORBIDDEN, 'ACCOUNT_SUSPENDED', 'This account has been suspended');
     // 客服: MasterBox knows the driver (and their number) before they ever open the chat.
     this.masterbox.sync(user.id);
+    const clientMeta: RequestClientMeta =
+      typeof clientInput === 'object' && clientInput !== null
+        ? {
+            userAgent: clientInput.userAgent ? clientInput.userAgent.slice(0, 300) : null,
+            client: clientInput.client ?? clientOf(clientInput.userAgent ?? undefined),
+            appVersion: clientInput.appVersion ?? null,
+            appBuild: clientInput.appBuild ?? null,
+            ipRegion: clientInput.ipRegion ? clientInput.ipRegion.slice(0, 80) : null,
+          }
+        : {
+            userAgent: clientInput ? clientInput.slice(0, 300) : null,
+            client: clientOf(clientInput),
+            appVersion: null,
+            appBuild: null,
+            ipRegion: null,
+          };
     const token = randomToken();
     await this.prisma.session.create({
       data: {
         userId: user.id,
         tokenHash: sha256(token),
-        userAgent: userAgent?.slice(0, 300),
+        userAgent: clientMeta.userAgent,
+        client: clientMeta.client,
+        appVersion: clientMeta.appVersion,
+        appBuild: clientMeta.appBuild,
+        ipRegion: clientMeta.ipRegion ?? null,
         expiresAt: new Date(now.getTime() + SESSION_TTL_MS),
       },
     });
     return { token, user: { id: user.id, code: user.code, countryCode: user.countryCode, phone: user.phone, locale: user.locale } };
   }
 
-  async resolveSession(token: string, now = new Date()): Promise<SessionUser | null> {
+  async resolveSession(token: string, now = new Date(), clientMeta?: Partial<RequestClientMeta>): Promise<SessionUser | null> {
     const session = await this.prisma.session.findUnique({
       where: { tokenHash: sha256(token) },
       include: { user: true },
     });
     if (!session || session.revokedAt || session.expiresAt <= now || session.user.suspendedAt) return null;
+    const updateData: {
+      lastSeenAt?: Date;
+      userAgent?: string | null;
+      client?: string | null;
+      appVersion?: string | null;
+      appBuild?: number | null;
+      ipRegion?: string | null;
+    } = {};
     if (now.getTime() - session.lastSeenAt.getTime() > LAST_SEEN_REFRESH_MS) {
-      await this.prisma.session.update({ where: { id: session.id }, data: { lastSeenAt: now } });
+      updateData.lastSeenAt = now;
+    }
+    if (clientMeta) {
+      if (clientMeta.userAgent && clientMeta.userAgent !== session.userAgent) {
+        updateData.userAgent = clientMeta.userAgent.slice(0, 300);
+      }
+      if (clientMeta.client && clientMeta.client !== 'NONE' && clientMeta.client !== session.client) {
+        updateData.client = clientMeta.client;
+        if (clientMeta.client !== 'IOS_APP' && clientMeta.client !== 'ANDROID_APP') {
+          updateData.appVersion = null;
+          updateData.appBuild = null;
+        }
+      }
+      if (clientMeta.appVersion && clientMeta.appVersion !== session.appVersion) {
+        updateData.appVersion = clientMeta.appVersion;
+      }
+      if (clientMeta.appBuild !== undefined && clientMeta.appBuild !== null && clientMeta.appBuild !== session.appBuild) {
+        updateData.appBuild = clientMeta.appBuild;
+      }
+      if (clientMeta.ipRegion && clientMeta.ipRegion !== session.ipRegion) {
+        updateData.ipRegion = clientMeta.ipRegion.slice(0, 80);
+      }
+    }
+    if (Object.keys(updateData).length > 0) {
+      updateData.lastSeenAt ??= now;
+      await this.prisma.session.update({ where: { id: session.id }, data: updateData });
     }
     const { user } = session;
     return { id: user.id, code: user.code, countryCode: user.countryCode, phone: user.phone, locale: user.locale, sessionId: session.id };

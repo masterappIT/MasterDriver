@@ -1,6 +1,8 @@
 import { CanActivate, ExecutionContext, HttpStatus, Inject, Injectable, createParamDecorator } from '@nestjs/common';
 import type { Request } from 'express';
 import { readCookie } from '../common/cookies';
+import { extractClientMeta } from '../common/device-info';
+import { resolveIpRegion } from '../observability/region';
 import { apiError } from '../common/errors';
 import { AuthService, type SessionUser } from './auth.service';
 
@@ -25,7 +27,10 @@ export class OptionalAuthGuard implements CanActivate {
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const request = context.switchToHttp().getRequest<AuthedRequest>();
     const token = extractToken(request);
-    if (token) request.user = (await this.auth.resolveSession(token)) ?? undefined;
+    if (token) {
+      const ipRegion = await resolveIpRegion(request.ip);
+      request.user = (await this.auth.resolveSession(token, new Date(), extractClientMeta(request.headers, ipRegion))) ?? undefined;
+    }
     return true;
   }
 }

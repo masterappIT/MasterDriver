@@ -451,3 +451,96 @@ test('刪除用戶: a 拼車 still taking seats, or with passengers holding seat
   assert.equal(await ctx.prisma.carpool.count({ where: { driverId: gone } }), 0);
   assert.equal(await ctx.prisma.carpoolSeat.count({ where: { carpoolId: open.id } }), 0);
 });
+
+test('裝置與版本: listUsers and getUser report active native/web devices, build updates, and pushToken backfill', async () => {
+  await ctx.developmentLogin.update({ enabled: true, code: '246810' }, 'test');
+
+  // Sign in with iOS App headers
+  await ctx.auth.requestCode({ countryCode: '+852', phone: '62345678' }, undefined);
+  const iosLogin = await ctx.auth.verifyCode(
+    { countryCode: '+852', phone: '62345678', code: '246810' },
+    {
+      userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_3 like Mac OS X) AppleWebKit/605.1.15',
+      client: 'IOS_APP',
+      appVersion: '1.0.0',
+      appBuild: 13,
+      ipRegion: '香港',
+    },
+  );
+  // Simulate upgrading to build 14 and moving to Guangdong via resolveSession metadata refresh
+  const refreshed = await ctx.auth.resolveSession(iosLogin.token, new Date(Date.now() + 60_000), {
+    client: 'IOS_APP',
+    appVersion: '1.0.1',
+    appBuild: 14,
+    ipRegion: '中国 · 广东',
+  });
+  assert.ok(refreshed);
+
+  // Add a second active WeChat session with older lastSeenAt
+  await ctx.prisma.session.create({
+    data: {
+      userId: iosLogin.user.id,
+      tokenHash: 'wechat-older-session-hash',
+      userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_6 like Mac OS X) MicroMessenger/8.0.50',
+      client: 'WECHAT',
+      createdAt: new Date(Date.now() - 3 * 86_400_000),
+      lastSeenAt: new Date(Date.now() - 86_400_000),
+      expiresAt: new Date(Date.now() + 86_400_000),
+    },
+  });
+
+  // Add a legacy session without headers, backfilled via pushToken registration
+  await ctx.auth.requestCode({ countryCode: '+852', phone: '63456789' }, undefined);
+  const legacyLogin = await ctx.auth.verifyCode(
+    { countryCode: '+852', phone: '63456789', code: '246810' },
+    'Mozilla/5.0 (Linux; Android 14; SM-S9280 Build/UP1A.231005.007; wv)',
+  );
+  const legacySession = await ctx.auth.resolveSession(legacyLogin.token);
+  assert.ok(legacySession);
+  await ctx.push.registerToken(legacySession, {
+    platform: 'ANDROID',
+    token: 'fcm_device_backfill_001',
+    appVersion: '1.0.0',
+  });
+
+  // Add a user with only a revoked session (fallback in listUsers)
+  await ctx.auth.requestCode({ countryCode: '+852', phone: '64567890' }, undefined);
+  const revokedLogin = await ctx.auth.verifyCode(
+    { countryCode: '+852', phone: '64567890', code: '246810' },
+    'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) MicroMessenger/8.0.55',
+  );
+  const revokedSession = await ctx.auth.resolveSession(revokedLogin.token);
+  assert.ok(revokedSession);
+  await ctx.auth.revokeSession(revokedSession.sessionId);
+
+  const list = await ctx.adminData.listUsers({ page: 1 });
+  const iosRow = list.items.find((item) => item.id === iosLogin.user.id)!;
+  assert.equal(iosRow.activeDeviceCount, 2);
+  assert.equal(iosRow.device?.client, 'IOS_APP');
+  assert.equal(iosRow.device?.versionLabel, 'v1.0.1 (14)');
+  assert.equal(iosRow.device?.deviceLabel, 'iPhone · iOS 18.3');
+  assert.equal(iosRow.device?.ipRegion, '中国 · 广东');
+  assert.equal(iosRow.device?.active, true);
+
+  const legacyRow = list.items.find((item) => item.id === legacyLogin.user.id)!;
+  assert.equal(legacyRow.activeDeviceCount, 1);
+  assert.equal(legacyRow.device?.client, 'ANDROID_APP');
+  assert.equal(legacyRow.device?.versionLabel, 'v1.0.0');
+  assert.equal(legacyRow.device?.deviceLabel, 'SM-S9280 · Android 14');
+  assert.equal(legacyRow.device?.pushEnabled, true);
+
+  const revokedRow = list.items.find((item) => item.id === revokedLogin.user.id)!;
+  assert.equal(revokedRow.activeDeviceCount, 0);
+  assert.equal(revokedRow.device?.client, 'WECHAT');
+  assert.equal(revokedRow.device?.versionLabel, '微信 8.0.55');
+  assert.equal(revokedRow.device?.active, false);
+  assert.equal(revokedRow.device?.status, 'REVOKED');
+
+  const detail = await ctx.adminData.getUser(iosLogin.user.id);
+  assert.equal(detail.devices.length, 2);
+  assert.equal(detail.devices[0].client, 'IOS_APP');
+  assert.equal(detail.devices[0].versionLabel, 'v1.0.1 (14)');
+  assert.equal(detail.devices[0].ipRegion, '中国 · 广东');
+  assert.equal(detail.devices[1].client, 'WECHAT');
+  assert.equal(detail.devices[1].versionLabel, '微信 8.0.50');
+});
