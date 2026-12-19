@@ -17,6 +17,7 @@ export interface CachedDetailsMap {
 }
 
 interface StoredOfflineData {
+  v?: 1;
   userId: string;
   home?: { updatedAt: string; dispatched: unknown[]; claimed: unknown[] };
   details: Record<string, { updatedAt: string; order: unknown }>;
@@ -34,10 +35,12 @@ function isRelevantTrip(order: unknown, nowMs: number): boolean {
 
 async function readStore(userId: string, nowMs = Date.now()): Promise<StoredOfflineData> {
   const raw = await nativeGet(CACHE_KEY);
-  if (!raw) return { userId, details: {} };
+  if (!raw) return { v: 1, userId, details: {} };
   try {
     const parsed = JSON.parse(raw) as StoredOfflineData;
-    if (!parsed || parsed.userId !== userId) return { userId, details: {} };
+    if (!parsed || (parsed.v !== undefined && parsed.v !== 1) || parsed.userId !== userId) {
+      return { v: 1, userId, details: {} };
+    }
     const details: StoredOfflineData['details'] = {};
     for (const [id, item] of Object.entries(parsed.details ?? {})) {
       const savedMs = new Date(item.updatedAt).getTime();
@@ -45,9 +48,9 @@ async function readStore(userId: string, nowMs = Date.now()): Promise<StoredOffl
         details[id] = item;
       }
     }
-    return { userId, home: parsed.home, details };
+    return { v: 1, userId, home: parsed.home, details };
   } catch {
-    return { userId, details: {} };
+    return { v: 1, userId, details: {} };
   }
 }
 

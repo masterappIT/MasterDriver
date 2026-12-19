@@ -1,11 +1,21 @@
 import { reactive } from 'vue';
+import { invalidateAppData, shouldInvalidateOnWrite } from './cache-events';
 import { adoptAccountLanguage, t } from './i18n';
 import { apiUrl, clearOfflineTrips, clientHeaders, isNativeApp, nativeGet, nativeRemove, nativeSet } from './native';
+import { clearPreferencesMemory } from './preferences';
 
 const TOKEN_KEY = 'md-token';
+const SESSION_CACHE_KEY = 'md-session-v1';
 let memoryToken: string | null = null;
 let nativeTokenHydrated = false;
 const beforeSignOutHooks: (() => Promise<void>)[] = [];
+
+interface CachedSession {
+  v: 1;
+  updatedAt: string;
+  user: User;
+  profile: Profile | null;
+}
 
 export function registerBeforeSignOut(hook: () => Promise<void>) {
   beforeSignOutHooks.push(hook);
@@ -38,11 +48,43 @@ export interface Profile {
   hidePlates: boolean;
 }
 
-export const session = reactive<{ user: User | null; profile: Profile | null; checked: boolean }>({
+export const session = reactive<{ user: User | null; profile: Profile | null; checked: boolean; verified: boolean }>({
   user: null,
   profile: null,
   checked: false,
+  verified: false,
 });
+
+function saveCachedSession(user: User, profile: Profile | null) {
+  const payload: CachedSession = { v: 1, updatedAt: new Date().toISOString(), user, profile };
+  void nativeSet(SESSION_CACHE_KEY, JSON.stringify(payload));
+}
+
+function clearCachedSession() {
+  void nativeRemove(SESSION_CACHE_KEY);
+}
+
+export function updateSessionProfile(profile: Profile | null) {
+  session.profile = profile;
+  if (session.user) saveCachedSession(session.user, profile);
+}
+
+async function readCachedSession(): Promise<CachedSession | null> {
+  const raw = await nativeGet(SESSION_CACHE_KEY);
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as Partial<CachedSession>;
+    if (parsed?.v !== 1 || !parsed.user?.id) return null;
+    return {
+      v: 1,
+      updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : new Date().toISOString(),
+      user: parsed.user,
+      profile: parsed.profile ?? null,
+    };
+  } catch {
+    return null;
+  }
+}
 
 /**
  * The sign-in token lives in an httpOnly cookie set by the API and, as a
@@ -63,6 +105,8 @@ export function rememberToken(token: string | null) {
     void nativeSet(TOKEN_KEY, token);
   } else {
     void nativeRemove(TOKEN_KEY);
+    clearCachedSession();
+    clearPreferencesMemory(session.user?.id);
     void clearOfflineTrips();
   }
 }
@@ -295,7 +339,10 @@ export async function api<T>(method: string, path: string, body?: unknown): Prom
   };
   const answer = method === 'GET' ? await read(url, init, token) : await sendOnce(url, init);
   network.unstable = false;
-  if (answer.status === 204) return undefined as T;
+  if (answer.status === 204) {
+    if (method !== 'GET' && shouldInvalidateOnWrite(path)) invalidateAppData('orders');
+    return undefined as T;
+  }
   // Each caller gets its own copy, even of a shared read.
   let data: Record<string, unknown> & { code?: string } = {};
   try {
@@ -307,6 +354,7 @@ export async function api<T>(method: string, path: string, body?: unknown): Prom
     if (answer.status === 401 && token) rememberToken(null);
     throw new ApiError(answer.status, data.code ?? 'UNKNOWN', data);
   }
+  if (method !== 'GET' && shouldInvalidateOnWrite(path)) invalidateAppData('orders');
   return data as T;
 }
 
@@ -333,26 +381,91 @@ export async function apiFetch(method: string, path: string, init: { headers?: R
 export const errorText = (error: unknown) => t(error instanceof Error ? error.message : String(error));
 
 let checking: Promise<void> | null = null;
+let hydrating: Promise<void> | null = null;
 
-/** Finds out once who is signed in; calls made while it is being found out share it. */
+/**
+ * Finds out once who is signed in.
+ * - When a token and versioned `md-session-v1` cache exist, hydrates immediately (0ms cold boot)
+ *   and validates `/me` in the background so offline border crossings never block or kick the driver out.
+ * - When `401`/`403` comes back, session & local caches are wiped immediately.
+ */
 export function ensureSession(): Promise<void> {
   if (session.checked) return Promise.resolve();
-  checking ??= loadSession().finally(() => {
-    checking = null;
+  hydrating ??= (async () => {
+    await hydrateTokenOnce();
+    const token = storedToken();
+    if (isNativeApp && !token) {
+      session.user = null;
+      session.profile = null;
+      clearCachedSession();
+      session.checked = true;
+      session.verified = true;
+      return;
+    }
+    if (token) {
+      const cached = await readCachedSession();
+      if (cached) {
+        session.user = cached.user;
+        session.profile = cached.profile;
+        adoptAccountLanguage(cached.user.locale);
+        session.checked = true;
+        session.verified = false;
+        checking ??= loadSession().finally(() => {
+          checking = null;
+        });
+        return;
+      }
+    }
+    checking ??= loadSession().finally(() => {
+      checking = null;
+    });
+    await checking;
+  })().finally(() => {
+    hydrating = null;
   });
-  return checking;
+  return hydrating;
+}
+
+/** Ensures the session is both hydrated and verified against `/me` if a background check is in flight. */
+export async function waitForSessionVerification(): Promise<void> {
+  await ensureSession();
+  if (checking) await checking;
 }
 
 export async function loadSession() {
   await hydrateTokenOnce();
-  try {
-    const me = await api<{ user: User; profile: Profile | null }>('GET', '/me');
-    session.user = me.user;
-    session.profile = me.profile;
-    adoptAccountLanguage(me.user.locale);
-  } catch {
+  if (isNativeApp && !storedToken()) {
     session.user = null;
     session.profile = null;
+    clearCachedSession();
+    session.checked = true;
+    session.verified = true;
+    return;
+  }
+  try {
+    const me = await api<{ user: User; profile: Profile | null }>('GET', '/me');
+    if (session.user?.id && session.user.id !== me.user.id) {
+      clearPreferencesMemory(session.user.id);
+      void clearOfflineTrips();
+    }
+    session.user = me.user;
+    session.profile = me.profile;
+    session.verified = true;
+    adoptAccountLanguage(me.user.locale);
+    saveCachedSession(me.user, me.profile);
+  } catch (error) {
+    const authRejected = error instanceof ApiError && (error.status === 401 || error.status === 403);
+    if (authRejected) {
+      clearLocalSession();
+      session.verified = true;
+    } else if (session.user && storedToken()) {
+      // Offline / transient gateway error: keep hydrated cached session so drivers can view offline trips.
+      session.verified = false;
+    } else {
+      session.user = null;
+      session.profile = null;
+      session.verified = false;
+    }
   }
   session.checked = true;
 }
@@ -362,13 +475,20 @@ export async function signOut() {
     await hook().catch(() => undefined);
   }
   await api('POST', '/auth/logout').catch(() => undefined);
+  const previousUserId = session.user?.id;
   rememberToken(null);
+  clearCachedSession();
+  clearPreferencesMemory(previousUserId);
   session.user = null;
   session.profile = null;
+  session.verified = true;
 }
 
 export function clearLocalSession() {
+  const previousUserId = session.user?.id;
   rememberToken(null);
+  clearCachedSession();
+  clearPreferencesMemory(previousUserId);
   session.user = null;
   session.profile = null;
 }

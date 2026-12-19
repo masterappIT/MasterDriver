@@ -1,8 +1,10 @@
 import { reactive } from 'vue';
 import { api, session, storedToken } from './api';
 import { alertNow } from './alert-sound';
+import { invalidateAppData } from './cache-events';
 import { pickup } from './format';
 import { apiUrl, clientHeaders, isNativeApp } from './native';
+import { refreshUnread } from './unread';
 
 export type NotificationKind =
   | 'ORDER_CLAIMED'
@@ -126,7 +128,11 @@ export function refreshInbox(): Promise<void> {
       inbox.items = result.items;
       inbox.unread = result.unread;
       inbox.loaded = true;
-      if (primed && fresh.length > 0) announce(fresh);
+      if (primed && fresh.length > 0) {
+        announce(fresh);
+        invalidateAppData('all');
+        void refreshUnread(true);
+      }
       primed = true;
     })
     .catch(() => undefined)
@@ -169,7 +175,11 @@ let changedTimer: ReturnType<typeof setTimeout> | undefined;
 /** Several "changed" in a row (one per instance that saw it) read the list once. */
 function changed() {
   clearTimeout(changedTimer);
-  changedTimer = setTimeout(() => void refreshInbox(), 300);
+  changedTimer = setTimeout(() => {
+    invalidateAppData('all');
+    void refreshUnread(true);
+    void refreshInbox();
+  }, 300);
 }
 
 function startPolling() {

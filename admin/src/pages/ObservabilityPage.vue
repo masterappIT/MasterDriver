@@ -26,6 +26,22 @@ interface PresenceBucket {
   count: number;
   regions: Record<string, number>;
 }
+interface LoadStatsRow {
+  openings: number;
+  cached: number;
+  slow: number;
+  stalled: number;
+  failed: number;
+  offline: number;
+  avgBootMs: number | null;
+  avgDataMs: number | null;
+}
+interface ClientLoadRow extends LoadStatsRow {
+  client: Client;
+}
+interface AreaLoadRow extends LoadStatsRow {
+  area: string;
+}
 interface Snapshot {
   type: 'snapshot';
   day: string;
@@ -36,6 +52,7 @@ interface Snapshot {
   regions: { region: string; source: string; client: string; count: number }[];
   areas: { area: string; count: number; errors: number; clientErrors: number; slow: number; averageMs: number | null }[];
   clients: { client: Client; source: string; count: number }[];
+  loads?: { byClient: ClientLoadRow[]; byArea: AreaLoadRow[] };
   business: { orders: number; claimsWon: number; claimsLost: number; confirmed: number; completed: number; cancelled: number; bookings: number; users: number };
   sms: { today: { provider: string; route: string; status: string; count: number }[]; lastSent: { provider: string; route: string; at: string | null }[] };
   streams: { open: number; capacity: number; perInstance: number };
@@ -348,6 +365,14 @@ const areaRows = computed(() =>
     .map((row) => ({ ...row, errorRate: row.count ? (row.errors / row.count) * 100 : 0 })),
 );
 
+const cacheRate = (row: LoadStatsRow) => (row.openings ? `${Math.round((row.cached / row.openings) * 100)}%` : '—');
+const clientLoadRows = computed(() =>
+  [...(snapshot.value?.loads?.byClient ?? [])].sort((a, b) => b.openings + b.stalled - (a.openings + a.stalled)),
+);
+const areaLoadRows = computed(() =>
+  [...(snapshot.value?.loads?.byArea ?? [])].sort((a, b) => AREA_ORDER.indexOf(a.area) - AREA_ORDER.indexOf(b.area)),
+);
+
 const clientRows = computed(() => {
   const rows = (Object.keys(CLIENT_LABEL) as Client[]).map((client) => {
     const of = (source: string) => snapshot.value?.clients.filter((row) => row.client === client && row.source === source).reduce((sum, row) => sum + row.count, 0) ?? 0;
@@ -555,6 +580,62 @@ const eventState = (event: LiveEvent) =>
               </tr>
             </tbody>
           </table>
+        </div>
+      </section>
+
+      <section class="mt-card">
+        <div class="mt-card-head">
+          <div>
+            <h2>端到端載入體驗（手機實測）</h2>
+            <p>從手機打開頁面到畫面與首屏資料真正出現的真實耗時（含快取秒開率、10 秒卡頓與過關離線兜底）。</p>
+          </div>
+          <span class="mt-muted">今日 UTC+8（保留 30 天）</span>
+        </div>
+        <div class="mt-grid-2">
+          <div class="mt-table-wrap">
+            <table class="mt-table">
+              <thead>
+                <tr><th>打開方式</th><th class="num">打開</th><th class="num">快取秒開</th><th class="num">外殼均時</th><th class="num">首屏資料</th><th class="num">慢（≥1.5s）</th><th class="num">卡頓</th><th class="num">離線／失敗</th></tr>
+              </thead>
+              <tbody>
+                <tr v-for="row in clientLoadRows" :key="row.client" :class="{ 'obs-row-critical': row.stalled > 0 }">
+                  <td>{{ CLIENT_LABEL[row.client] ?? row.client }}</td>
+                  <td class="num">{{ row.openings }}</td>
+                  <td class="num">{{ cacheRate(row) }}</td>
+                  <td class="num">{{ row.avgBootMs == null ? '—' : `${row.avgBootMs} ms` }}</td>
+                  <td class="num">{{ row.avgDataMs == null ? '—' : `${row.avgDataMs} ms` }}</td>
+                  <td class="num">{{ row.slow }}</td>
+                  <td class="num" :style="row.stalled > 0 ? 'color: var(--color-danger-text); font-weight: 700' : ''">{{ row.stalled }}</td>
+                  <td class="num">{{ row.offline }} / {{ row.failed }}</td>
+                </tr>
+                <tr v-if="!clientLoadRows.length">
+                  <td colspan="8" class="mt-empty"><span>今天還沒有手機端載入紀錄</span></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="mt-table-wrap">
+            <table class="mt-table">
+              <thead>
+                <tr><th>地區</th><th class="num">打開</th><th class="num">快取秒開</th><th class="num">外殼均時</th><th class="num">首屏資料</th><th class="num">慢（≥1.5s）</th><th class="num">卡頓</th><th class="num">離線／失敗</th></tr>
+              </thead>
+              <tbody>
+                <tr v-for="row in areaLoadRows" :key="row.area" :class="{ 'obs-row-critical': row.stalled > 0 }">
+                  <td>{{ AREA_LABEL[row.area] ?? row.area }}</td>
+                  <td class="num">{{ row.openings }}</td>
+                  <td class="num">{{ cacheRate(row) }}</td>
+                  <td class="num">{{ row.avgBootMs == null ? '—' : `${row.avgBootMs} ms` }}</td>
+                  <td class="num">{{ row.avgDataMs == null ? '—' : `${row.avgDataMs} ms` }}</td>
+                  <td class="num">{{ row.slow }}</td>
+                  <td class="num" :style="row.stalled > 0 ? 'color: var(--color-danger-text); font-weight: 700' : ''">{{ row.stalled }}</td>
+                  <td class="num">{{ row.offline }} / {{ row.failed }}</td>
+                </tr>
+                <tr v-if="!areaLoadRows.length">
+                  <td colspan="8" class="mt-empty"><span>今天還沒有地區載入紀錄</span></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
         </div>
       </section>
     </template>

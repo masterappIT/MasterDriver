@@ -3,6 +3,7 @@ import { computed, onMounted, reactive, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { formatPassengerPhone, isValidPassengerPhone, passengerPhoneErrorText } from '@masterdriver/shared/phone';
 import { api, errorText } from '../api';
+import { reportFirstScreenData } from '../load-report';
 import type { CarpoolCar, CarpoolTrip } from '../carpool';
 import CarpoolCarCard from '../components/CarpoolCar.vue';
 import PhoneField from '../components/PhoneField.vue';
@@ -93,8 +94,10 @@ async function load() {
     carpool.value = await api<PublicCarpool>('GET', `/public/carpools/${code}`);
     if (carpool.value.pickupPoints.length && !carpool.value.pickupPoints.includes(form.pickupPoint)) form.pickupPoint = carpool.value.pickupPoints[0];
     document.title = `${t('拼車')} ${carpool.value.origin} → ${carpool.value.destination}｜MasterDriver ${t('司機幫')}`;
+    reportFirstScreenData({ cached: false });
   } catch (e) {
     error.value = errorText(e);
+    reportFirstScreenData({ cached: false });
   }
 }
 

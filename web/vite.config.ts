@@ -1,11 +1,22 @@
+import { fileURLToPath, URL } from 'node:url';
 import vue from '@vitejs/plugin-vue';
 import { defineConfig } from 'vite';
 import { downloadPagePlugin } from './scripts/download-page-plugin.mjs';
 
 export default defineConfig(({ mode }) => {
   const isNativeBuild = mode === 'app' || process.env.VITE_APP_NATIVE === '1';
+  const webTabRoutes = fileURLToPath(new URL('./src/tab-routes.ts', import.meta.url));
+  const nativeTabRoutes = fileURLToPath(new URL('./src/tab-routes.native.ts', import.meta.url));
   return {
     plugins: isNativeBuild ? [vue()] : [vue(), downloadPagePlugin()],
+    resolve: isNativeBuild
+      ? {
+          alias: [
+            { find: webTabRoutes, replacement: nativeTabRoutes },
+            { find: /^\.\/tab-routes$/, replacement: nativeTabRoutes },
+          ],
+        }
+      : undefined,
     define: isNativeBuild
       ? {
           'import.meta.env.VITE_APP_NATIVE': JSON.stringify('1'),

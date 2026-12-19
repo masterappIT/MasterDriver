@@ -4,7 +4,7 @@ import type { NextFunction, Request, Response } from 'express';
 import { Prisma } from '../../generated/prisma';
 import { PrismaService } from '../prisma.service';
 import { MEDIA_STORAGE, type MediaStorage } from '../storage/media-storage';
-import { createReportLimiter, type LoadReport } from './load-report';
+import { createReportLimiter, normalizeReportedPage, type LoadReport } from './load-report';
 import { createPlaceResolver, lookUpLocalPlace, type Area, type Place } from './region';
 import { categoryOf, clientOf, hongKongDay, observed, queryOperation, sourceOf, telemetry, type Client, type TelemetrySource } from './telemetry';
 
@@ -15,6 +15,8 @@ export const PRESENCE_WINDOW_MS = 5 * 60_000;
 /** Instances that have not written for this long have stopped. */
 const INSTANCE_FRESH_MS = 45_000;
 const SLOW_MS = 800;
+/** End-to-end client page load threshold (boot shell or first screen data). */
+export const SLOW_LOAD_MS = 1_500;
 const KEEP_DAYS = 30;
 const CLEANUP_MS = 60 * 60_000;
 
@@ -35,6 +37,22 @@ interface Counter {
   clientErrors: number;
   slow: number;
   totalMs: number;
+}
+
+interface LoadCounter {
+  day: Date;
+  area: Area;
+  client: Client;
+  page: string;
+  readyCount: number;
+  cachedCount: number;
+  slowCount: number;
+  stalledCount: number;
+  failedCount: number;
+  offlineCount: number;
+  totalBootMs: number;
+  dataCount: number;
+  totalDataMs: number;
 }
 
 /** Someone active in the last 5 minutes: a signed-in driver by id, a passenger page by an unstored hash. */
@@ -73,6 +91,7 @@ export class ObservabilityService implements OnModuleInit, OnModuleDestroy {
   readonly instanceId = randomUUID();
   private readonly startedAt = new Date();
   private counters = new Map<string, Counter>();
+  private loadCounters = new Map<string, LoadCounter>();
   private readonly activity = new Map<string, Activity>();
   private readonly connections = new Map<symbol, Connection>();
   private timer: ReturnType<typeof setInterval> | undefined;
@@ -113,15 +132,54 @@ export class ObservabilityService implements OnModuleInit, OnModuleDestroy {
   private readonly loadLogger = new Logger('LoadReport');
 
   /**
-   * How opening a page went on a phone: one log line with the area and browser added, never the
-   * address itself. Find them in Cloud Logging with textPayload:"client-load".
+   * How opening a page went on a phone: aggregated into `ObservabilityLoadStat` every 15s
+   * and logged with area/client (never IP, user ID, or link code).
    */
-  async reportClientLoad(request: Request, report: LoadReport) {
+  async reportClientLoad(request: Request, report: LoadReport, now = new Date()) {
     if (!this.allowReport(request.ip ?? '')) return;
     const place = await this.resolvePlace(request.ip);
+    const client = clientOf(request.headers['user-agent'], request.headers['x-md-client']);
+    const page = normalizeReportedPage(report.page);
+    this.countLoad({ day: hongKongDay(now), area: place.area, client, page }, report);
     this.loadLogger.log(
-      JSON.stringify({ event: 'client-load', ...report, region: place.region, area: place.area, client: clientOf(request.headers['user-agent'], request.headers['x-md-client']) }),
+      JSON.stringify({ event: 'client-load', ...report, page, region: place.region, area: place.area, client }),
     );
+  }
+
+  private countLoad(key: { day: Date; area: Area; client: Client; page: string }, report: LoadReport) {
+    const id = [key.day.toISOString(), key.area, key.client, key.page].join('|');
+    const counter = this.loadCounters.get(id) ?? {
+      ...key,
+      readyCount: 0,
+      cachedCount: 0,
+      slowCount: 0,
+      stalledCount: 0,
+      failedCount: 0,
+      offlineCount: 0,
+      totalBootMs: 0,
+      dataCount: 0,
+      totalDataMs: 0,
+    };
+    if (report.outcome === 'ready') {
+      counter.readyCount += 1;
+      counter.totalBootMs += report.ms;
+    } else if (report.outcome === 'offline-cache') {
+      counter.offlineCount += 1;
+      counter.totalBootMs += report.ms;
+    } else if (report.outcome === 'stalled') {
+      counter.stalledCount += 1;
+    } else if (report.outcome === 'network-failed') {
+      counter.failedCount += 1;
+    }
+    if (report.outcome === 'ready' || report.outcome === 'offline-cache') {
+      if (report.cached) counter.cachedCount += 1;
+      if (report.dataMs !== undefined) {
+        counter.dataCount += 1;
+        counter.totalDataMs += report.dataMs;
+      }
+      if ((report.dataMs ?? report.ms) >= SLOW_LOAD_MS) counter.slowCount += 1;
+    }
+    this.loadCounters.set(id, counter);
   }
 
   // ------------------------------------------------------------- recording
@@ -222,7 +280,9 @@ export class ObservabilityService implements OnModuleInit, OnModuleDestroy {
   /** Adds this instance's counts to the database and writes its live state. A failed write is retried next time. */
   async flush(now = new Date()) {
     const counters = [...this.counters.values()];
+    const loadCounters = [...this.loadCounters.values()];
     this.counters = new Map();
+    this.loadCounters = new Map();
     try {
       for (const counter of counters) {
         const { day, region, area, source, client, category } = counter;
@@ -238,6 +298,28 @@ export class ObservabilityService implements OnModuleInit, OnModuleDestroy {
           },
         });
       }
+      for (const counter of loadCounters) {
+        const { day, area, client, page } = counter;
+        await this.prisma.observabilityLoadStat.upsert({
+          where: { day_area_client_page: { day, area, client, page } },
+          create: {
+            ...counter,
+            totalBootMs: BigInt(Math.round(counter.totalBootMs)),
+            totalDataMs: BigInt(Math.round(counter.totalDataMs)),
+          },
+          update: {
+            readyCount: { increment: counter.readyCount },
+            cachedCount: { increment: counter.cachedCount },
+            slowCount: { increment: counter.slowCount },
+            stalledCount: { increment: counter.stalledCount },
+            failedCount: { increment: counter.failedCount },
+            offlineCount: { increment: counter.offlineCount },
+            totalBootMs: { increment: BigInt(Math.round(counter.totalBootMs)) },
+            dataCount: { increment: counter.dataCount },
+            totalDataMs: { increment: BigInt(Math.round(counter.totalDataMs)) },
+          },
+        });
+      }
       const presence = this.presence(now.getTime());
       await this.prisma.observabilityInstance.upsert({
         where: { id: this.instanceId },
@@ -246,15 +328,38 @@ export class ObservabilityService implements OnModuleInit, OnModuleDestroy {
       });
       if (now.getTime() - this.lastCleanup > CLEANUP_MS) {
         this.lastCleanup = now.getTime();
-        await this.prisma.observabilityRequestStat.deleteMany({ where: { day: { lt: new Date(hongKongDay(now).getTime() - KEEP_DAYS * 86_400_000) } } });
+        const cutoff = new Date(hongKongDay(now).getTime() - KEEP_DAYS * 86_400_000);
+        await this.prisma.observabilityRequestStat.deleteMany({ where: { day: { lt: cutoff } } });
+        await this.prisma.observabilityLoadStat.deleteMany({ where: { day: { lt: cutoff } } });
         await this.prisma.observabilityInstance.deleteMany({ where: { updatedAt: { lt: new Date(now.getTime() - 10 * 60_000) } } });
       }
       this.write = { status: 'ok', at: now.toISOString() };
     } catch (error) {
       // Put the counts back to add them next time; a counter written already before the failure may count twice.
       this.mergeBack(counters);
+      this.mergeBackLoads(loadCounters);
       this.write = { status: 'error', at: now.toISOString() };
       this.warnOnce(`Observability write failed: ${(error as Error).message}`);
+    }
+  }
+
+  private mergeBackLoads(counters: LoadCounter[]) {
+    for (const counter of counters) {
+      const id = [counter.day.toISOString(), counter.area, counter.client, counter.page].join('|');
+      const current = this.loadCounters.get(id);
+      if (!current) {
+        this.loadCounters.set(id, counter);
+        continue;
+      }
+      current.readyCount += counter.readyCount;
+      current.cachedCount += counter.cachedCount;
+      current.slowCount += counter.slowCount;
+      current.stalledCount += counter.stalledCount;
+      current.failedCount += counter.failedCount;
+      current.offlineCount += counter.offlineCount;
+      current.totalBootMs += counter.totalBootMs;
+      current.dataCount += counter.dataCount;
+      current.totalDataMs += counter.totalDataMs;
     }
   }
 
@@ -328,7 +433,7 @@ export class ObservabilityService implements OnModuleInit, OnModuleDestroy {
     const day = hongKongDay(now);
     // The day's start in real time: 00:00 in Hong Kong is 16:00 UTC the day before.
     const since = new Date(day.getTime() - 8 * 60 * 60 * 1000);
-    const [instances, regions, areas, clients, business, sms, services] = await Promise.all([
+    const [instances, regions, areas, clients, loadsByClient, loadsByArea, business, sms, services] = await Promise.all([
       this.liveInstances(now),
       this.prisma.observabilityRequestStat.groupBy({ by: ['region', 'source', 'client'], where: { day }, _sum: { count: true } }),
       this.prisma.observabilityRequestStat.groupBy({
@@ -337,10 +442,66 @@ export class ObservabilityService implements OnModuleInit, OnModuleDestroy {
         _sum: { count: true, errors: true, clientErrors: true, slow: true, totalMs: true },
       }),
       this.prisma.observabilityRequestStat.groupBy({ by: ['client', 'source'], where: { day, category: 'application' }, _sum: { count: true } }),
+      this.prisma.observabilityLoadStat.groupBy({
+        by: ['client'],
+        where: { day },
+        _sum: {
+          readyCount: true,
+          cachedCount: true,
+          slowCount: true,
+          stalledCount: true,
+          failedCount: true,
+          offlineCount: true,
+          totalBootMs: true,
+          dataCount: true,
+          totalDataMs: true,
+        },
+      }),
+      this.prisma.observabilityLoadStat.groupBy({
+        by: ['area'],
+        where: { day },
+        _sum: {
+          readyCount: true,
+          cachedCount: true,
+          slowCount: true,
+          stalledCount: true,
+          failedCount: true,
+          offlineCount: true,
+          totalBootMs: true,
+          dataCount: true,
+          totalDataMs: true,
+        },
+      }),
       this.business(since),
       this.sms(since),
       this.services(),
     ]);
+    const formatLoadRow = (sum: {
+      readyCount: number | null;
+      cachedCount: number | null;
+      slowCount: number | null;
+      stalledCount: number | null;
+      failedCount: number | null;
+      offlineCount: number | null;
+      totalBootMs: bigint | null;
+      dataCount: number | null;
+      totalDataMs: bigint | null;
+    }) => {
+      const ready = sum.readyCount ?? 0;
+      const offline = sum.offlineCount ?? 0;
+      const openings = ready + offline;
+      const dataCount = sum.dataCount ?? 0;
+      return {
+        openings,
+        cached: sum.cachedCount ?? 0,
+        slow: sum.slowCount ?? 0,
+        stalled: sum.stalledCount ?? 0,
+        failed: sum.failedCount ?? 0,
+        offline,
+        avgBootMs: openings ? Math.round(Number(sum.totalBootMs ?? 0) / openings) : null,
+        avgDataMs: dataCount ? Math.round(Number(sum.totalDataMs ?? 0) / dataCount) : null,
+      };
+    };
     const presence = this.presenceSummary(instances.states, now.getTime());
     const streams = presence.connectionEntries.length;
     return {
@@ -363,6 +524,10 @@ export class ObservabilityService implements OnModuleInit, OnModuleDestroy {
         };
       }),
       clients: clients.map((row) => ({ client: row.client, source: row.source, count: row._sum.count ?? 0 })),
+      loads: {
+        byClient: loadsByClient.map((row) => ({ client: row.client, ...formatLoadRow(row._sum) })),
+        byArea: loadsByArea.map((row) => ({ area: row.area, ...formatLoadRow(row._sum) })),
+      },
       business,
       sms,
       streams: { open: streams, capacity: instances.count * STREAMS_PER_INSTANCE, perInstance: STREAMS_PER_INSTANCE },

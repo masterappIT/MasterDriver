@@ -161,26 +161,30 @@ export async function nativeGet(key: string): Promise<string | null> {
 }
 
 export async function nativeSet(key: string, value: string): Promise<void> {
+  // Update localStorage synchronously first so rapid remove-then-set never races across microtasks.
   try {
-    await capacitor()?.Plugins?.Preferences?.set({ key, value });
+    if (typeof localStorage !== 'undefined') localStorage.setItem(key, value);
   } catch {
     /* ignore */
   }
   try {
-    if (typeof localStorage !== 'undefined') localStorage.setItem(key, value);
+    const prefs = capacitor()?.Plugins?.Preferences;
+    if (prefs) await prefs.set({ key, value });
   } catch {
     /* ignore */
   }
 }
 
 export async function nativeRemove(key: string): Promise<void> {
+  // Clear localStorage synchronously first so a subsequent write in the same tick is never wiped.
   try {
-    await capacitor()?.Plugins?.Preferences?.remove({ key });
+    if (typeof localStorage !== 'undefined') localStorage.removeItem(key);
   } catch {
     /* ignore */
   }
   try {
-    if (typeof localStorage !== 'undefined') localStorage.removeItem(key);
+    const prefs = capacitor()?.Plugins?.Preferences;
+    if (prefs) await prefs.remove({ key });
   } catch {
     /* ignore */
   }
@@ -188,10 +192,10 @@ export async function nativeRemove(key: string): Promise<void> {
 
 // ------------------------------------------------ Native UI, Haptics, Photos & Share
 
-export async function hideNativeSplash(): Promise<void> {
+export async function hideNativeSplash(fadeOutDuration = 180): Promise<void> {
   if (!isNativeApp) return;
   try {
-    await capacitor()?.Plugins?.SplashScreen?.hide({ fadeOutDuration: 180 });
+    await capacitor()?.Plugins?.SplashScreen?.hide({ fadeOutDuration });
   } catch {
     /* ignore */
   }

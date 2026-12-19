@@ -6,14 +6,69 @@ import { z } from 'zod';
  * of page comes in (/o/:code or /o, never a code); the server adds the area and the browser.
  */
 export const loadReportSchema = z.object({
-  outcome: z.enum(['ready', 'stalled', 'network-failed']),
+  outcome: z.enum(['ready', 'stalled', 'network-failed', 'offline-cache']),
   page: z.string().regex(/^(\/[A-Za-z0-9:()|_.*-]*)+$|^\(none\)$/).max(80),
   ms: z.number().int().min(0).max(3_600_000),
+  dataMs: z.number().int().min(0).max(3_600_000).optional(),
+  cached: z.boolean().optional(),
   net: z.string().regex(/^[a-z0-9-]+$/).max(16).optional(),
   afterStall: z.boolean().optional(),
 });
 
 export type LoadReport = z.infer<typeof loadReportSchema>;
+
+/** Known route templates allowed in ObservabilityLoadStat to bound DB row cardinality. */
+const KNOWN_REPORTED_PAGES = new Set([
+  '/',
+  '/login',
+  '/support',
+  '/guide',
+  '/guide/:slug',
+  '/legal/:kind(terms|privacy)',
+  '/o',
+  '/o/:code',
+  '/c',
+  '/c/:confirmCode',
+  '/p',
+  '/p/:code',
+  '/b',
+  '/b/:code',
+  '/r',
+  '/r/:code',
+  '/s',
+  '/s/:code',
+  '/d',
+  '/d/:code',
+  '/app',
+  '/app/pool',
+  '/app/orders',
+  '/app/orders/:id',
+  '/app/orders/:id/share',
+  '/app/new',
+  '/app/me',
+  '/app/flights',
+  '/app/notifications',
+  '/app/notification-settings',
+  '/app/profile',
+  '/app/profile-page',
+  '/app/passengers',
+  '/app/drivers',
+  '/app/payment-methods',
+  '/app/bookings',
+  '/app/bookings/:id',
+  '/app/carpools',
+  '/app/carpools/new',
+  '/app/carpools/:id',
+  '/app/deals',
+  '/app/deals/new',
+  '/app/deals/:id',
+  '/app/deals/:id/edit',
+  '(none)',
+]);
+
+export function normalizeReportedPage(page: string): string {
+  return KNOWN_REPORTED_PAGES.has(page) ? page : '/(other)';
+}
 
 /** Reports one address may send a minute on one instance; a page sends one or two. */
 export const REPORTS_PER_MINUTE = 20;

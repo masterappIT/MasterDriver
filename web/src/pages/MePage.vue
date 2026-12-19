@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onActivated, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { api, clearLocalSession, errorText, session, signOut } from '../api';
 import AppIcon from '../components/AppIcon.vue';
@@ -11,6 +11,7 @@ import PlateTag from '../components/PlateTag.vue';
 import RevealSelect, { revealLabel } from '../components/RevealSelect.vue';
 import { money, pickup, plateKind } from '../format';
 import { language, setLanguage, t } from '../i18n';
+import { reportFirstScreenData } from '../load-report';
 import {
   APP_VERSION,
   evaluateAppUpdate,
@@ -21,24 +22,24 @@ import {
   publicUrl,
   type NativeAppInfo,
 } from '../native';
+import { driverPreferences, hydratePreferences, loadPreferences, savePreferencePatch } from '../preferences';
 import { loadSite, site } from '../site';
 import { toast } from '../toast';
 import { refreshUnread, unread } from '../unread';
 
-interface Settings {
-  support: { wechatId: string | null; whatsapp: string | null };
-}
+defineOptions({ name: 'MePage' });
 
 const router = useRouter();
-const reveal = ref<number | null>(60);
-const poolByDefault = ref(false);
+if (session.user) hydratePreferences(session.user.id);
+const reveal = ref<number | null>(driverPreferences.contactRevealMinutes);
+const poolByDefault = ref(driverPreferences.poolByDefault);
 /** 出單預設: the two defaults for new orders, opened from one line. */
 const defaultsOpen = ref(false);
 const defaultsSummary = computed(() => `乘客電話${revealLabel(reveal.value)}｜${poolByDefault.value ? '放接單池' : '不放接單池'}`);
 
 async function savePool() {
   try {
-    await api('PUT', '/me/preferences', { poolByDefault: poolByDefault.value });
+    await savePreferencePatch({ poolByDefault: poolByDefault.value });
     toast('已更新預設值');
   } catch {
     poolByDefault.value = !poolByDefault.value;
@@ -48,13 +49,13 @@ async function savePool() {
 
 async function saveReveal(value: number | null) {
   try {
-    await api('PUT', '/me/preferences', { contactRevealMinutes: value });
+    await savePreferencePatch({ contactRevealMinutes: value });
     toast('已更新預設值');
   } catch {
     toast('更新失敗，請再試一次');
   }
 }
-const settings = ref<Settings | null>(null);
+const settings = computed(() => (site.settings ? { support: site.settings.support } : null));
 const appInfo = ref<NativeAppInfo>({ version: APP_VERSION, build: null });
 const platform = nativePlatform();
 const appVersionLabel = computed(() =>
@@ -155,24 +156,35 @@ async function logout() {
   await router.replace('/login');
 }
 
-onMounted(async () => {
-  const preferences = await api<{ contactRevealMinutes: number | null; poolByDefault: boolean }>('GET', '/me/preferences').catch(() => null);
+let lastLoadedAt = 0;
+
+async function refreshMe(forcePrefs = false) {
+  void refreshUnread();
+  const [preferences, offer, loadedCredits] = await Promise.all([
+    loadPreferences(forcePrefs),
+    api<{ upgradeUrl: string | null }>('GET', '/me/upgrade').catch(() => null),
+    isNativeApp ? Promise.resolve(null) : api<NonNullable<typeof credits.value>>('GET', '/me/credits').catch(() => null),
+    loadSite(),
+  ]);
   if (preferences) {
     reveal.value = preferences.contactRevealMinutes;
     poolByDefault.value = preferences.poolByDefault;
   }
-  void refreshUnread();
-  void api<{ upgradeUrl: string | null }>('GET', '/me/upgrade')
-    .then((offer) => (upgradeUrl.value = offer.upgradeUrl))
-    .catch(() => undefined);
-  [settings.value, credits.value] = await Promise.all([
-    api<Settings>('GET', '/public/settings').catch(() => null),
-    isNativeApp ? Promise.resolve(null) : api<NonNullable<typeof credits.value>>('GET', '/me/credits').catch(() => null),
-  ]);
+  if (offer) upgradeUrl.value = offer.upgradeUrl;
+  if (!isNativeApp) credits.value = loadedCredits;
+  lastLoadedAt = Date.now();
+}
+
+onMounted(async () => {
+  const cached = driverPreferences.loaded;
+  reportFirstScreenData({ cached });
+  await refreshMe(false);
   if (isNativeApp) {
-    void loadSite();
     appInfo.value = await getNativeAppInfo();
   }
+});
+onActivated(() => {
+  if (Date.now() - lastLoadedAt >= 30_000) void refreshMe(false);
 });
 </script>
 

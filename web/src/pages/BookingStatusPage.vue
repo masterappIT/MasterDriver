@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useRoute } from 'vue-router';
 import { QUOTE_TAG_LABELS, formatDriverDisplayName } from '@masterdriver/shared/i18n-terms';
 import { api, errorText } from '../api';
+import { reportFirstScreenData } from '../load-report';
 import { bookingOpen, bookingStatusText, returnRoute, passengerTone, type Booking } from '../booking';
 import PoolRadar from '../components/PoolRadar.vue';
 import PublicLanguage from '../components/PublicLanguage.vue';
@@ -52,8 +53,10 @@ async function load() {
     booking.value = loaded;
     adoptPublicFallbackLanguage(loaded.locale);
     error.value = '';
+    reportFirstScreenData({ cached: false });
   } catch (e) {
     if (!booking.value) error.value = errorText(e);
+    reportFirstScreenData({ cached: false });
   }
 }
 

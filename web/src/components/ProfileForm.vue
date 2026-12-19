@@ -18,7 +18,7 @@ import {
   type VehicleOwnership,
   type VehiclePlateError,
 } from '@masterdriver/shared/vehicle-plate';
-import { api, errorText, session, type Profile } from '../api';
+import { api, errorText, session, updateSessionProfile, type Profile } from '../api';
 import { t } from '../i18n';
 
 const PLATE_ERRORS: Record<VehiclePlateError, string> = {
@@ -102,14 +102,16 @@ async function save() {
   }
   busy.value = true;
   try {
-    session.profile = await api<Profile>('PUT', '/me/profile', {
-      ...form,
-      ...plates,
-      mainlandPlate: composeMainlandPlate(form.mainlandPlate, form.vehicleOwnership),
-      seats: form.seats ? Number(form.seats) : undefined,
-      hkMacauPhone: phones.hkMacau.trim() ? `${phones.hkMacauCode}${phones.hkMacau.trim()}` : '',
-      mainlandPhone: phones.mainland.trim() ? `+86${phones.mainland.trim()}` : '',
-    });
+    updateSessionProfile(
+      await api<Profile>('PUT', '/me/profile', {
+        ...form,
+        ...plates,
+        mainlandPlate: composeMainlandPlate(form.mainlandPlate, form.vehicleOwnership),
+        seats: form.seats ? Number(form.seats) : undefined,
+        hkMacauPhone: phones.hkMacau.trim() ? `${phones.hkMacauCode}${phones.hkMacau.trim()}` : '',
+        mainlandPhone: phones.mainland.trim() ? `+86${phones.mainland.trim()}` : '',
+      }),
+    );
     emit('saved');
   } catch (e) {
     error.value = errorText(e);

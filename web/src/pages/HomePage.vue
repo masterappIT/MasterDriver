@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue';
 import { api, ApiError, errorText, session } from '../api';
+import { onDeferredBoot } from '../boot-tier';
+import { dataVersion } from '../cache-events';
 import AdBanner from '../components/AdBanner.vue';
 import AppIcon from '../components/AppIcon.vue';
 import HomeFlightCard, { type TripFlightShortcut } from '../components/HomeFlightCard.vue';
@@ -9,9 +11,13 @@ import { type OrderSummary } from '../components/OrderCard.vue';
 import { hkDateOffset, hkDateOfIso } from '../flights';
 import { money, pickup, shortTime } from '../format';
 import { t } from '../i18n';
+import { reportFirstScreenData } from '../load-report';
 import { APP_RESUME_EVENT, isNativeApp, readOfflineHomeTrips, saveOfflineHomeTrips } from '../native';
 import { timeUntil } from '../relative-time';
-import { refreshUnread, unread } from '../unread';
+import { unread } from '../unread';
+import { fetchOrdersByRole, fetchPoolOrders, peekOrdersByRole, peekPoolOrders } from '../warmup-store';
+
+defineOptions({ name: 'HomePage' });
 
 type Listed = OrderSummary & {
   viewer: 'dispatcher' | 'driver';
@@ -24,14 +30,19 @@ type Listed = OrderSummary & {
  * things waiting, quick ways to dispatch, the trips they drive today and tomorrow,
  * how their own orders stand, and what is in the 接單池. Every order lives in 訂單.
  */
-const dispatched = ref<Listed[]>([]);
-const claimed = ref<Listed[]>([]);
-const pool = ref<OrderSummary[] | null>(null);
+const preDispatched = peekOrdersByRole<Listed>('dispatched');
+const preClaimed = peekOrdersByRole<Listed>('claimed');
+const prePool = peekPoolOrders<OrderSummary>();
+const hasPrewarmedOrders = preDispatched !== null && preClaimed !== null;
+
+const dispatched = ref<Listed[]>(preDispatched ?? []);
+const claimed = ref<Listed[]>(preClaimed ?? []);
+const pool = ref<OrderSummary[] | null>(prePool ? prePool.filter((order) => !order.mine) : null);
 const fee = ref<{ enabled: boolean; feePerOrder: { amount: number; currency: string }; exempt: boolean } | null>(null);
 const balance = ref<{ amount: number; currency: string } | null>(null);
 const error = ref('');
 const offlineAt = ref<string | null>(null);
-const loaded = ref(false);
+const loaded = ref(hasPrewarmedOrders);
 const now = ref(new Date());
 let clock: ReturnType<typeof setInterval> | undefined;
 
@@ -117,30 +128,60 @@ const waiting = computed(() => unread.bookings + unread.deals + unread.support +
 /** "今天 10/14（二）" under the greeting. */
 const today = computed(() => pickup(now.value.toISOString()).replace(/\s?\d{2}:\d{2}$/, ''));
 
-async function loadHome() {
-  void refreshUnread();
-  if (session.profile) {
-    void api<OrderSummary[]>('GET', '/orders/pool')
-      // Only what this driver can claim: their own orders in the pool are not news to them.
-      .then((orders) => (pool.value = orders.filter((order) => !order.mine)))
-      .catch(() => (pool.value = null));
-  }
+const HOME_REFRESH_MS = 20_000;
+let lastLoadedAt = hasPrewarmedOrders ? Date.now() : 0;
+let seenOrdersVersion = dataVersion.orders;
+let active = false;
+let networkSettled = hasPrewarmedOrders;
+
+function loadPoolSummary(force = false) {
+  if (!session.profile) return;
+  void fetchPoolOrders<OrderSummary>('', { force })
+    // Only what this driver can claim: their own orders in the pool are not news to them.
+    .then((orders) => (pool.value = orders.filter((order) => !order.mine)))
+    .catch(() => {
+      if (pool.value === null) pool.value = null;
+    });
+}
+
+async function hydrateFromCache() {
+  if (!session.user || networkSettled) return false;
+  const cached = await readOfflineHomeTrips<Listed>(session.user.id);
+  if (!cached || networkSettled) return false;
+  dispatched.value = cached.dispatched;
+  claimed.value = cached.claimed;
+  loaded.value = true;
+  const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+  if (offline) offlineAt.value = cached.updatedAt;
+  reportFirstScreenData({ cached: true, offlineFallback: offline });
+  return true;
+}
+
+async function loadHome(includePool = false, force = false) {
+  if (includePool) loadPoolSummary(force);
+  const targetVersion = dataVersion.orders;
   try {
     const [sentOrders, takenOrders, credits] = await Promise.all([
-      api<Listed[]>('GET', '/orders?role=dispatched'),
-      api<Listed[]>('GET', '/orders?role=claimed'),
+      fetchOrdersByRole<Listed>('dispatched', { force }),
+      fetchOrdersByRole<Listed>('claimed', { force }),
       isNativeApp
         ? Promise.resolve(null)
         : api<{ balance: { amount: number; currency: string }; serviceFee: NonNullable<typeof fee.value> }>('GET', '/me/credits'),
     ]);
+    networkSettled = true;
     dispatched.value = sentOrders;
     claimed.value = takenOrders;
     fee.value = credits?.serviceFee ?? null;
     balance.value = credits?.balance ?? null;
     error.value = '';
     offlineAt.value = null;
+    lastLoadedAt = Date.now();
+    seenOrdersVersion = targetVersion;
+    loaded.value = true;
+    reportFirstScreenData({ cached: false });
     if (session.user) void saveOfflineHomeTrips(session.user.id, sentOrders, takenOrders);
   } catch (e) {
+    networkSettled = true;
     if (session.user && e instanceof ApiError && e.code === 'NETWORK_UNSTABLE') {
       const cached = await readOfflineHomeTrips<Listed>(session.user.id);
       if (cached) {
@@ -148,26 +189,60 @@ async function loadHome() {
         claimed.value = cached.claimed;
         offlineAt.value = cached.updatedAt;
         error.value = '';
+        loaded.value = true;
+        reportFirstScreenData({ cached: true, offlineFallback: true });
         return;
       }
     }
-    error.value = errorText(e);
-  } finally {
+    if (!loaded.value) error.value = errorText(e);
     loaded.value = true;
+    reportFirstScreenData({ cached: false, offlineFallback: offlineAt.value !== null });
   }
 }
 
 function onResume() {
-  void loadHome();
+  void loadHome(true, true);
 }
 
-onMounted(async () => {
+watch(
+  () => dataVersion.orders,
+  () => {
+    if (active) void loadHome(true, true);
+  },
+);
+
+onMounted(() => {
+  active = true;
   clock = setInterval(() => (now.value = new Date()), 30_000);
   window.addEventListener(APP_RESUME_EVENT, onResume);
-  await loadHome();
+  if (hasPrewarmedOrders) {
+    reportFirstScreenData({ cached: true });
+    if (session.user) void saveOfflineHomeTrips(session.user.id, dispatched.value, claimed.value);
+    if (!isNativeApp) void loadHome(false, false);
+  } else {
+    void hydrateFromCache();
+    void loadHome(false, false);
+  }
+  onDeferredBoot(() => {
+    if (pool.value === null) loadPoolSummary(false);
+  });
+});
+onActivated(() => {
+  active = true;
+  if (!clock) clock = setInterval(() => (now.value = new Date()), 30_000);
+  if (seenOrdersVersion !== dataVersion.orders || Date.now() - lastLoadedAt >= HOME_REFRESH_MS) {
+    void loadHome(true, true);
+  }
+});
+onDeactivated(() => {
+  active = false;
+  clearInterval(clock);
+  clock = undefined;
 });
 onBeforeUnmount(() => {
+  active = false;
   clearInterval(clock);
+  clock = undefined;
   window.removeEventListener(APP_RESUME_EVENT, onResume);
 });
 </script>
@@ -220,14 +295,7 @@ onBeforeUnmount(() => {
       {{ t(`每出一張單扣 ${money(fee.feePerOrder)} 點數，取消會退回。目前餘額 ${money(balance)}。`) }}
     </p>
 
-    <template v-if="!loaded && !error && myTrips.length === 0">
-      <div class="skeleton home__skel-hero" />
-      <div class="home__skel-own">
-        <div class="skeleton" />
-        <div class="skeleton" />
-        <div class="skeleton" />
-      </div>
-    </template>
+    <div v-if="!loaded && !error && myTrips.length === 0" class="skeleton home__skel-hero" />
     <template v-else-if="myTrips.length > 0">
       <RouterLink :to="`/app/orders/${myTrips[0].id}`" class="home__hero-trip pressable">
         <div class="home__hero-top">
@@ -411,19 +479,9 @@ onBeforeUnmount(() => {
   font-weight: 700;
 }
 .home__skel-hero {
-  height: 152px;
+  height: 96px;
   border-radius: var(--radius-card);
   margin-bottom: var(--space-md);
-}
-.home__skel-own {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: var(--space-sm);
-  margin-bottom: var(--space-lg);
-}
-.home__skel-own .skeleton {
-  height: 92px;
-  border-radius: var(--radius-card);
 }
 .home__hero-trip {
   display: flex;

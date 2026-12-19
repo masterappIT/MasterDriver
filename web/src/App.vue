@@ -2,14 +2,18 @@
 import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import AppInterestSurvey from './components/AppInterestSurvey.vue';
+import AppLaunchSplash from './components/AppLaunchSplash.vue';
 import AppUpdatePrompt from './components/AppUpdatePrompt.vue';
 import TabBar from './components/TabBar.vue';
 import UpdateNotice from './components/UpdateNotice.vue';
 import { network, session } from './api';
 import { unlockOnFirstTouch } from './alert-sound';
+import { onDeferredBoot } from './boot-tier';
+import { launchSplash } from './boot-warmup';
 import { t } from './i18n';
 import { closeBanner, describe, inbox, markRead, startNotifications, stopNotifications } from './notifications';
 import { loadSite, site } from './site';
+import { prefetchDriverTabs } from './tab-routes';
 import { toastState } from './toast';
 import { COPYRIGHT } from './copyright';
 import { reportLoad } from './load-report';
@@ -20,10 +24,13 @@ const route = useRoute();
 const router = useRouter();
 const announcement = ref<string | null>(null);
 
-onMounted(async () => {
+onMounted(() => {
   unlockOnFirstTouch();
-  await loadSite();
-  announcement.value = site.settings?.announcement ?? null;
+  onDeferredBoot(() => {
+    void loadSite().then(() => {
+      announcement.value = site.settings?.announcement ?? null;
+    });
+  });
 });
 
 // Notifications arrive on every page while someone is signed in, and stop for whoever signs out.
@@ -31,7 +38,26 @@ watch(
   () => session.user?.id ?? null,
   (id, previous) => {
     if (previous) stopNotifications();
-    if (id) startNotifications();
+    if (id) onDeferredBoot(() => startNotifications());
+  },
+  { immediate: true },
+);
+
+// Background /me verification rejected the cached session (e.g. 401 revoked or suspended): evict to /login.
+watch(
+  () => [session.verified, session.user?.id ?? null, Boolean(route.meta.app)] as const,
+  ([verified, userId, inApp]) => {
+    if (verified && !userId && inApp) {
+      void router.replace({ path: '/login', query: { next: route.fullPath } });
+    }
+  },
+);
+
+// On Web, prefetch the other 3 root tabs during idle time once inside the driver app.
+watch(
+  () => Boolean(route.meta.app),
+  (inApp) => {
+    if (inApp && !isNativeApp) onDeferredBoot(() => prefetchDriverTabs());
   },
   { immediate: true },
 );
@@ -67,8 +93,17 @@ async function openBanner() {
 </script>
 
 <template>
+  <AppLaunchSplash v-if="launchSplash.active" />
   <div v-if="announcement && route.meta.app" class="announcement">{{ t(announcement) }}</div>
-  <RouterView :key="route.fullPath" :class="{ 'with-copyright': Boolean(route.meta.copyright && !isNativeApp) }" />
+  <RouterView v-slot="{ Component, route: viewRoute }">
+    <KeepAlive :key="session.user?.id ?? 'guest'" :include="['HomePage', 'PoolPage', 'OrdersPage', 'MePage']">
+      <component
+        :is="Component"
+        :key="viewRoute.meta.keepAlive ? viewRoute.path : viewRoute.fullPath"
+        :class="{ 'with-copyright': Boolean(viewRoute.meta.copyright && !isNativeApp) }"
+      />
+    </KeepAlive>
+  </RouterView>
   <!-- Only where the route asks for it (see router.ts); hidden inside the native App shell. -->
   <footer v-if="route.meta.copyright && !isNativeApp" class="copyright" :class="{ 'copyright--app': route.meta.app }">{{ t(COPYRIGHT) }}</footer>
   <TabBar v-if="route.meta.app && route.path !== '/app/new'" />

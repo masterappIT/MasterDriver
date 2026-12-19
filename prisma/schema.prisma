@@ -1378,6 +1378,27 @@ model ObservabilityRequestStat {
   @@id([day, region, area, source, client, category])
 }
 
+/// Client-side page opening stats (RUM) flushed every 15s and kept for 30 days.
+/// No order codes, user IDs, or IP addresses are stored.
+model ObservabilityLoadStat {
+  day          DateTime @db.Date
+  area         String
+  client       String
+  page         String
+  readyCount   Int      @default(0)
+  cachedCount  Int      @default(0)
+  slowCount    Int      @default(0)
+  stalledCount Int      @default(0)
+  failedCount  Int      @default(0)
+  offlineCount Int      @default(0)
+  totalBootMs  BigInt   @default(0)
+  dataCount    Int      @default(0)
+  totalDataMs  BigInt   @default(0)
+  updatedAt    DateTime @updatedAt
+
+  @@id([day, area, client, page])
+}
+
 /// One API instance's live state: who was active in the last 5 minutes and which notification
 /// streams are open. The page adds up the instances written in the last 45 seconds.
 model ObservabilityInstance {

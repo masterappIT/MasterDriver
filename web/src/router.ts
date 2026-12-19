@@ -4,6 +4,7 @@ import { ensureSession, session } from './api';
 import { clearPublicLanguage, initPublicLanguage, isPublicI18nPath } from './i18n';
 import { hasNativeSupportModal, openNativeSupportModal } from './masterbox';
 import { isNativeApp } from './native';
+import { HomePage, LoginPage, MePage, OrdersPage, PoolPage } from './tab-routes';
 
 declare module 'vue-router' {
   interface RouteMeta {
@@ -13,6 +14,8 @@ declare module 'vue-router' {
     copyright?: boolean;
     /** Opens without waiting to find out who is signed in; that is found out alongside. */
     sessionLater?: boolean;
+    /** Primary tab views cached by <KeepAlive> inside App.vue. */
+    keepAlive?: boolean;
   }
 }
 
@@ -39,17 +42,17 @@ const routes: RouteRecordRaw[] = [
     meta: { copyright: true, sessionLater: true },
     beforeEnter: (to) => (GUIDE_SLUGS.includes(String(to.params.slug)) ? true : '/guide'),
   },
-  { path: '/login', component: () => import('./pages/LoginPage.vue') },
+  { path: '/login', component: LoginPage },
   // 客服: for signed-in users and for guests, so it sits outside the signed-in app. The chat is MasterBox's (masterbox.ts).
   { path: '/support', component: () => import('./pages/SupportChatPage.vue') },
-  { path: '/app', component: () => import('./pages/HomePage.vue'), meta: { app: true } },
+  { path: '/app', component: HomePage, meta: { app: true, keepAlive: true } },
   { path: '/app/flights', component: () => import('./pages/FlightsPage.vue'), meta: { app: true } },
-  { path: '/app/pool', component: () => import('./pages/PoolPage.vue'), meta: { app: true } },
+  { path: '/app/pool', component: PoolPage, meta: { app: true, keepAlive: true } },
   { path: '/app/new', component: () => import('./pages/NewOrderPage.vue'), meta: { app: true } },
-  { path: '/app/orders', component: () => import('./pages/OrdersPage.vue'), meta: { app: true } },
+  { path: '/app/orders', component: OrdersPage, meta: { app: true, keepAlive: true } },
   { path: '/app/orders/:id/share', component: () => import('./pages/SharePage.vue'), meta: { app: true } },
   { path: '/app/orders/:id', component: () => import('./pages/OrderDetailPage.vue'), meta: { app: true } },
-  { path: '/app/me', component: () => import('./pages/MePage.vue'), meta: { app: true, copyright: true } },
+  { path: '/app/me', component: MePage, meta: { app: true, copyright: true, keepAlive: true } },
   { path: '/app/notifications', component: () => import('./pages/NotificationsPage.vue'), meta: { app: true } },
   { path: '/app/notification-settings', component: () => import('./pages/NotificationSettingsPage.vue'), meta: { app: true } },
   { path: '/app/profile', component: () => import('./pages/ProfileEditPage.vue'), meta: { app: true } },

@@ -1,20 +1,35 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue';
 import { api } from '../api';
+import { onDeferredBoot } from '../boot-tier';
 import { t } from '../i18n';
 import { mediaUrl } from '../native';
+import { fetchPlacementAds, peekPlacementAds, type AdPosition, type PlacementAd } from '../warmup-store';
 
 /** Master Travel promotion in driver-facing places only; never on passenger pages. */
-const props = defineProps<{ position: 'CLAIM_PAGE' | 'HOME' | 'MY_ORDERS' }>();
-const ads = ref<{ id: string; title: string; body: string; imageUrl: string | null; clickUrl: string }[]>([]);
+const props = defineProps<{ position: AdPosition }>();
+const prewarmed = peekPlacementAds(props.position);
+const ads = ref<PlacementAd[]>(prewarmed ?? []);
 
-onMounted(async () => {
-  try {
-    ads.value = (await api<typeof ads.value>('GET', `/public/ads?position=${props.position}`)).slice(0, 1);
-    if (ads.value.length) void api('POST', '/public/ads/impressions', { ids: ads.value.map((ad) => ad.id) }).catch(() => undefined);
-  } catch {
-    ads.value = [];
-  }
+function recordImpression(list: PlacementAd[]) {
+  if (list.length) void api('POST', '/public/ads/impressions', { ids: list.map((ad) => ad.id) }).catch(() => undefined);
+}
+
+onMounted(() => {
+  onDeferredBoot(() => {
+    if (prewarmed !== null) {
+      recordImpression(prewarmed);
+      return;
+    }
+    void fetchPlacementAds(props.position)
+      .then((list) => {
+        ads.value = list;
+        recordImpression(list);
+      })
+      .catch(() => {
+        ads.value = [];
+      });
+  });
 });
 </script>
 

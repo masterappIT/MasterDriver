@@ -98,6 +98,21 @@
           animation: none;
         }
       }
+      html.is-native-boot,
+      html.is-native-boot body {
+        background: #09193d;
+      }
+      html.is-native-boot .boot {
+        display: none;
+      }
+      html.is-native-boot.boot-slow .boot,
+      html.is-native-boot.boot-failed .boot {
+        display: flex;
+        color: #ffffff;
+      }
+      html.is-native-boot .boot__text {
+        color: rgba(255, 255, 255, 0.78);
+      }
     </style>
   </head>
   <body>
@@ -116,6 +131,10 @@
       // Plain old JavaScript: it runs before the app's code, in every browser WeChat has used.
       (function () {
         try {
+          var bootCap = window.Capacitor;
+          if (bootCap && bootCap.isNativePlatform && bootCap.isNativePlatform()) {
+            document.documentElement.classList.add('is-native-boot');
+          }
           var isPublic = /^\/(p|b|c|d)\//.test(location.pathname);
           var params = new URLSearchParams(location.search);
           var qLang = params.get('lang');
@@ -167,14 +186,18 @@
             sessionStorage.setItem('md-load-stalled', '1');
           } catch (e) {}
           try {
-            if (window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform()) return;
+            var cap = window.Capacitor;
+            var isCap = Boolean(cap && cap.isNativePlatform && cap.isNativePlatform());
+            var reportUrl = isCap ? 'https://masterdriverapp.masterappinc.com/api/public/load-report' : '/api/public/load-report';
+            var headers = { 'content-type': 'application/json' };
+            if (isCap) headers['x-md-client'] = (cap.getPlatform && cap.getPlatform()) || 'ios';
             // Only the first part of the address (/o, /p, /app), never a code.
             var first = location.pathname.split('/')[1];
-            fetch('/api/public/load-report', {
+            fetch(reportUrl, {
               method: 'POST',
               credentials: 'omit',
               keepalive: true,
-              headers: { 'content-type': 'application/json' },
+              headers: headers,
               body: JSON.stringify({ outcome: 'stalled', page: '/' + (first || ''), ms: Math.round(performance.now()) }),
             })['catch'](function () {});
           } catch (e) {}

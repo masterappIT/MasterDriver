@@ -1,10 +1,15 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue';
-import { api, errorText, session } from '../api';
+import { onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue';
+import { errorText, session } from '../api';
+import { dataVersion } from '../cache-events';
 import OrderCard, { type OrderSummary } from '../components/OrderCard.vue';
 import PoolRadar from '../components/PoolRadar.vue';
 import ProfileForm from '../components/ProfileForm.vue';
 import { t } from '../i18n';
+import { reportFirstScreenData } from '../load-report';
+import { fetchPoolOrders, peekPoolOrders } from '../warmup-store';
+
+defineOptions({ name: 'PoolPage' });
 
 /**
  * 接單池: orders their dispatchers chose to list for every signed-in driver.
@@ -12,23 +17,34 @@ import { t } from '../i18n';
  * The pool looks again on its own (no pull to refresh, which fights WeChat's own gesture).
  */
 const REFRESH_MS = 15_000;
-const orders = ref<OrderSummary[]>([]);
+const ACTIVATE_REFRESH_MS = 10_000;
+const cachedPool = peekPoolOrders<OrderSummary>();
+const orders = ref<OrderSummary[]>(cachedPool ?? []);
 const date = ref('');
 const error = ref('');
-const loaded = ref(false);
+const loaded = ref(cachedPool !== null);
 let timer: ReturnType<typeof setInterval> | undefined;
+let lastLoadedAt = cachedPool !== null ? Date.now() : 0;
+let seenOrdersVersion = dataVersion.orders;
+let active = false;
 
-async function load() {
-  if (!session.profile) return;
-  const query = new URLSearchParams();
-  if (date.value) query.set('date', date.value);
+async function load(force = false) {
+  if (!session.profile) {
+    reportFirstScreenData({ cached: false });
+    return;
+  }
+  const targetVersion = dataVersion.orders;
   try {
-    orders.value = await api<OrderSummary[]>('GET', `/orders/pool?${query}`);
+    orders.value = await fetchPoolOrders<OrderSummary>(date.value, { force });
     error.value = '';
-  } catch (e) {
-    error.value = errorText(e);
-  } finally {
+    lastLoadedAt = Date.now();
+    seenOrdersVersion = targetVersion;
     loaded.value = true;
+    reportFirstScreenData({ cached: false });
+  } catch (e) {
+    if (!loaded.value) error.value = errorText(e);
+    loaded.value = true;
+    reportFirstScreenData({ cached: loaded.value && orders.value.length > 0 });
   }
 }
 
@@ -41,29 +57,60 @@ const tomorrow = hongKongDay(1);
 
 function pickDay(day: string) {
   date.value = date.value === day ? '' : day;
-  void load();
+  void load(true);
 }
 
 function clear() {
   date.value = '';
-  void load();
+  void load(true);
 }
 
 /** Back on the page: look at once. Hidden: stop asking. */
 function onVisible() {
-  if (document.visibilityState === 'visible') void load();
+  if (document.visibilityState === 'visible') void load(true);
 }
 
-onMounted(() => {
-  void load();
+function startWatching() {
+  if (timer) return;
   timer = setInterval(() => {
-    if (document.visibilityState === 'visible') void load();
+    if (document.visibilityState === 'visible') void load(true);
   }, REFRESH_MS);
   document.addEventListener('visibilitychange', onVisible);
+}
+
+function stopWatching() {
+  clearInterval(timer);
+  timer = undefined;
+  document.removeEventListener('visibilitychange', onVisible);
+}
+
+watch(
+  () => dataVersion.orders,
+  () => {
+    if (active) void load(true);
+  },
+);
+
+onMounted(() => {
+  active = true;
+  if (cachedPool !== null) reportFirstScreenData({ cached: true });
+  else void load(false);
+  startWatching();
+});
+onActivated(() => {
+  active = true;
+  startWatching();
+  if (seenOrdersVersion !== dataVersion.orders || Date.now() - lastLoadedAt >= ACTIVATE_REFRESH_MS) {
+    void load(true);
+  }
+});
+onDeactivated(() => {
+  active = false;
+  stopWatching();
 });
 onBeforeUnmount(() => {
-  clearInterval(timer);
-  document.removeEventListener('visibilitychange', onVisible);
+  active = false;
+  stopWatching();
 });
 </script>
 
@@ -86,7 +133,7 @@ onBeforeUnmount(() => {
         <!-- Another day: a chip that is also a date picker. -->
         <label class="chip pool-page__date" :class="{ 'chip--on': date && date !== today && date !== tomorrow }">
           {{ date && date !== today && date !== tomorrow ? date.slice(5).replace('-', '/') : t('其他日子') }}
-          <input v-model="date" type="date" :aria-label="t('出發日期')" @change="load" />
+          <input v-model="date" type="date" :aria-label="t('出發日期')" @change="load(true)" />
         </label>
         <button v-if="date" class="chip" type="button" @click="clear">{{ t('全部日子') }}</button>
       </div>

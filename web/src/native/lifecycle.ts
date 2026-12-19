@@ -1,6 +1,7 @@
 import { watch } from 'vue';
 import type { Router } from 'vue-router';
 import { api, registerBeforeSignOut, session } from '../api';
+import { abortLaunchSplash, launchSplash } from '../boot-warmup';
 import { popups } from '../popups';
 import { toast } from '../toast';
 import { refreshUnread } from '../unread';
@@ -104,16 +105,27 @@ export function initNativeLifecycle(router: Router) {
     activePushToken = null;
   });
 
-  // Sync status bar style with the active route's top colour.
+  // Sync status bar style with the active route's top colour (keep light icons during dark launch splash).
   router.afterEach((to) => {
+    if (launchSplash.active && !launchSplash.readyToExit) {
+      void setNativeStatusBar('light-content');
+      return;
+    }
     const blueHeader = to.path === '/login' || to.path === '/';
     void setNativeStatusBar(blueHeader ? 'light-content' : 'dark-content');
   });
 
-  // Hide native splash once the initial route & session check settle.
+  // Hide native splash at once on fast-lane launches; otherwise AppLaunchSplash hands off on its first painted frame.
   void router.isReady().then(() => {
-    void setNativeStatusBar(router.currentRoute.value.path === '/login' ? 'light-content' : 'dark-content');
-    void hideNativeSplash();
+    if (!launchSplash.active) {
+      void setNativeStatusBar(router.currentRoute.value.path === '/login' ? 'light-content' : 'dark-content');
+      void hideNativeSplash(120);
+      return;
+    }
+    void setNativeStatusBar('light-content');
+    setTimeout(() => {
+      void hideNativeSplash(120);
+    }, 700);
   });
 
   // Register push notifications whenever a driver is signed in.
@@ -157,7 +169,10 @@ export function initNativeLifecycle(router: Router) {
   // Universal Links / App Links deep-link handler.
   void appPlugin.addListener('appUrlOpen', ({ url }) => {
     const target = extractInAppPath(url);
-    if (target) void router.push(target);
+    if (target) {
+      abortLaunchSplash();
+      void router.push(target);
+    }
   });
 
   // Silent foreground refresh when returning to the App after >= 15s in background.

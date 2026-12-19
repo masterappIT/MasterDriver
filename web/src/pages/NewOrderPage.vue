@@ -25,6 +25,7 @@ import AppIcon from '../components/AppIcon.vue';
 import BottomSheet from '../components/BottomSheet.vue';
 import PhoneField from '../components/PhoneField.vue';
 import { pickedPassenger, type BookPassenger } from '../passenger-pick';
+import { loadPreferences } from '../preferences';
 
 interface PastOrder {
   id: string;
@@ -706,7 +707,7 @@ onMounted(async () => {
   if (route.query.kind === 'charter' && !bookingId && !returnOf) setMode('charter');
   const [orders, preferences] = await Promise.all([
     api<PastOrder[]>('GET', '/orders?role=dispatched&includeSelfDrive=1').catch(() => []),
-    api<{ contactRevealMinutes: number | null; poolByDefault: boolean }>('GET', '/me/preferences').catch(() => null),
+    loadPreferences(false),
   ]);
   past.value = orders;
   void api<unknown[]>('GET', '/me/payment-methods')

@@ -1,5 +1,6 @@
 import { reactive, watch } from 'vue';
 import { api, session } from './api';
+import { onDeferredBoot } from './boot-tier';
 import { language, t } from './i18n';
 import { isNativeApp, nativePlatform } from './native';
 import { toast } from './toast';
@@ -250,7 +251,13 @@ export function startSupportChat() {
 
   watch(
     () => session.user?.id ?? null,
-    (id) => void follow(id),
+    (id) => {
+      if (!id) {
+        void follow(null);
+        return;
+      }
+      onDeferredBoot(() => void follow(id));
+    },
     { immediate: true },
   );
   watch(language, (lang) => {

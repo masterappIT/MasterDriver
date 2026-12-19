@@ -136,3 +136,55 @@ test('activity presence map caps anonymous passenger flood at 2,000 entries whil
   assert.equal(snapshot.presence.activity['passenger:WHATSAPP'].count, 1_999, 'total active entries bounded to 2,000');
   await service.onModuleDestroy();
 });
+
+test('client load reports aggregate by client and area across flushes with normalized pages', async () => {
+  const storage = new LocalMediaStorage('/tmp/md-observability-load-test');
+  const service = new ObservabilityService(ctx.prisma, storage);
+  const iosReq = { ip: '10.0.0.10', headers: { 'user-agent': 'Mozilla/5.0 (iPhone)', 'x-md-client': 'ios' } } as unknown as Request;
+  const wechatReq = { ip: '10.0.0.11', headers: { 'user-agent': WECHAT } } as unknown as Request;
+
+  await service.reportClientLoad(iosReq, { outcome: 'ready', page: '/app', ms: 100, dataMs: 220, cached: true });
+  await service.reportClientLoad(iosReq, { outcome: 'offline-cache', page: '/app', ms: 150, dataMs: 180, cached: true });
+  await service.flush();
+  await service.reportClientLoad(iosReq, { outcome: 'stalled', page: '/unknown/secret', ms: 10_000 });
+  await service.reportClientLoad(wechatReq, { outcome: 'ready', page: '/o/:code', ms: 400, dataMs: 2_000, cached: false });
+  await service.reportClientLoad(wechatReq, { outcome: 'network-failed', page: '/o/:code', ms: 10_000 });
+  await service.flush();
+
+  const rows = await ctx.prisma.observabilityLoadStat.findMany({ orderBy: [{ client: 'asc' }, { page: 'asc' }] });
+  assert.deepEqual(
+    rows.map((r) => [r.client, r.page, r.readyCount, r.cachedCount, r.slowCount, r.stalledCount, r.failedCount, r.offlineCount]),
+    [
+      ['IOS_APP', '/(other)', 0, 0, 0, 1, 0, 0],
+      ['IOS_APP', '/app', 1, 2, 0, 0, 0, 1],
+      ['WECHAT', '/o/:code', 1, 0, 1, 0, 1, 0],
+    ],
+  );
+
+  const snapshot = await service.snapshot();
+  const ios = snapshot.loads.byClient.find((r) => r.client === 'IOS_APP');
+  assert.deepEqual(ios, {
+    client: 'IOS_APP',
+    openings: 2,
+    cached: 2,
+    slow: 0,
+    stalled: 1,
+    failed: 0,
+    offline: 1,
+    avgBootMs: 125,
+    avgDataMs: 200,
+  });
+  const wechat = snapshot.loads.byClient.find((r) => r.client === 'WECHAT');
+  assert.deepEqual(wechat, {
+    client: 'WECHAT',
+    openings: 1,
+    cached: 0,
+    slow: 1,
+    stalled: 0,
+    failed: 1,
+    offline: 0,
+    avgBootMs: 400,
+    avgDataMs: 2000,
+  });
+  await service.onModuleDestroy();
+});

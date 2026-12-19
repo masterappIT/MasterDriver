@@ -1,18 +1,37 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { api, errorText } from '../api';
+import { errorText } from '../api';
+import { dataVersion } from '../cache-events';
 import AdBanner from '../components/AdBanner.vue';
 import OrderCard, { type OrderSummary } from '../components/OrderCard.vue';
 import { t } from '../i18n';
+import { reportFirstScreenData } from '../load-report';
 import { isOwnWholeTrip, needsPayment, needsSettlement, orderStatusOf } from '../order-accounting';
+import { fetchOrdersByRole, peekOrdersByRole } from '../warmup-store';
+
+defineOptions({ name: 'OrdersPage' });
 
 const route = useRoute();
 const router = useRouter();
 const tab = ref<'claimed' | 'dispatched'>(route.query.tab === 'dispatched' ? 'dispatched' : 'claimed');
-const orders = ref<OrderSummary[]>([]);
+const preClaimed = peekOrdersByRole<OrderSummary>('claimed');
+const preDispatched = peekOrdersByRole<OrderSummary>('dispatched');
+const roleCache = reactive<{ claimed: OrderSummary[] | null; dispatched: OrderSummary[] | null }>({
+  claimed: preClaimed,
+  dispatched: preDispatched,
+});
+const orders = computed(() => roleCache[tab.value] ?? []);
 const error = ref('');
-const loaded = ref(false);
+const loaded = computed(() => roleCache[tab.value] !== null);
+const ORDERS_REFRESH_MS = 20_000;
+const nowMs = Date.now();
+const lastLoadedAt = {
+  claimed: preClaimed !== null ? nowMs : 0,
+  dispatched: preDispatched !== null ? nowMs : 0,
+};
+let seenOrdersVersion = dataVersion.orders;
+let active = false;
 
 /** Which orders to show. The page opens on those in progress, since that is what the driver acts on. */
 type Phase = 'all' | 'live' | 'done' | 'cancelled' | 'unpaid' | 'unsettled';
@@ -39,33 +58,77 @@ const shown = computed(() => {
 });
 const listed = computed(() => orders.value);
 
-async function load() {
+async function load(target: 'claimed' | 'dispatched' = tab.value, force = false) {
   error.value = '';
+  const targetVersion = dataVersion.orders;
   try {
-    orders.value = await api<OrderSummary[]>('GET', `/orders?role=${tab.value}`);
-    if (phase.value === 'unpaid' && !showUnpaidFilter.value) phase.value = 'live';
+    const result = await fetchOrdersByRole<OrderSummary>(target, { force });
+    roleCache[target] = result;
+    lastLoadedAt[target] = Date.now();
+    seenOrdersVersion = targetVersion;
+    if (target === tab.value && phase.value === 'unpaid' && !showUnpaidFilter.value) phase.value = 'live';
+    reportFirstScreenData({ cached: false });
   } catch (e) {
-    error.value = errorText(e);
-  } finally {
-    loaded.value = true;
+    if (target === tab.value && roleCache[target] === null) error.value = errorText(e);
+    reportFirstScreenData({ cached: roleCache[target] !== null });
   }
 }
 
 /** Back on the page (another tab, or from the order itself): show it as it is now. */
 function onVisible() {
-  if (document.visibilityState === 'visible') void load();
+  if (document.visibilityState === 'visible') void load(tab.value, true);
 }
+
+watch(
+  () => route.query.tab,
+  (queryTab) => {
+    if (!active) return;
+    const next = queryTab === 'dispatched' ? 'dispatched' : queryTab === 'claimed' ? 'claimed' : tab.value;
+    if (next !== tab.value) tab.value = next;
+  },
+);
 
 watch(tab, (value) => {
   if (phase.value === 'unpaid' && value === 'claimed' && !showUnpaidFilter.value) phase.value = 'live';
-  void router.replace({ query: { tab: value } });
-  void load();
+  if (route.path === '/app/orders' && route.query.tab !== value) {
+    void router.replace({ query: { tab: value } });
+  }
+  void load(value, false);
 });
+watch(
+  () => dataVersion.orders,
+  () => {
+    if (active) void load(tab.value, true);
+  },
+);
 onMounted(() => {
-  void load();
+  active = true;
+  if (roleCache[tab.value] !== null) reportFirstScreenData({ cached: true });
+  else void load(tab.value, false);
   document.addEventListener('visibilitychange', onVisible);
 });
-onBeforeUnmount(() => document.removeEventListener('visibilitychange', onVisible));
+onActivated(() => {
+  active = true;
+  const queryTab = route.query.tab;
+  if (queryTab === 'dispatched' || queryTab === 'claimed') {
+    if (tab.value !== queryTab) {
+      tab.value = queryTab;
+      return;
+    }
+  }
+  if (seenOrdersVersion !== dataVersion.orders || Date.now() - lastLoadedAt[tab.value] >= ORDERS_REFRESH_MS) {
+    void load(tab.value, true);
+  }
+  document.addEventListener('visibilitychange', onVisible);
+});
+onDeactivated(() => {
+  active = false;
+  document.removeEventListener('visibilitychange', onVisible);
+});
+onBeforeUnmount(() => {
+  active = false;
+  document.removeEventListener('visibilitychange', onVisible);
+});
 </script>
 
 <template>
@@ -89,6 +152,18 @@ onBeforeUnmount(() => document.removeEventListener('visibilitychange', onVisible
       </button>
     </div>
     <div v-if="error" class="notice error">{{ error }}</div>
+    <template v-if="!loaded && !error && shown.length === 0">
+      <div class="card orders-page__skel">
+        <span class="skeleton" style="height: 18px; width: 38%" />
+        <span class="skeleton" style="height: 22px; width: 72%" />
+        <span class="skeleton" style="height: 16px; width: 58%" />
+      </div>
+      <div class="card orders-page__skel">
+        <span class="skeleton" style="height: 18px; width: 42%" />
+        <span class="skeleton" style="height: 22px; width: 66%" />
+        <span class="skeleton" style="height: 16px; width: 52%" />
+      </div>
+    </template>
     <OrderCard v-for="order in shown" :key="order.code" :order="order" :role="tab" />
     <p v-if="loaded && !error && shown.length === 0" class="card muted">
       <template v-if="orders.length === 0">{{ tab === 'claimed' ? t('還沒有接過單。在群裡看到單，點連結就能搶。') : t('還沒有出過單。按下面的「出單」開始。') }}</template>
@@ -125,5 +200,10 @@ onBeforeUnmount(() => document.removeEventListener('visibilitychange', onVisible
 .orders-page__phases {
   gap: var(--space-sm);
   margin-bottom: var(--space-lg);
+}
+.orders-page__skel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
 }
 </style>

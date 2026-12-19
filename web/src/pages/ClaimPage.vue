@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { api, ensureSession, errorText, session } from '../api';
+import { reportFirstScreenData } from '../load-report';
 import AdBanner from '../components/AdBanner.vue';
 import AppIcon from '../components/AppIcon.vue';
 import BrandHeader from '../components/BrandHeader.vue';
@@ -122,8 +123,10 @@ async function load() {
   try {
     order.value = await api<ClaimView>('GET', `/o/${code}`);
     error.value = '';
+    reportFirstScreenData({ cached: false });
   } catch (e) {
     error.value = errorText(e);
+    reportFirstScreenData({ cached: false });
   }
 }
 

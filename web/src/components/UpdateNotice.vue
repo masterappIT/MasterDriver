@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { api, session } from '../api';
+import { onDeferredBoot } from '../boot-tier';
 import { language, t } from '../i18n';
 import { mediaUrl } from '../native';
 import { popups } from '../popups';
@@ -29,19 +30,25 @@ const image = computed(() => {
   return chosen ? mediaUrl(chosen) : null;
 });
 
-// Asked once for each signed-in driver, on the first page of the app they open.
+// Asked once for each signed-in driver, on the first page of the app they open (deferred to T2).
 watch(
   () => [session.user?.id ?? null, Boolean(session.profile), Boolean(route.meta.app)] as const,
-  async ([userId, hasProfile, inApp]) => {
+  ([userId, hasProfile, inApp]) => {
     if (!userId || !hasProfile || !inApp || askedFor === userId) return;
     askedFor = userId;
     popups.updateNotice = 'pending';
-    try {
-      notice.value = (await api<{ notice: Notice | null }>('GET', '/me/update-notice')).notice;
-    } catch {
-      notice.value = null;
-    }
-    if (!image.value) popups.updateNotice = 'none';
+    onDeferredBoot(() => {
+      void api<{ notice: Notice | null }>('GET', '/me/update-notice')
+        .then((res) => {
+          if (session.user?.id !== userId) return;
+          notice.value = res.notice;
+          if (!image.value) popups.updateNotice = 'none';
+        })
+        .catch(() => {
+          notice.value = null;
+          if (popups.updateNotice === 'pending') popups.updateNotice = 'none';
+        });
+    });
   },
   { immediate: true },
 );

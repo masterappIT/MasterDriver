@@ -8,6 +8,7 @@ import {
   formatVehicleTermForLocale,
 } from '@masterdriver/shared/i18n-terms';
 import { api, errorText } from '../api';
+import { reportFirstScreenData } from '../load-report';
 import AppIcon from '../components/AppIcon.vue';
 import ContactLines from '../components/ContactLines.vue';
 import PhotoLightbox from '../components/PhotoLightbox.vue';
@@ -231,6 +232,7 @@ async function load() {
     trip.value = await api<PassengerView>('GET', `/c/${confirmCode}`);
     adoptPublicFallbackLanguage(trip.value.locale);
     error.value = '';
+    reportFirstScreenData({ cached: false });
     // The trip ended while the page was open: bring the passenger to the notice that says so.
     if (before && before !== 'COMPLETED' && trip.value.status === 'COMPLETED') {
       await nextTick();
@@ -240,6 +242,7 @@ async function load() {
   } catch (e) {
     // A failed refresh keeps what is on screen; only a first load that fails is an error.
     if (!trip.value) error.value = errorText(e);
+    reportFirstScreenData({ cached: false });
   }
 }
 

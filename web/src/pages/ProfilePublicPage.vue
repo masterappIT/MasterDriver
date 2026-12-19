@@ -12,6 +12,7 @@ import {
   formatVehicleTermForLocale,
 } from '@masterdriver/shared/i18n-terms';
 import { api, errorText } from '../api';
+import { reportFirstScreenData } from '../load-report';
 import AppIcon from '../components/AppIcon.vue';
 import BrandLogo from '../components/BrandLogo.vue';
 import BrandMark from '../components/BrandMark.vue';
@@ -319,8 +320,10 @@ onMounted(async () => {
   }
   try {
     page.value = await api<Page>('GET', `/public/profiles/${code}`);
+    reportFirstScreenData({ cached: false });
   } catch (e) {
     error.value = errorText(e);
+    reportFirstScreenData({ cached: false });
   }
   await nextTick();
   if (formEl.value && 'IntersectionObserver' in window) {

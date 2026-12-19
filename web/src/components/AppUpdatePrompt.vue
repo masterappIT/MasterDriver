@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watchEffect } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch, watchEffect } from 'vue';
 import { t } from '../i18n';
 import {
   APP_RESUME_EVENT,
@@ -9,6 +9,7 @@ import {
   isNativeApp,
   nativeGet,
   nativePlatform,
+  nativeRemove,
   nativeSet,
   openExternalUrl,
   publicUrl,
@@ -18,12 +19,14 @@ import { refreshSite, site } from '../site';
 import { toast } from '../toast';
 
 const DISMISSED_KEY = 'md.appUpdateDismissed';
+const REQUIRED_MIN_BUILD_KEY = 'md.appUpdateRequiredMinBuild';
 const platform = nativePlatform();
 const active = isNativeApp && (platform === 'android' || platform === 'ios');
 
 const installedVersion = ref(APP_VERSION);
 const installedBuild = ref<number | null>(null);
 const dismissedBuild = ref(0);
+const cachedRequiredMinBuild = ref(0);
 const ready = ref(false);
 const busy = ref(false);
 
@@ -31,7 +34,24 @@ const release = computed(() => (platform ? (site.settings?.appReleases?.[platfor
 const check = computed(() =>
   evaluateAppUpdate(platform, installedBuild.value, release.value, dismissedBuild.value, publicUrl('/download/masterdriver.apk')),
 );
-const isRequired = computed(() => check.value.status === 'required');
+const cachedRequired = computed(
+  () => !site.settings && cachedRequiredMinBuild.value > 0 && Boolean(installedBuild.value && installedBuild.value < cachedRequiredMinBuild.value),
+);
+const isRequired = computed(() => check.value.status === 'required' || cachedRequired.value);
+
+watch(
+  () => [site.settings !== null, check.value.status, release.value?.minVersionCode ?? 0] as const,
+  ([hasSettings, status, minBuild]) => {
+    if (!active || !hasSettings) return;
+    if (status === 'required' && minBuild > 0) {
+      cachedRequiredMinBuild.value = minBuild;
+      void nativeSet(REQUIRED_MIN_BUILD_KEY, String(minBuild));
+    } else {
+      cachedRequiredMinBuild.value = 0;
+      void nativeRemove(REQUIRED_MIN_BUILD_KEY);
+    }
+  },
+);
 
 const visible = computed(() => {
   if (!active || !ready.value) return false;
@@ -93,11 +113,17 @@ function onResume() {
 
 onMounted(async () => {
   if (!active) return;
-  const [info, saved] = await Promise.all([getNativeAppInfo(), nativeGet(DISMISSED_KEY)]);
+  const [info, saved, savedRequiredMin] = await Promise.all([
+    getNativeAppInfo(),
+    nativeGet(DISMISSED_KEY),
+    nativeGet(REQUIRED_MIN_BUILD_KEY),
+  ]);
   installedVersion.value = info.version;
   installedBuild.value = info.build;
   const parsed = saved ? Number.parseInt(saved, 10) : 0;
   dismissedBuild.value = Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+  const parsedMin = savedRequiredMin ? Number.parseInt(savedRequiredMin, 10) : 0;
+  cachedRequiredMinBuild.value = Number.isFinite(parsedMin) && parsedMin > 0 ? parsedMin : 0;
   ready.value = true;
   if (typeof window !== 'undefined') window.addEventListener(APP_RESUME_EVENT, onResume);
 });

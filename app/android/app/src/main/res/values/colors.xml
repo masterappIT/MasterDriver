@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="notification_color">#1F5FD6</color>
+    <color name="splash_background">#09193D</color>
 </resources>

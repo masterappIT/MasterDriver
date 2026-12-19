@@ -20,6 +20,7 @@ import { copyText, inWeChat, whatsappChat, whatsappLink } from '../device';
 import { imageForUpload } from '../image';
 import { fromLocalInput, loadLine, money, pickup, plateKind, shortTime, toLocalInput, type Money } from '../format';
 import { hkDateOfIso } from '../flights';
+import { reportFirstScreenData } from '../load-report';
 import { APP_RESUME_EVENT, hapticLight, isNativeApp, readOfflineOrderDetail, saveOfflineOrderDetail } from '../native';
 import PageBack from '../components/PageBack.vue';
 import AppIcon from '../components/AppIcon.vue';
@@ -574,15 +575,34 @@ async function savePassenger() {
   }
 }
 
+let detailNetworkSettled = false;
+
+async function hydrateDetailFromCache() {
+  if (!session.user) return false;
+  const cached = await readOfflineOrderDetail<Detail>(session.user.id, id.value);
+  if (!cached || detailNetworkSettled || order.value) return false;
+  order.value = cached.order;
+  if (passengerLangForId !== id.value) {
+    passengerLangForId = id.value;
+    passengerLang.value = cached.order?.share?.passengerLocale ?? language.value;
+  }
+  const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+  if (offline) offlineAt.value = cached.updatedAt;
+  reportFirstScreenData({ cached: true, offlineFallback: offline });
+  return true;
+}
+
 async function load() {
   try {
     order.value = await api<Detail>('GET', `/orders/${id.value}`);
+    detailNetworkSettled = true;
     if (passengerLangForId !== id.value) {
       passengerLangForId = id.value;
       passengerLang.value = order.value?.share?.passengerLocale ?? language.value;
     }
     error.value = '';
     offlineAt.value = null;
+    reportFirstScreenData({ cached: false });
     if (session.user && order.value) void saveOfflineOrderDetail(session.user.id, order.value);
     // When the page is opened or comes back, not on every refresh.
     if (promptOnLoad) {
@@ -590,16 +610,19 @@ async function load() {
       checkProgressPrompt();
     }
   } catch (e) {
+    detailNetworkSettled = true;
     if (session.user && e instanceof ApiError && e.code === 'NETWORK_UNSTABLE') {
       const cached = await readOfflineOrderDetail<Detail>(session.user.id, id.value);
       if (cached) {
         order.value = cached.order;
         offlineAt.value = cached.updatedAt;
         error.value = '';
+        reportFirstScreenData({ cached: true, offlineFallback: true });
         return;
       }
     }
-    error.value = errorText(e);
+    if (!order.value) error.value = errorText(e);
+    reportFirstScreenData({ cached: false, offlineFallback: offlineAt.value !== null });
   }
 }
 
@@ -891,6 +914,7 @@ function onVisible() {
 }
 
 onMounted(() => {
+  void hydrateDetailFromCache();
   void load();
   timer = setInterval(refresh, REFRESH_MS);
   document.addEventListener('visibilitychange', onVisible);

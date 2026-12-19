@@ -1,5 +1,5 @@
 import { createRequire } from 'node:module';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -162,27 +162,34 @@ function embeddedFramelessMark(idPrefix, x, y, height, onDark = false) {
     </g>`;
 }
 
-/** 2732x2732 Splash screen SVG (frameless mark on harbour-blue gradient, NO outer box) */
-function splashSvg(dark = false) {
-  const c1 = dark ? '#112E6E' : '#2C72EA';
-  const c2 = dark ? '#1647A6' : '#1F5FD6';
-  const c3 = dark ? '#0B7D7A' : '#0E9F9A';
+/** Anchor mark SVG for iOS LaunchScreen & Android fallback splash: exact white cloud + gold jewel, no ribbon. */
+function splashAnchorMarkSvg() {
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="728" height="616" viewBox="0 0 728 616" fill="none">
+    <g transform="translate(-160 -212)">
+      <g transform="translate(212 224) scale(12)">
+        <path d="${CLOUD_BODY}" fill="#FFFFFF" />
+        <path d="${HEX_JEWEL}" fill="#FFE066" />
+      </g>
+    </g>
+  </svg>`;
+}
+
+/** 2732x2732 Splash screen SVG (solid deep harbour night-blue #09193D + centered anchor mark for legacy fallback) */
+function splashSvg() {
   const markH = 260;
   const markW = Math.round((markH * 728) / 616);
+  const x = Math.round(1366 - markW / 2);
+  const y = Math.round(1366 - markH / 2);
   return `<svg xmlns="http://www.w3.org/2000/svg" width="2732" height="2732" viewBox="0 0 2732 2732" fill="none">
-    <defs>
-      <linearGradient id="spBg" x1="0" y1="0" x2="2732" y2="2732" gradientUnits="userSpaceOnUse">
-        <stop offset="0%" stop-color="${c1}" />
-        <stop offset="54%" stop-color="${c2}" />
-        <stop offset="100%" stop-color="${c3}" />
-      </linearGradient>
-    </defs>
-    <rect width="2732" height="2732" fill="url(#spBg)" />
-    <circle cx="1366" cy="1300" r="820" stroke="#FFFFFF" stroke-opacity="0.06" stroke-width="3" />
-    <circle cx="1366" cy="1300" r="540" stroke="#FFFFFF" stroke-opacity="0.08" stroke-width="3" />
-    ${embeddedFramelessMark('sp', Math.round(1366 - markW / 2), 1046, markH, true)}
-    <text x="1366" y="1428" text-anchor="middle" font-family="${FONT}" font-size="88" font-weight="800" fill="#FFFFFF" letter-spacing="2">MasterDriver</text>
-    <text x="1366" y="1502" text-anchor="middle" font-family="${FONT}" font-size="42" font-weight="700" fill="#FFFFFF" fill-opacity="0.88" letter-spacing="8">司機幫</text>
+    <rect width="2732" height="2732" fill="#09193D" />
+    <g transform="translate(${x} ${y}) scale(${markH / 616})">
+      <g transform="translate(-160 -212)">
+        <g transform="translate(212 224) scale(12)">
+          <path d="${CLOUD_BODY}" fill="#FFFFFF" />
+          <path d="${HEX_JEWEL}" fill="#FFE066" />
+        </g>
+      </g>
+    </g>
   </svg>`;
 }
 
@@ -331,9 +338,9 @@ async function main() {
     .png()
     .toFile(iconFg);
 
-  // Splash light & dark (frameless mark, no outer box)
-  await sharp(Buffer.from(splashSvg(false))).flatten({ background: '#1f5fd6' }).removeAlpha().png().toFile(splashLight);
-  await sharp(Buffer.from(splashSvg(true))).flatten({ background: '#1647a6' }).removeAlpha().png().toFile(splashDark);
+  // Splash anchor (solid #09193D + centered cloud mark, matching AppLaunchSplash.vue frame 0)
+  await sharp(Buffer.from(splashSvg())).flatten({ background: '#09193d' }).removeAlpha().png().toFile(splashLight);
+  await sharp(Buffer.from(splashSvg())).flatten({ background: '#09193d' }).removeAlpha().png().toFile(splashDark);
 
   // MasterBox 512x512 customer support avatars
   await writeResized(iconOnly, masterboxSquare, 512, 512, { opaque: '#f0f5fd' });
@@ -356,11 +363,33 @@ async function main() {
     opaque: '#f0f5fd',
   });
 
-  // 2) iOS Splash imageset (3x: 2732, 2x: 1822, 1x: 911)
+  // 2) iOS Splash imageset (legacy fallback) + SplashMark imageset (transparent anchor mark for LaunchScreen.storyboard)
   const iosSplash = resolve(iosAssets, 'Splash.imageset');
-  await writeResized(splashLight, resolve(iosSplash, 'splash-2732x2732.png'), 2732, 2732, { opaque: '#1f5fd6' });
-  await writeResized(splashLight, resolve(iosSplash, 'splash-2732x2732-1.png'), 1822, 1822, { opaque: '#1f5fd6' });
-  await writeResized(splashLight, resolve(iosSplash, 'splash-2732x2732-2.png'), 911, 911, { opaque: '#1f5fd6' });
+  await writeResized(splashLight, resolve(iosSplash, 'splash-2732x2732.png'), 2732, 2732, { opaque: '#09193d' });
+  await writeResized(splashLight, resolve(iosSplash, 'splash-2732x2732-1.png'), 1822, 1822, { opaque: '#09193d' });
+  await writeResized(splashLight, resolve(iosSplash, 'splash-2732x2732-2.png'), 911, 911, { opaque: '#09193d' });
+
+  const iosSplashMark = resolve(iosAssets, 'SplashMark.imageset');
+  mkdirSync(iosSplashMark, { recursive: true });
+  const markSvgBuf = Buffer.from(splashAnchorMarkSvg());
+  await sharp(markSvgBuf).resize(108, 91, { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } }).png().toFile(resolve(iosSplashMark, 'splash-mark@1x.png'));
+  await sharp(markSvgBuf).resize(216, 183, { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } }).png().toFile(resolve(iosSplashMark, 'splash-mark@2x.png'));
+  await sharp(markSvgBuf).resize(324, 274, { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } }).png().toFile(resolve(iosSplashMark, 'splash-mark@3x.png'));
+  writeFileSync(
+    resolve(iosSplashMark, 'Contents.json'),
+    JSON.stringify(
+      {
+        images: [
+          { idiom: 'universal', filename: 'splash-mark@1x.png', scale: '1x' },
+          { idiom: 'universal', filename: 'splash-mark@2x.png', scale: '2x' },
+          { idiom: 'universal', filename: 'splash-mark@3x.png', scale: '3x' },
+        ],
+        info: { version: 1, author: 'xcode' },
+      },
+      null,
+      2,
+    ) + '\n',
+  );
 
   // 3) Android mipmap launcher icons & adaptive foregrounds
   const androidRes = resolve(appRoot, 'android/app/src/main/res');
@@ -394,7 +423,7 @@ async function main() {
     ['drawable-land-xxxhdpi', 1920, 1280],
   ];
   for (const [folder, w, h] of splashes) {
-    await writeResized(splashLight, resolve(androidRes, folder, 'splash.png'), w, h, { opaque: '#1f5fd6' });
+    await writeResized(splashLight, resolve(androidRes, folder, 'splash.png'), w, h, { opaque: '#09193d' });
   }
   console.log('Generated all Option D native App icons, frameless splash screens, frameless favicons, share cards, and MasterBox avatars.');
 }

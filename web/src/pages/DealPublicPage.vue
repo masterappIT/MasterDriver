@@ -3,6 +3,7 @@ import { computed, onMounted, reactive, ref, watchEffect } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { formatPassengerPhone, isValidPassengerPhone, passengerPhoneErrorText } from '@masterdriver/shared/phone';
 import { api, errorText } from '../api';
+import { reportFirstScreenData } from '../load-report';
 import { DEAL_STATE, dealLimits, dealTime, type PublicDeal } from '../deal';
 import CarpoolCarCard from '../components/CarpoolCar.vue';
 import PageBack from '../components/PageBack.vue';
@@ -98,8 +99,10 @@ async function load() {
   try {
     deal.value = await api<PublicDeal>('GET', `/public/deals/${code}`);
     if (deal.value.pickupUntil && !form.pickupAt) form.pickupAt = earliest.value;
+    reportFirstScreenData({ cached: false });
   } catch (e) {
     error.value = errorText(e);
+    reportFirstScreenData({ cached: false });
   }
 }
 

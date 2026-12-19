@@ -8,14 +8,20 @@ import { api, session } from './api';
  */
 export const unread = reactive({ bookings: 0, deals: 0, support: 0, carpools: 0 });
 
+const UNREAD_THROTTLE_MS = 5_000;
 let pending: Promise<void> | null = null;
+let lastRefreshedAt = 0;
 
-/** Refreshes the numbers kept here; calls made while one is in flight share it. */
-export function refreshUnread(): Promise<void> {
+/** Refreshes the numbers kept here; calls made while one is in flight share it, with a 5s throttle. */
+export function refreshUnread(force = false): Promise<void> {
   if (!session.user) {
     unread.bookings = 0;
     unread.deals = 0;
     unread.carpools = 0;
+    lastRefreshedAt = 0;
+    return Promise.resolve();
+  }
+  if (!force && lastRefreshedAt > 0 && Date.now() - lastRefreshedAt < UNREAD_THROTTLE_MS) {
     return Promise.resolve();
   }
   pending ??= Promise.all([
@@ -30,6 +36,7 @@ export function refreshUnread(): Promise<void> {
       .then((result) => (unread.carpools = result.count))
       .catch(() => undefined),
   ]).then(() => {
+    lastRefreshedAt = Date.now();
     pending = null;
   });
   return pending;

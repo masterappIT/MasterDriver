@@ -42,6 +42,7 @@ const envFile = resolve(root, '.env');
 if (existsSync(envFile)) process.loadEnvFile(envFile);
 
 const TABLES = [
+  'ObservabilityLoadStat',
   'ObservabilityRequestStat',
   'ObservabilityInstance',
   'Notification',
