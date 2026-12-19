@@ -5,14 +5,25 @@ import { apiError } from '../common/errors';
 import { decodeQrImage } from '../groups/qr-image';
 import { PrismaService } from '../prisma.service';
 
+const METADATA_SELECT = {
+  id: true,
+  kind: true,
+  label: true,
+  account: true,
+  qrMime: true,
+  updatedAt: true,
+} as const;
+
+type PaymentMethodMetadata = Pick<PaymentMethod, keyof typeof METADATA_SELECT>;
+
 /** The dispatcher's own view, with a link to their QR image. */
-function ownView(method: PaymentMethod) {
+function ownView(method: PaymentMethodMetadata) {
   return {
     id: method.id,
     kind: method.kind,
     label: method.label,
     account: method.account,
-    qrUrl: method.qrImage ? `/api/me/payment-methods/${method.id}/qr?v=${method.updatedAt.getTime()}` : null,
+    qrUrl: method.qrMime ? `/api/me/payment-methods/${method.id}/qr?v=${method.updatedAt.getTime()}` : null,
   };
 }
 
@@ -37,7 +48,11 @@ export class PaymentMethodsService {
   }
 
   async list(ownerId: string) {
-    const methods = await this.prisma.paymentMethod.findMany({ where: { ownerId }, orderBy: { createdAt: 'asc' } });
+    const methods = await this.prisma.paymentMethod.findMany({
+      where: { ownerId },
+      select: METADATA_SELECT,
+      orderBy: { createdAt: 'asc' },
+    });
     return methods.map(ownView);
   }
 
@@ -53,11 +68,14 @@ export class PaymentMethodsService {
   }
 
   async update(ownerId: string, id: string, input: PaymentMethodUpdate) {
-    const method = await this.prisma.paymentMethod.findFirst({ where: { id, ownerId } });
+    const method = await this.prisma.paymentMethod.findFirst({
+      where: { id, ownerId },
+      select: { id: true, account: true, qrMime: true },
+    });
     if (!method) throw this.notFound();
     const image = input.qrImage ? this.qr(input.qrImage) : null;
     const account = input.account === undefined ? method.account : input.account || null;
-    const keepsQr = input.qrImage === undefined ? Boolean(method.qrImage) : Boolean(image);
+    const keepsQr = input.qrImage === undefined ? Boolean(method.qrMime) : Boolean(image);
     if (!account && !keepsQr) throw apiError(HttpStatus.BAD_REQUEST, 'PAYMENT_METHOD_EMPTY', 'Keep account details or a QR image');
     await this.prisma.paymentMethod.update({
       where: { id },
@@ -87,13 +105,17 @@ export class PaymentMethodsService {
    * for a 拼車 party through their own link (`link` 's').
    */
   async forPassenger(ownerId: string, confirmCode: string, link: 'c' | 's' = 'c') {
-    const methods = await this.prisma.paymentMethod.findMany({ where: { ownerId }, orderBy: { createdAt: 'asc' } });
+    const methods = await this.prisma.paymentMethod.findMany({
+      where: { ownerId },
+      select: METADATA_SELECT,
+      orderBy: { createdAt: 'asc' },
+    });
     return methods.map((method) => ({
       id: method.id,
       kind: method.kind,
       label: method.label,
       account: method.account,
-      qrUrl: method.qrImage ? `/api/${link}/${confirmCode}/payment-methods/${method.id}/qr?v=${method.updatedAt.getTime()}` : null,
+      qrUrl: method.qrMime ? `/api/${link}/${confirmCode}/payment-methods/${method.id}/qr?v=${method.updatedAt.getTime()}` : null,
     }));
   }
 

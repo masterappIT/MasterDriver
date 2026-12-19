@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
 import { after, before, beforeEach, test } from 'node:test';
+import type { Request, Response } from 'express';
+import { MAX_STREAMS_PER_USER } from './notification-streams';
 import { createDriver, sampleOrder, seedPlans, setupDatabase, type TestContext } from '../test/database';
 
 let ctx: TestContext;
@@ -166,4 +169,35 @@ test('a group turned off records nothing; lines are read one by one or all at on
   assert.deepEqual(await ctx.notifications.markRead(driver, { id: items[1].id }), { unread: 0 }, 'not their line');
   assert.equal((await ctx.notifications.list(dispatcher)).unread, 2);
   assert.deepEqual(await ctx.notifications.markRead(dispatcher, { all: true }), { unread: 0 });
+});
+
+test('NotificationStreams evicts the oldest stream when a user opens more than MAX_STREAMS_PER_USER connections', async () => {
+  const userId = await createDriver(ctx, '多視窗師傅');
+  const fakeReq = { headers: { 'user-agent': 'Mozilla/5.0' }, ip: '10.0.0.1' } as unknown as Request;
+  const makeRes = () => {
+    const emitter = new EventEmitter();
+    let ended = false;
+    return Object.assign(emitter, {
+      status: () => undefined,
+      setHeader: () => undefined,
+      flushHeaders: () => undefined,
+      write: () => true,
+      end: () => {
+        ended = true;
+        emitter.emit('close');
+      },
+      isEnded: () => ended,
+    }) as unknown as Response & { isEnded: () => boolean };
+  };
+
+  const opened = Array.from({ length: MAX_STREAMS_PER_USER + 2 }, () => {
+    const res = makeRes();
+    ctx.streams.open(userId, fakeReq, res);
+    return res;
+  });
+
+  assert.equal(opened[0].isEnded(), true, '1st stream evicted');
+  assert.equal(opened[1].isEnded(), true, '2nd stream evicted');
+  for (const res of opened.slice(2)) assert.equal(res.isEnded(), false, 'newest MAX_STREAMS_PER_USER streams stay open');
+  for (const res of opened.slice(2)) res.end();
 });

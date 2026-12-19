@@ -283,6 +283,13 @@ test('search engines: nothing is indexed until the admin allows it, and a 名片
   await ctx.profilePages.staffBlock(owner, '投訴');
   assert.equal((await pages.page(`/p/${page.code}`)).indexable, false);
   assert.ok(!(await pages.sitemap())!.includes('/p/'));
+
+  // Malformed or authority-spoofing paths fall back cleanly to the canonical home URL.
+  for (const spoof of ['@evil.com', '//evil.com', '/foo@evil.com']) {
+    const rendered = await pages.page(spoof);
+    assert.doesNotMatch(rendered.html, /evil\.com/);
+    assert.match(rendered.html, /<meta property="og:url" content="https:\/\/md\.example\/" \/>/);
+  }
 });
 
 test('a 使用教學 link names its guide over the generic picture; an unknown guide gets the generic preview', async () => {

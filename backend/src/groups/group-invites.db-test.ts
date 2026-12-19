@@ -49,7 +49,14 @@ test('the claim page offers the groups the dispatcher chose to show', async () =
   const driver = await createDriver(ctx);
   const [shown] = await ctx.groupInvites.create(owner, { platform: 'WHATSAPP', name: '公開群', inviteUrl: 'https://chat.whatsapp.com/AbCdEf1234567', showOnClaimPage: true });
   const hidden = await ctx.groupInvites.create(owner, { platform: 'WECHAT_CONTACT', name: '私人', qrImage: png, showOnClaimPage: true });
-  await ctx.groupInvites.update(owner, hidden[1].id, { showOnClaimPage: false });
+  const updatedList = await ctx.groupInvites.update(owner, hidden[1].id, { showOnClaimPage: false });
+  const hiddenView = updatedList.find((g) => g.id === hidden[1].id)!;
+  const ownToken = new URL(`https://md.test${hiddenView.qrUrl}`).searchParams.get('own') ?? undefined;
+  assert.equal(await ctx.groupInvites.qrImage(hidden[1].id), null, 'hidden group QR is not served publicly without owner token');
+  assert.equal(await ctx.groupInvites.qrImage(hidden[1].id, new Date(), 'forged-token'), null);
+  const ownerQr = await ctx.groupInvites.qrImage(hidden[1].id, new Date(), ownToken);
+  assert.equal(ownerQr?.mime, 'image/png', 'owner preview works via signed token');
+  assert.equal(ownerQr?.isPublic, false);
   const order = await ctx.orders.create(owner, sampleOrder);
 
   const view = await ctx.orders.getByCode(order.code);

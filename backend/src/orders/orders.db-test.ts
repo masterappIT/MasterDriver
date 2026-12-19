@@ -330,6 +330,17 @@ test('cancelling from either leg cancels the whole order and returns the fee onc
   assert.equal(cancels.filter((one) => one.status === 'fulfilled').length, 1);
   assert.equal(await balanceOf(dispatcher), 2000, 'refunded exactly once');
   assert.equal(await ctx.prisma.creditEntry.count({ where: { userId: dispatcher, type: 'REFUND' } }), 2);
+
+  // If leg 1 is already COMPLETED, cancelling the remaining leg cancels leg 2 without refunding the whole journey fee.
+  const partial = await ctx.orders.create(dispatcher, transferOrder);
+  assert.equal(await balanceOf(dispatcher), 1500);
+  const partialLegs = await ctx.prisma.order.findMany({ where: { journeyId: partial.id }, orderBy: { legIndex: 'asc' } });
+  await ctx.orders.claim(partialLegs[0].code, driver);
+  await ctx.orders.complete(driver, partialLegs[0].id);
+  await ctx.orders.cancel(dispatcher, partialLegs[1].id);
+  const afterPartial = await ctx.prisma.order.findMany({ where: { journeyId: partial.id }, orderBy: { legIndex: 'asc' } });
+  assert.deepEqual(afterPartial.map((leg) => leg.status), ['COMPLETED', 'CANCELLED']);
+  assert.equal(await balanceOf(dispatcher), 1500, 'no fee refund once a leg has completed');
 });
 
 test('取消接單: the driver gives the order back, it is open again, and the dispatcher is told', async () => {

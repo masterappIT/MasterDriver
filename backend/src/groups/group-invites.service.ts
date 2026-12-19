@@ -1,7 +1,9 @@
-import { HttpStatus, Inject, Injectable } from '@nestjs/common';
+import { createHmac, timingSafeEqual } from 'node:crypto';
+import { HttpStatus, Inject, Injectable, Optional } from '@nestjs/common';
 import type { GroupInviteCreate, GroupInviteUpdate } from '@masterdriver/shared';
 import type { GroupInvite } from '../../generated/prisma';
 import { apiError } from '../common/errors';
+import { APP_CONFIG, type AppConfig } from '../config';
 import { PrismaService } from '../prisma.service';
 import { decodeQrImage } from './qr-image';
 
@@ -9,25 +11,56 @@ const MAX_INVITES = 5;
 /** WeChat group QR codes stop working seven days after they are generated. */
 export const WECHAT_GROUP_QR_DAYS = 7;
 
-const iso = (date: Date | null) => date?.toISOString() ?? null;
+const METADATA_SELECT = {
+  id: true,
+  ownerId: true,
+  platform: true,
+  name: true,
+  inviteUrl: true,
+  qrMime: true,
+  expiresAt: true,
+  showOnClaimPage: true,
+  createdAt: true,
+  updatedAt: true,
+} as const;
 
-function view(invite: GroupInvite, now: Date) {
-  return {
-    id: invite.id,
-    platform: invite.platform,
-    name: invite.name,
-    inviteUrl: invite.inviteUrl,
-    qrUrl: invite.qrImage ? `/api/public/group-invites/${invite.id}/qr?v=${invite.updatedAt.getTime()}` : null,
-    expiresAt: iso(invite.expiresAt),
-    expired: Boolean(invite.expiresAt && invite.expiresAt <= now),
-    showOnClaimPage: invite.showOnClaimPage,
-  };
-}
+type GroupInviteMetadata = Omit<GroupInvite, 'qrImage'>;
+
+const iso = (date: Date | null) => date?.toISOString() ?? null;
 
 /** Dispatchers' own WeChat / WhatsApp groups, offered to drivers on their claim pages. */
 @Injectable()
 export class GroupInvitesService {
-  constructor(@Inject(PrismaService) private readonly prisma: PrismaService) {}
+  constructor(
+    @Inject(PrismaService) private readonly prisma: PrismaService,
+    @Optional() @Inject(APP_CONFIG) private readonly config?: AppConfig,
+  ) {}
+
+  private ownToken(id: string, ownerId: string): string {
+    const secret = `group-qr:${this.config?.otpPepper ?? 'local-group-qr-secret'}`;
+    return createHmac('sha256', secret).update(`${id}:${ownerId}`).digest('base64url').slice(0, 24);
+  }
+
+  private matchesOwnToken(id: string, ownerId: string, provided: string): boolean {
+    const expected = Buffer.from(this.ownToken(id, ownerId));
+    const actual = Buffer.from(provided);
+    return expected.length === actual.length && timingSafeEqual(expected, actual);
+  }
+
+  private view(invite: GroupInviteMetadata, now: Date, includeOwnToken: boolean) {
+    const baseQrUrl = invite.qrMime ? `/api/public/group-invites/${invite.id}/qr?v=${invite.updatedAt.getTime()}` : null;
+    const qrUrl = baseQrUrl && includeOwnToken ? `${baseQrUrl}&own=${this.ownToken(invite.id, invite.ownerId)}` : baseQrUrl;
+    return {
+      id: invite.id,
+      platform: invite.platform,
+      name: invite.name,
+      inviteUrl: invite.inviteUrl,
+      qrUrl,
+      expiresAt: iso(invite.expiresAt),
+      expired: Boolean(invite.expiresAt && invite.expiresAt <= now),
+      showOnClaimPage: invite.showOnClaimPage,
+    };
+  }
 
   private qr(dataUrl: string | undefined) {
     if (dataUrl === undefined) return undefined;
@@ -41,8 +74,12 @@ export class GroupInvitesService {
   }
 
   async list(ownerId: string, now = new Date()) {
-    const invites = await this.prisma.groupInvite.findMany({ where: { ownerId }, orderBy: { createdAt: 'asc' } });
-    return invites.map((invite) => view(invite, now));
+    const invites = await this.prisma.groupInvite.findMany({
+      where: { ownerId },
+      select: METADATA_SELECT,
+      orderBy: { createdAt: 'asc' },
+    });
+    return invites.map((invite) => this.view(invite, now, true));
   }
 
   async create(ownerId: string, input: GroupInviteCreate, now = new Date()) {
@@ -66,7 +103,10 @@ export class GroupInvitesService {
   }
 
   async update(ownerId: string, id: string, input: GroupInviteUpdate, now = new Date()) {
-    const invite = await this.prisma.groupInvite.findFirst({ where: { id, ownerId } });
+    const invite = await this.prisma.groupInvite.findFirst({
+      where: { id, ownerId },
+      select: { id: true, platform: true },
+    });
     if (!invite) throw apiError(HttpStatus.NOT_FOUND, 'GROUP_INVITE_NOT_FOUND', 'Group not found');
     const image = invite.platform === 'WHATSAPP' ? undefined : this.qr(input.qrImage);
     await this.prisma.groupInvite.update({
@@ -88,11 +128,16 @@ export class GroupInvitesService {
     return this.list(ownerId);
   }
 
-  /** The image behind a QR link; nothing once a WeChat group QR has expired. */
-  async qrImage(id: string, now = new Date()) {
-    const invite = await this.prisma.groupInvite.findUnique({ where: { id }, select: { qrImage: true, qrMime: true, expiresAt: true } });
+  /** The image behind a QR link; hidden groups require the owner's signed preview token, and expired QRs return null. */
+  async qrImage(id: string, now = new Date(), own?: string) {
+    const invite = await this.prisma.groupInvite.findUnique({
+      where: { id },
+      select: { id: true, ownerId: true, qrImage: true, qrMime: true, expiresAt: true, showOnClaimPage: true },
+    });
     if (!invite?.qrImage || !invite.qrMime || (invite.expiresAt && invite.expiresAt <= now)) return null;
-    return { mime: invite.qrMime, bytes: Buffer.from(invite.qrImage) };
+    const isOwner = Boolean(own && this.matchesOwnToken(invite.id, invite.ownerId, own));
+    if (!invite.showOnClaimPage && !isOwner) return null;
+    return { mime: invite.qrMime, bytes: Buffer.from(invite.qrImage), isPublic: invite.showOnClaimPage && !isOwner };
   }
 
   /** For staff looking into a complaint: the QR image of one of the user's groups, expired or not. */
@@ -106,10 +151,11 @@ export class GroupInvitesService {
   async forClaimPage(ownerId: string, now = new Date()) {
     const invites = await this.prisma.groupInvite.findMany({
       where: { ownerId, showOnClaimPage: true, OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] },
+      select: METADATA_SELECT,
       orderBy: { createdAt: 'asc' },
     });
     return invites.map((invite) => {
-      const { id, platform, name, inviteUrl, qrUrl } = view(invite, now);
+      const { id, platform, name, inviteUrl, qrUrl } = this.view(invite, now, false);
       return { id, platform, name, inviteUrl, qrUrl };
     });
   }

@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, HttpStatus, Inject, Param, Patch, Post, Res, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpStatus, Inject, Param, Patch, Post, Query, Res, UseGuards } from '@nestjs/common';
 import { groupInviteCreateSchema, groupInviteUpdateSchema, type GroupInviteCreate, type GroupInviteUpdate } from '@masterdriver/shared';
 import type { Response } from 'express';
 import { AuthGuard, CurrentUser } from '../auth/auth.guard';
@@ -38,14 +38,14 @@ export class PublicGroupInvitesController {
   constructor(@Inject(GroupInvitesService) private readonly invites: GroupInvitesService) {}
 
   @Get(':id/qr')
-  async qr(@Param('id') id: string, @Res() response: Response) {
-    const image = await this.invites.qrImage(id);
+  async qr(@Param('id') id: string, @Query('own') own: string | undefined, @Res() response: Response) {
+    const image = await this.invites.qrImage(id, new Date(), typeof own === 'string' ? own : undefined);
     if (!image) throw apiError(HttpStatus.NOT_FOUND, 'GROUP_INVITE_NOT_FOUND', 'QR not available');
     response
       .set({
         'content-type': image.mime,
-        // Short cache: a WeChat group QR expires, and the owner can replace it.
-        'cache-control': 'public, max-age=300',
+        // Short public cache for claim-page QRs; owner preview tokens and hidden groups stay private.
+        'cache-control': image.isPublic ? 'public, max-age=300' : 'private, no-store',
         'x-content-type-options': 'nosniff',
       })
       .send(image.bytes);

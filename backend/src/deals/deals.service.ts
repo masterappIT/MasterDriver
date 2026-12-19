@@ -228,10 +228,99 @@ export class DealsService {
     }));
   }
 
-  /** Platform staff view of all deals, with search and derived-state filtering. */
+  /** Platform staff view of all deals, with database-level search, derived-state filtering, and pagination. */
   async staffListAll(query: { page: number; pageSize: number; q?: string; state?: DealState }, now = new Date()) {
     const q = query.q?.trim();
-    const where: Prisma.DealWhereInput = q
+    const skip = (query.page - 1) * query.pageSize;
+    const staffInclude = {
+      driver: { select: { id: true, countryCode: true, phone: true, profile: { select: { name: true } } } },
+      bookings: { select: { status: true } },
+    } satisfies Prisma.DealInclude;
+
+    const mapRow = (row: Prisma.DealGetPayload<{ include: typeof staffInclude }>) => ({
+      id: row.id,
+      url: this.url(row.code),
+      state: dealState(row, row.bookings.filter(isActive).length, now),
+      pickupAt: row.pickupAt.toISOString(),
+      pickupUntil: row.pickupUntil?.toISOString() ?? null,
+      origin: row.origin,
+      destination: row.destination,
+      price: money(row.priceMinor, row.currency),
+      originalPrice: money(row.originalPriceMinor, row.currency),
+      bookings: row.bookings.length,
+      ordered: row.bookings.filter((booking) => booking.status === 'ORDERED').length,
+      maxBookings: row.maxBookings,
+      staffReason: row.staffReason,
+      deletedAt: row.deletedAt?.toISOString() ?? null,
+      createdAt: row.createdAt.toISOString(),
+      driver: {
+        id: row.driver.id,
+        name: row.driver.profile?.name ?? null,
+        phone: `${row.driver.countryCode} ${row.driver.phone}`,
+      },
+    });
+
+    // OPEN vs FULL depends on comparing active bookings count against each deal's own maxBookings column.
+    if (query.state === 'OPEN' || query.state === 'FULL') {
+      const pattern = q ? `%${q.replace(/[\\%_]/g, '\\$&')}%` : null;
+      const searchSql = pattern
+        ? Prisma.sql`AND (
+            d."origin" ILIKE ${pattern} ESCAPE '\\'
+            OR d."destination" ILIKE ${pattern} ESCAPE '\\'
+            OR d."code" ILIKE ${pattern} ESCAPE '\\'
+            OR u."phone" LIKE ${pattern} ESCAPE '\\'
+            OR dp."name" ILIKE ${pattern} ESCAPE '\\'
+          )`
+        : Prisma.empty;
+      const activeCountSql = Prisma.sql`(
+        SELECT COUNT(*)::int FROM "BookingRequest" b
+        WHERE b."dealId" = d."id" AND b."status" IN ('PENDING', 'QUOTED', 'ACCEPTED', 'ORDERED')
+      )`;
+      const stateSql =
+        query.state === 'FULL'
+          ? Prisma.sql`AND d."maxBookings" IS NOT NULL AND ${activeCountSql} >= d."maxBookings"`
+          : Prisma.sql`AND (d."maxBookings" IS NULL OR ${activeCountSql} < d."maxBookings")`;
+
+      const [countRows, idRows] = await Promise.all([
+        this.prisma.$queryRaw<{ total: number }[]>(Prisma.sql`
+          SELECT COUNT(*)::int AS "total"
+          FROM "Deal" d
+          JOIN "User" u ON u."id" = d."driverId"
+          LEFT JOIN "DriverProfile" dp ON dp."userId" = u."id"
+          WHERE d."status" = 'OPEN'
+            AND COALESCE(d."pickupUntil", d."pickupAt") > ${now}
+            ${stateSql}
+            ${searchSql}
+        `),
+        this.prisma.$queryRaw<{ id: string }[]>(Prisma.sql`
+          SELECT d."id"
+          FROM "Deal" d
+          JOIN "User" u ON u."id" = d."driverId"
+          LEFT JOIN "DriverProfile" dp ON dp."userId" = u."id"
+          WHERE d."status" = 'OPEN'
+            AND COALESCE(d."pickupUntil", d."pickupAt") > ${now}
+            ${stateSql}
+            ${searchSql}
+          ORDER BY d."createdAt" DESC, d."id" DESC
+          LIMIT ${query.pageSize} OFFSET ${skip}
+        `),
+      ]);
+
+      const total = countRows[0]?.total ?? 0;
+      const ids = idRows.map((r) => r.id);
+      const rows = ids.length
+        ? await this.prisma.deal.findMany({ where: { id: { in: ids } }, include: staffInclude })
+        : [];
+      const byId = new Map(rows.map((r) => [r.id, r]));
+      return {
+        total,
+        page: query.page,
+        pageSize: query.pageSize,
+        items: ids.map((id) => byId.get(id)).filter((r): r is NonNullable<typeof r> => Boolean(r)).map(mapRow),
+      };
+    }
+
+    const searchWhere: Prisma.DealWhereInput = q
       ? {
           OR: [
             { origin: { contains: q, mode: 'insensitive' } },
@@ -242,44 +331,38 @@ export class DealsService {
           ],
         }
       : {};
-    const rows = await this.prisma.deal.findMany({
-      where,
-      orderBy: { createdAt: 'desc' },
-      include: {
-        driver: { select: { id: true, countryCode: true, phone: true, profile: { select: { name: true } } } },
-        bookings: { select: { status: true } },
-      },
-    });
-    const mapped = rows
-      .map((row) => ({
-        id: row.id,
-        url: this.url(row.code),
-        state: dealState(row, row.bookings.filter(isActive).length, now),
-        pickupAt: row.pickupAt.toISOString(),
-        pickupUntil: row.pickupUntil?.toISOString() ?? null,
-        origin: row.origin,
-        destination: row.destination,
-        price: money(row.priceMinor, row.currency),
-        originalPrice: money(row.originalPriceMinor, row.currency),
-        bookings: row.bookings.length,
-        ordered: row.bookings.filter((booking) => booking.status === 'ORDERED').length,
-        maxBookings: row.maxBookings,
-        staffReason: row.staffReason,
-        deletedAt: row.deletedAt?.toISOString() ?? null,
-        createdAt: row.createdAt.toISOString(),
-        driver: {
-          id: row.driver.id,
-          name: row.driver.profile?.name ?? null,
-          phone: `${row.driver.countryCode} ${row.driver.phone}`,
-        },
-      }))
-      .filter((item) => !query.state || item.state === query.state);
-    const start = (query.page - 1) * query.pageSize;
+
+    const stateWhere: Prisma.DealWhereInput =
+      query.state === 'CLOSED'
+        ? { status: 'CLOSED' }
+        : query.state === 'CANCELLED'
+          ? { status: 'CANCELLED' }
+          : query.state === 'EXPIRED'
+            ? {
+                status: 'OPEN',
+                OR: [
+                  { pickupUntil: { not: null, lte: now } },
+                  { pickupUntil: null, pickupAt: { lte: now } },
+                ],
+              }
+            : {};
+
+    const where: Prisma.DealWhereInput = { AND: [searchWhere, stateWhere] };
+    const [total, rows] = await Promise.all([
+      this.prisma.deal.count({ where }),
+      this.prisma.deal.findMany({
+        where,
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        skip,
+        take: query.pageSize,
+        include: staffInclude,
+      }),
+    ]);
     return {
-      total: mapped.length,
+      total,
       page: query.page,
       pageSize: query.pageSize,
-      items: mapped.slice(start, start + query.pageSize),
+      items: rows.map(mapRow),
     };
   }
 

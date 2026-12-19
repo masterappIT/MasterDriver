@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict';
+import { generateKeyPairSync } from 'node:crypto';
+import * as http2 from 'node:http2';
+import type { AddressInfo } from 'node:net';
 import test from 'node:test';
 import { loadConfig } from '../config';
 import { clientOf } from '../observability/telemetry';
 import { buildNotificationPush, buildPoolOrderPush } from './push-copy';
+import { LivePushSender } from './push-sender';
 
 test('clientOf identifies native iOS and Android Apps from X-MD-Client before User-Agent', () => {
   const iosWebViewUa = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15';
@@ -93,4 +97,90 @@ test('buildNotificationPush and buildPoolOrderPush localize Traditional/Simplifi
   assert.equal(pool.title, '接單池有新單');
   assert.equal(pool.path, '/o/AB12CD34EF');
   assert.ok(pool.body.includes('HK$850'));
+});
+
+test('LivePushSender multiplexes concurrent APNs pushes over one HTTP/2 session and deduplicates FCM OAuth2 refreshes', async () => {
+  const ec = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+  const rsa = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const apnsPem = ec.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
+  const fcmPem = rsa.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
+
+  let serverSessions = 0;
+  let serverRequests = 0;
+  const server = http2.createServer();
+  server.on('session', () => {
+    serverSessions += 1;
+  });
+  server.on('stream', (stream, headers) => {
+    serverRequests += 1;
+    const path = String(headers[':path'] ?? '');
+    if (path.includes('gone_tok')) {
+      stream.respond({ ':status': 410 });
+      stream.end(JSON.stringify({ reason: 'Unregistered' }));
+      return;
+    }
+    stream.respond({ ':status': 200 });
+    stream.end();
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+  const { port } = server.address() as AddressInfo;
+
+  let oauthCalls = 0;
+  let fcmSendCalls = 0;
+  const config = {
+    ...loadConfig({ NODE_ENV: 'development' }),
+    apns: {
+      keyId: 'KID1234567',
+      teamId: 'TID1234567',
+      bundleId: 'com.masterappinc.masterdriver',
+      privateKey: apnsPem,
+      sandbox: false,
+    },
+    fcm: {
+      projectId: 'md-test-proj',
+      clientEmail: 'firebase@md-test-proj.iam.gserviceaccount.com',
+      privateKey: fcmPem,
+    },
+  };
+
+  class TestableLivePushSender extends LivePushSender {
+    protected override connectApns(_authority: string): http2.ClientHttp2Session {
+      return http2.connect(`http://127.0.0.1:${port}`);
+    }
+    protected override async fetchHttp(input: string): Promise<Response> {
+      if (input.includes('oauth2.googleapis.com/token')) {
+        oauthCalls += 1;
+        await new Promise((r) => setTimeout(r, 20));
+        return Response.json({ access_token: 'fcm-token-1', expires_in: 3600 });
+      }
+      fcmSendCalls += 1;
+      return Response.json({ name: 'projects/md-test-proj/messages/1' });
+    }
+  }
+
+  const sender = new TestableLivePushSender(config);
+  const content = { title: '接單池有新單', body: '測試路線', path: '/o/TEST', kind: 'POOL_NEW_ORDER' };
+  try {
+    const iosResults = await Promise.all([
+      sender.send({ platform: 'IOS', token: 'ios_tok_1' }, content),
+      sender.send({ platform: 'IOS', token: 'ios_tok_2' }, content),
+      sender.send({ platform: 'IOS', token: 'ios_tok_3' }, content),
+      sender.send({ platform: 'IOS', token: 'gone_tok' }, content),
+    ]);
+    assert.deepEqual(iosResults, ['sent', 'sent', 'sent', 'unregistered']);
+    assert.equal(serverSessions, 1, 'all 4 APNs streams multiplexed over 1 HTTP/2 connection');
+    assert.equal(serverRequests, 4);
+
+    const androidResults = await Promise.all([
+      sender.send({ platform: 'ANDROID', token: 'and_tok_1' }, content),
+      sender.send({ platform: 'ANDROID', token: 'and_tok_2' }, content),
+      sender.send({ platform: 'ANDROID', token: 'and_tok_3' }, content),
+    ]);
+    assert.deepEqual(androidResults, ['sent', 'sent', 'sent']);
+    assert.equal(oauthCalls, 1, 'concurrent FCM pushes share 1 single-flight OAuth2 refresh');
+    assert.equal(fcmSendCalls, 3);
+  } finally {
+    sender.onModuleDestroy();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
 });

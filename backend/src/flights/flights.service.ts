@@ -16,6 +16,7 @@ const MIN_DAY_OFFSET = -30;
 const MAX_DAY_OFFSET = 14;
 const QUERIES_PER_MINUTE = 30;
 const MINUTE_MS = 60_000;
+export const MAX_FLIGHT_LIMIT = 1500;
 
 export function hkTodayString(now = new Date()): string {
   return new Date(now.getTime() + HK_OFFSET_MS).toISOString().slice(0, 10);
@@ -174,7 +175,8 @@ export class FlightsService {
         .pop() ?? null;
 
       const total = combined.length;
-      const flights = params.limit ? combined.slice(0, params.limit) : combined;
+      const effectiveLimit = Math.min(params.limit ?? MAX_FLIGHT_LIMIT, MAX_FLIGHT_LIMIT);
+      const flights = combined.slice(0, effectiveLimit);
 
       telemetry.domain('flight.query', 'success');
 

@@ -90,8 +90,8 @@ export class PublicProfilePageController {
     response
       .set({
         'content-type': photo.mime,
-        // A photo never changes under its id; a removed one stops being served once this runs out.
-        'cache-control': 'public, max-age=3600',
+        // Published photos never change under their id; unpublished owner previews must not enter shared caches.
+        'cache-control': photo.isPublic ? 'public, max-age=3600' : 'private, no-store',
         'x-content-type-options': 'nosniff',
         'content-security-policy': "default-src 'none'; sandbox",
       })

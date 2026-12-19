@@ -116,6 +116,7 @@ function vehicleLine(
 @Injectable()
 export class LinkPreviewService {
   private readonly cache = new Map<string, { at: number; jpeg: Buffer }>();
+  private readonly inflight = new Map<string, Promise<Buffer>>();
 
   constructor(
     @Inject(PrismaService) private readonly prisma: PrismaService,
@@ -207,12 +208,23 @@ export class LinkPreviewService {
   private async drawn(key: string, now: number, svg: () => Promise<string>) {
     const hit = this.cache.get(key);
     if (hit && now - hit.at < CACHE_MS) return hit.jpeg;
-    const jpeg = await sharp(Buffer.from(await svg()))
-      .jpeg({ quality: 82, mozjpeg: true })
-      .toBuffer();
-    if (this.cache.size >= CACHE_MAX) this.cache.delete(this.cache.keys().next().value as string);
-    this.cache.set(key, { at: now, jpeg });
-    return jpeg;
+    const pending = this.inflight.get(key);
+    if (pending) return pending;
+
+    const render = (async () => {
+      const jpeg = await sharp(Buffer.from(await svg()))
+        .jpeg({ quality: 82, mozjpeg: true })
+        .toBuffer();
+      if (this.cache.size >= CACHE_MAX) this.cache.delete(this.cache.keys().next().value as string);
+      this.cache.set(key, { at: now, jpeg });
+      return jpeg;
+    })();
+    this.inflight.set(key, render);
+    try {
+      return await render;
+    } finally {
+      this.inflight.delete(key);
+    }
   }
 
   private target(kind: string, code: string): { kind: Kind; code: string } | null {

@@ -125,6 +125,17 @@ test('DevicePushToken: transfers token on same-phone re-login, wipes on logout/s
   await ctx.notifications.send({ userId: driverA, kind: 'BOOKING_NEW', group: 'BOOKINGS' }, now);
   await flushAsync();
   assert.equal(await ctx.prisma.devicePushToken.count({ where: { token: 'fcm_dead_token_000000002' } }), 0);
+
+  // Token rotation on the same session replaces the old token, and per-user tokens are capped at 10.
+  await ctx.push.registerToken(sessionA2, { platform: 'ANDROID', token: 'fcm_rot_old_0000000001' });
+  await ctx.push.registerToken(sessionA2, { platform: 'ANDROID', token: 'fcm_rot_new_0000000002' });
+  assert.equal(await ctx.prisma.devicePushToken.count({ where: { token: 'fcm_rot_old_0000000001' } }), 0);
+
+  for (let i = 0; i < 12; i += 1) {
+    const extraSession = await signInWithSession(driverA);
+    await ctx.push.registerToken(extraSession, { platform: 'IOS', token: `apns_cap_tok_${String(i).padStart(4, '0')}_0000` });
+  }
+  assert.equal(await ctx.prisma.devicePushToken.count({ where: { userId: driverA } }), 10, 'capped at 10 newest tokens per user');
 });
 
 test('接單池新單推播 & 60s 定時巡檢: respects POOL switch, 先給常用司機 30 分鐘, and fires CONTACT_REVEALED / ORDER_UNCLAIMED once', async () => {
@@ -179,6 +190,13 @@ test('接單池新單推播 & 60s 定時巡檢: respects POOL switch, 先給常�
   );
   assert.equal(ctx.pushSender.sent[0].content.title, '常用司機優先新單');
   assert.equal(ctx.pushSender.sent[0].content.path, `/o/${poolOrder.code}`);
+
+  // Toggling inPool off and back on during the 30-minute favoritesUntil window must not re-spam favoriteDriver!
+  ctx.pushSender.reset();
+  await ctx.orders.setPool(dispatcher, poolOrder.id, { inPool: false }, now);
+  await ctx.orders.setPool(dispatcher, poolOrder.id, { inPool: true }, now);
+  await flushAsync();
+  assert.equal(ctx.pushSender.sent.length, 0, 'favorite drivers are not spammed on pool toggle');
   assert.equal(
     await ctx.prisma.notification.count({ where: { userId: { in: [favoriteDriver, normalDriver] } } }),
     0,

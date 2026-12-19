@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { AuthGuard, CurrentUser } from '../auth/auth.guard';
 import type { SessionUser } from '../auth/auth.service';
 import { ZodPipe } from '../common/zod-pipe';
-import { FlightsService } from './flights.service';
+import { FlightsService, MAX_FLIGHT_LIMIT } from './flights.service';
 
 const hkgFlightQuerySchema = z.object({
   date: z
@@ -13,7 +13,7 @@ const hkgFlightQuerySchema = z.object({
   direction: z.enum(['all', 'arrival', 'departure']).default('all'),
   q: z.string().trim().max(32).optional(),
   lang: z.enum(['zh_HK', 'zh_CN', 'en']).default('zh_HK'),
-  limit: z.coerce.number().int().min(1).max(200).optional(),
+  limit: z.coerce.number().int().min(1).max(MAX_FLIGHT_LIMIT).optional(),
 });
 
 type HkgFlightQuery = z.infer<typeof hkgFlightQuerySchema>;

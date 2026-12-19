@@ -121,11 +121,15 @@ export class ProfilePagesService {
   /** The owner previews their own photos before publishing; everyone else needs the page to be published. */
   async photo(code: string, photoId: string, viewerId?: string) {
     const photo = await this.prisma.profilePhoto.findFirst({
-      where: { id: photoId, page: { code, OR: [{ published: true }, ...(viewerId ? [{ userId: viewerId }] : [])] } },
+      where: {
+        id: photoId,
+        page: { code, OR: [{ published: true, blockedAt: null }, ...(viewerId ? [{ userId: viewerId }] : [])] },
+      },
+      select: { mimeType: true, storageKey: true, page: { select: { published: true, blockedAt: true } } },
     });
     const bytes = photo ? await this.storage.read(photo.storageKey) : null;
     if (!photo || !bytes) throw apiError(HttpStatus.NOT_FOUND, 'PHOTO_NOT_FOUND', 'Photo not found');
-    return { mime: photo.mimeType, bytes };
+    return { mime: photo.mimeType, bytes, isPublic: photo.page.published && photo.page.blockedAt === null };
   }
 
   /**

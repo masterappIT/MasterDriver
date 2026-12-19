@@ -20,6 +20,8 @@ const CLEANUP_MS = 60 * 60_000;
 
 /** 通知 streams one API instance can hold before other requests wait (Cloud Run's 80 per instance). */
 const STREAMS_PER_INSTANCE = 80;
+/** Hard cap on in-memory active presence entries so UA-spoofing scans cannot bloat memory or Postgres JSONB. */
+export const MAX_ACTIVITY_ENTRIES = 2_000;
 
 interface Counter {
   day: Date;
@@ -174,12 +176,33 @@ export class ObservabilityService implements OnModuleInit, OnModuleDestroy {
 
   private noteActivity(request: AuthedRequest, source: TelemetrySource, client: Client, place: Place, at: number) {
     if (source === 'driver' && request.user) {
-      this.activity.set(`driver:${request.user.id}`, { kind: 'driver', userId: request.user.id, client, region: place.region, lastActivityAt: at });
+      const key = `driver:${request.user.id}`;
+      this.capActivity(key, at);
+      this.activity.set(key, { kind: 'driver', userId: request.user.id, client, region: place.region, lastActivityAt: at });
     } else if (source === 'passenger') {
       // Kept in memory only, to count one phone once; the address itself is not kept.
-      const key = createHash('sha256').update(`${request.ip}|${request.headers['user-agent'] ?? ''}`).digest('hex').slice(0, 16);
-      this.activity.set(`passenger:${key}`, { kind: 'passenger', client, region: place.region, lastActivityAt: at });
+      const hash = createHash('sha256').update(`${request.ip}|${request.headers['user-agent'] ?? ''}`).digest('hex').slice(0, 16);
+      const key = `passenger:${hash}`;
+      this.capActivity(key, at);
+      this.activity.set(key, { kind: 'passenger', client, region: place.region, lastActivityAt: at });
     }
+  }
+
+  private capActivity(incomingKey: string, now: number) {
+    if (this.activity.has(incomingKey) || this.activity.size < MAX_ACTIVITY_ENTRIES) return;
+    for (const [key, entry] of this.activity) {
+      if (entry.lastActivityAt + PRESENCE_WINDOW_MS <= now) this.activity.delete(key);
+    }
+    if (this.activity.size < MAX_ACTIVITY_ENTRIES) return;
+    // Prefer evicting the oldest anonymous passenger entry so signed-in driver presence is preserved.
+    for (const [key, entry] of this.activity) {
+      if (entry.kind === 'passenger') {
+        this.activity.delete(key);
+        return;
+      }
+    }
+    const oldest = this.activity.keys().next().value;
+    if (oldest !== undefined) this.activity.delete(oldest);
   }
 
   /** A driver opened the 通知 stream; returns what to call when it closes. */
@@ -423,9 +446,15 @@ export class ObservabilityService implements OnModuleInit, OnModuleDestroy {
   }
 
   private warnOnce(message: string) {
+    const now = Date.now();
     const last = this.failureLogged.get(message) ?? 0;
-    if (Date.now() - last < 10 * 60_000) return;
-    this.failureLogged.set(message, Date.now());
+    if (now - last < 10 * 60_000) return;
+    if (this.failureLogged.size >= 200) {
+      for (const [key, at] of this.failureLogged) {
+        if (now - at >= 10 * 60_000) this.failureLogged.delete(key);
+      }
+    }
+    this.failureLogged.set(message, now);
     this.logger.warn(message);
   }
 }

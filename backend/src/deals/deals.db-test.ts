@@ -296,3 +296,45 @@ test('刪除: gone from the driver’s list and its link; waiting parties are de
   const [listed] = await ctx.deals.staffList(owner);
   assert.ok(listed.deletedAt);
 });
+
+test('staffListAll paginates in the database and filters accurately across OPEN, FULL, CLOSED, EXPIRED and search', async () => {
+  const owner = await createDriver(ctx, '特價陳師傅');
+  const openDeal = await ctx.deals.create(owner, deal({ origin: '羅湖口岸', maxBookings: 2 }));
+  const fullDeal = await ctx.deals.create(owner, deal({ origin: '福田口岸', maxBookings: 1 }));
+  await ctx.deals.createBooking(fullDeal.code, booking(), '10.0.0.10');
+  const closedDeal = await ctx.deals.create(owner, deal({ origin: '皇崗口岸' }));
+  await ctx.deals.close(owner, closedDeal.id);
+  const expiredDeal = await ctx.deals.create(owner, deal({ origin: '蓮塘口岸', pickupAt: iso(inHours(4)) }));
+
+  // Soft-deleted deals remain visible to staff (marked CLOSED with deletedAt) for complaint investigation
+  const deletedDeal = await ctx.deals.create(owner, deal({ origin: '文錦渡' }));
+  await ctx.deals.remove(owner, deletedDeal.id);
+
+  const page1 = await ctx.deals.staffListAll({ page: 1, pageSize: 2 });
+  assert.equal(page1.total, 5);
+  assert.equal(page1.items.length, 2);
+  const page2 = await ctx.deals.staffListAll({ page: 2, pageSize: 2 });
+  assert.equal(page2.items.length, 2);
+  assert.notEqual(page1.items[0].id, page2.items[0].id);
+
+  // Filter OPEN vs FULL at current time
+  const openRes = await ctx.deals.staffListAll({ page: 1, pageSize: 10, state: 'OPEN' });
+  assert.deepEqual(openRes.items.map((d) => d.id).sort(), [expiredDeal.id, openDeal.id].sort());
+
+  const fullRes = await ctx.deals.staffListAll({ page: 1, pageSize: 10, state: 'FULL' });
+  assert.deepEqual(fullRes.items.map((d) => d.id), [fullDeal.id]);
+
+  const closedRes = await ctx.deals.staffListAll({ page: 1, pageSize: 10, state: 'CLOSED' });
+  assert.deepEqual(closedRes.items.map((d) => d.id).sort(), [closedDeal.id, deletedDeal.id].sort());
+
+  // At t + 5h, expiredDeal transitions to EXPIRED (and out of OPEN / FULL)
+  const fiveHoursLater = inHours(5);
+  const expiredRes = await ctx.deals.staffListAll({ page: 1, pageSize: 10, state: 'EXPIRED' }, fiveHoursLater);
+  assert.deepEqual(expiredRes.items.map((d) => d.id), [expiredDeal.id]);
+  const openLater = await ctx.deals.staffListAll({ page: 1, pageSize: 10, state: 'OPEN' }, fiveHoursLater);
+  assert.deepEqual(openLater.items.map((d) => d.id), [openDeal.id]);
+
+  // Search combined with OPEN filter
+  const searched = await ctx.deals.staffListAll({ page: 1, pageSize: 10, state: 'OPEN', q: '羅湖' }, fiveHoursLater);
+  assert.deepEqual(searched.items.map((d) => d.id), [openDeal.id]);
+});

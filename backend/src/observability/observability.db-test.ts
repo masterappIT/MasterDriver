@@ -109,3 +109,30 @@ test("the day's business numbers come from the records themselves", async () => 
   assert.ok(sms.lastSent[0].at);
   assert.equal(services.database.ok, true);
 });
+
+test('activity presence map caps anonymous passenger flood at 2,000 entries while preserving signed-in drivers', async () => {
+  const storage = new LocalMediaStorage('/tmp/md-observability-cap-test');
+  const service = new ObservabilityService(ctx.prisma, storage);
+  const driver = await createDriver(ctx, '保底師傅');
+  await request(service, '/api/orders', 200, { userId: driver });
+
+  for (let i = 0; i < 2_200; i += 1) {
+    const ip = `198.51.${Math.floor(i / 250)}.${(i % 250) + 1}`;
+    const req = {
+      route: { path: '/api/c/:confirmCode' },
+      ip,
+      method: 'GET',
+      headers: { 'user-agent': 'Mozilla/5.0 (Linux; Android 14) WhatsApp/2.24' },
+    };
+    const res = Object.assign(new EventEmitter(), { statusCode: 404 });
+    service.middleware(req as unknown as Request, res as unknown as Response, () => undefined);
+    res.emit('finish');
+  }
+  await new Promise((done) => setImmediate(done));
+  await service.flush();
+
+  const snapshot = await service.snapshot();
+  assert.equal(snapshot.presence.activity['driver:WECHAT'].count, 1, 'signed-in driver is not evicted by anonymous flood');
+  assert.equal(snapshot.presence.activity['passenger:WHATSAPP'].count, 1_999, 'total active entries bounded to 2,000');
+  await service.onModuleDestroy();
+});

@@ -14,6 +14,9 @@ const PING_MS = 20_000;
 export const STREAM_MS = 90_000;
 /** Clocks of instances and the database differ a little; look back this far. */
 const LOOK_BACK_MS = 5_000;
+/** Per-user and per-instance SSE stream caps to prevent descriptor / memory exhaustion. */
+export const MAX_STREAMS_PER_USER = 5;
+export const MAX_TOTAL_STREAMS = 500;
 
 /**
  * The open notification streams on this instance. A stream carries no content: it only says
@@ -25,6 +28,7 @@ const LOOK_BACK_MS = 5_000;
 export class NotificationStreams implements OnModuleDestroy {
   private readonly logger = new Logger(NotificationStreams.name);
   private readonly streams = new Map<string, Set<Response>>();
+  private readonly cleanups = new Map<Response, () => void>();
   /** The newest notification time each user's streams were told about. */
   private readonly seen = new Map<string, number>();
   private timer: ReturnType<typeof setInterval> | undefined;
@@ -46,6 +50,16 @@ export class NotificationStreams implements OnModuleDestroy {
     response.write('retry: 5000\n\n');
 
     let set = this.streams.get(userId);
+    if (set && set.size >= MAX_STREAMS_PER_USER) {
+      const oldest = set.values().next().value;
+      if (oldest) this.evict(oldest);
+      set = this.streams.get(userId);
+    }
+    if (this.cleanups.size >= MAX_TOTAL_STREAMS) {
+      const oldest = this.cleanups.keys().next().value;
+      if (oldest) this.evict(oldest);
+      set = this.streams.get(userId);
+    }
     if (!set) {
       set = new Set();
       this.streams.set(userId, set);
@@ -58,12 +72,21 @@ export class NotificationStreams implements OnModuleDestroy {
     const disconnect = this.observability.connect(userId, request);
     const ping = setInterval(() => response.write(': ping\n\n'), PING_MS);
     const end = setTimeout(() => response.end(), STREAM_MS);
-    response.on('close', () => {
+    let closed = false;
+    const cleanup = () => {
+      if (closed) return;
+      closed = true;
       clearInterval(ping);
       clearTimeout(end);
       disconnect();
+      this.cleanups.delete(response);
       this.remove(userId, response);
+    };
+    this.cleanups.set(response, () => {
+      cleanup();
+      response.end();
     });
+    response.on('close', cleanup);
   }
 
   /**
@@ -79,8 +102,13 @@ export class NotificationStreams implements OnModuleDestroy {
 
   onModuleDestroy() {
     clearInterval(this.timer);
-    for (const set of this.streams.values()) for (const response of set) response.end();
+    this.timer = undefined;
+    for (const evict of [...this.cleanups.values()]) evict();
     this.streams.clear();
+  }
+
+  private evict(response: Response) {
+    this.cleanups.get(response)?.();
   }
 
   private remove(userId: string, response: Response) {

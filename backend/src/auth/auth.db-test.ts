@@ -167,3 +167,36 @@ test('how often a code may be asked for follows 防濫用設定, in development 
   await rejectsWith(ctx.auth.requestCode({ countryCode: '+852', phone: '91234568' }, '1.1.1.1', later(300)), 'OTP_LIMIT_REACHED');
   await ctx.auth.requestCode({ countryCode: '+852', phone: '91234568' }, '2.2.2.2', later(300));
 });
+
+test('concurrent code requests for the same phone send only one SMS, and an upstream SMS failure leaves no 60s lockout behind', async () => {
+  const burst = await Promise.allSettled([
+    ctx.auth.requestCode(phone, '3.3.3.3'),
+    ctx.auth.requestCode(phone, '3.3.3.4'),
+    ctx.auth.requestCode(phone, '3.3.3.5'),
+  ]);
+  assert.equal(burst.filter((r) => r.status === 'fulfilled').length, 1);
+  assert.equal(ctx.sms.sent.length, 1);
+
+  // Upstream SMS failure deletes the unconsumed row so the driver can retry right away
+  const retryPhone = { countryCode: '+852' as const, phone: '98887777' };
+  const originalSend = ctx.sms.sendVerificationCode.bind(ctx.sms);
+  let failOnce = true;
+  ctx.sms.sendVerificationCode = async (cc, p, code) => {
+    if (failOnce) {
+      failOnce = false;
+      throw new Error('Upstream SMS timeout');
+    }
+    return originalSend(cc, p, code);
+  };
+  try {
+    await assert.rejects(() => ctx.auth.requestCode(retryPhone, '4.4.4.4'), /Upstream SMS timeout/);
+    assert.equal(
+      await ctx.prisma.verificationCode.count({ where: { countryCode: retryPhone.countryCode, phone: retryPhone.phone } }),
+      0,
+    );
+    await ctx.auth.requestCode(retryPhone, '4.4.4.4');
+    assert.equal(ctx.sms.sent.at(-1)?.phone, '98887777');
+  } finally {
+    ctx.sms.sendVerificationCode = originalSend;
+  }
+});

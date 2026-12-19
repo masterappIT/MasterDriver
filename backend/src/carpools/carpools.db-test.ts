@@ -266,3 +266,13 @@ test('the driver hears when asking for seats closed, once for each closing time'
   await ctx.carpools.update(owner, made.id, { closesAt: iso(inHours(3, now)) }, later);
   assert.equal((await ctx.carpools.get(owner, made.id, later)).status, 'OPEN', 'a later closing time opens it again');
 });
+
+test('start rejects under lock if a confirmed party is awaiting schedule reconfirmation', async () => {
+  const owner = await driver();
+  const made = await ctx.carpools.create(owner, carpool({ autoConfirm: true }));
+  await ctx.carpools.createSeat(made.code, seat({ passengers: 2 }), undefined);
+  // Changing pickupAt sets reconfirmAt on confirmed seats
+  await ctx.carpools.update(owner, made.id, { pickupAt: iso(inHours(26)) });
+  await ctx.carpools.close(owner, made.id);
+  await rejectsWith(ctx.carpools.start(owner, made.id, { mode: 'SELF_DRIVE' }), 'CARPOOL_RECONFIRM_PENDING');
+});

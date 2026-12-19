@@ -26,9 +26,15 @@ export interface PoolPushOrder {
   legIndex?: number | null;
 }
 
+export const MAX_TOKENS_PER_USER = 10;
+const PUSH_CONCURRENCY = 20;
+const FAVORITE_BROADCAST_CACHE_MAX = 2_000;
+
 @Injectable()
 export class PushService {
   private readonly logger = new Logger(PushService.name);
+  /** Deduplicates `favoritesUntil` priority-window broadcasts per order so `setPool` toggles never spam favorite drivers. */
+  private readonly favoritePoolBroadcasts = new Map<string, number>();
 
   constructor(
     @Inject(PrismaService) private readonly prisma: PrismaService,
@@ -39,6 +45,7 @@ export class PushService {
    * Registers or refreshes a device push token for the current driver session.
    * If the same physical phone previously signed in as another driver, `upsert` on `token`
    * immediately moves ownership to the newly signed-in `userId` + `sessionId`.
+   * Also replaces any rotated token on the same session and caps total tokens per user.
    */
   async registerToken(user: SessionUser, input: PushTokenRegister) {
     const saved = await this.prisma.devicePushToken.upsert({
@@ -58,6 +65,23 @@ export class PushService {
       },
       select: { id: true, platform: true },
     });
+
+    // One session belongs to one device: drop any older rotated token tied to this session.
+    await this.prisma.devicePushToken.deleteMany({
+      where: { sessionId: user.sessionId, id: { not: saved.id } },
+    });
+
+    // Bound total tokens per user so a single account can never accumulate thousands of fake tokens.
+    const owned = await this.prisma.devicePushToken.findMany({
+      where: { userId: user.id },
+      orderBy: [{ updatedAt: 'desc' }, { createdAt: 'desc' }],
+      select: { id: true },
+    });
+    if (owned.length > MAX_TOKENS_PER_USER) {
+      const stale = owned.slice(MAX_TOKENS_PER_USER).map((row) => row.id);
+      await this.prisma.devicePushToken.deleteMany({ where: { id: { in: stale } } });
+    }
+
     return { ok: true, id: saved.id, platform: saved.platform };
   }
 
@@ -140,6 +164,20 @@ export class PushService {
 
       if (inFavoritesWindow) {
         if (favorites.length === 0) return;
+        const untilMs = order.favoritesUntil!.getTime();
+        const nowMs = now.getTime();
+        const seenUntil = this.favoritePoolBroadcasts.get(order.id);
+        if (seenUntil !== undefined && seenUntil > nowMs) return;
+        if (this.favoritePoolBroadcasts.size >= FAVORITE_BROADCAST_CACHE_MAX) {
+          for (const [key, exp] of this.favoritePoolBroadcasts) {
+            if (exp <= nowMs) this.favoritePoolBroadcasts.delete(key);
+          }
+          if (this.favoritePoolBroadcasts.size >= FAVORITE_BROADCAST_CACHE_MAX) {
+            const oldest = this.favoritePoolBroadcasts.keys().next().value;
+            if (oldest !== undefined) this.favoritePoolBroadcasts.delete(oldest);
+          }
+        }
+        this.favoritePoolBroadcasts.set(order.id, untilMs);
         await this.pushPoolToEligibleUsers(order, { includeUserIds: favorites, favoritePriority: true }, now);
         return;
       }
@@ -207,11 +245,20 @@ export class PushService {
   private async deliverToTokens(
     deliveries: { id: string; platform: 'IOS' | 'ANDROID'; token: string; content: PushContent }[],
   ) {
+    if (deliveries.length === 0) return;
     const staleIds: string[] = [];
+    let cursor = 0;
+    const workerCount = Math.min(PUSH_CONCURRENCY, deliveries.length);
     await Promise.all(
-      deliveries.map(async (item) => {
-        const outcome = await this.sender.send({ platform: item.platform, token: item.token }, item.content);
-        if (outcome === 'unregistered') staleIds.push(item.id);
+      Array.from({ length: workerCount }, async () => {
+        for (;;) {
+          const index = cursor;
+          cursor += 1;
+          if (index >= deliveries.length) break;
+          const item = deliveries[index];
+          const outcome = await this.sender.send({ platform: item.platform, token: item.token }, item.content);
+          if (outcome === 'unregistered') staleIds.push(item.id);
+        }
       }),
     );
     if (staleIds.length > 0) {

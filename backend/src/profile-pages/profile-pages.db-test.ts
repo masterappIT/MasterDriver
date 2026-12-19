@@ -67,7 +67,9 @@ test('photos: real pictures only, one per page, public once the page is, gone fr
   assert.equal(page.photos.length, 1);
 
   const first = page.photos[0];
-  assert.ok((await ctx.profilePages.photo(code, first.id)).bytes.equals(jpeg(10)));
+  const publicPhoto = await ctx.profilePages.photo(code, first.id);
+  assert.ok(publicPhoto.bytes.equals(jpeg(10)));
+  assert.equal(publicPhoto.isPublic, true);
   const key = (await ctx.prisma.profilePhoto.findUniqueOrThrow({ where: { id: first.id } })).storageKey;
   assert.match(key, /^profile\/[a-z0-9]+\/[A-Za-z0-9]{24}\.jpg$/);
 
@@ -81,7 +83,9 @@ test('photos: real pictures only, one per page, public once the page is, gone fr
   page = await ctx.profilePages.addPhoto(userId, jpeg(20));
   await ctx.profilePages.update(userId, { published: false });
   await rejectsWith(ctx.profilePages.photo(code, page.photos[0].id), 'PHOTO_NOT_FOUND');
-  assert.ok(await ctx.profilePages.photo(code, page.photos[0].id, userId), 'the owner still sees it');
+  const ownerPreview = await ctx.profilePages.photo(code, page.photos[0].id, userId);
+  assert.ok(ownerPreview, 'the owner still sees it');
+  assert.equal(ownerPreview.isPublic, false, 'unpublished preview must not be marked public-cacheable');
 });
 
 test('the passenger sees the vehicle photos of the driver who has the order, through their link only', async () => {

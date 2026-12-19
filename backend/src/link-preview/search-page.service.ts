@@ -45,7 +45,8 @@ export class SearchPageService {
 
   async page(path: string): Promise<SearchPage> {
     const site = await this.site();
-    const clean = path.split(/[?#]/)[0].replace(/\/+$/, '') || '/';
+    const raw = path.startsWith('/') && !path.startsWith('//') && !/[\s\\@]/.test(path) && path.length <= 512 ? path : '/';
+    const clean = raw.split(/[?#]/)[0].replace(/\/+$/, '') || '/';
     if (clean === '/') return this.home(site);
     const guide = this.guide(site, clean);
     if (guide) return guide;

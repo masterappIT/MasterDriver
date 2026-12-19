@@ -50,57 +50,72 @@ export class AuthService {
     const { countryCode, phone } = input;
     const limits = await readLimits(this.prisma);
     const hourAgo = new Date(now.getTime() - 60 * 60 * 1000);
-    const latest = await this.prisma.verificationCode.findFirst({
-      where: { countryCode, phone },
-      orderBy: { createdAt: 'desc' },
-      select: { createdAt: true },
-    });
-    if (latest) {
-      const waitSeconds = Math.ceil((latest.createdAt.getTime() + limits.otpResendSeconds * 1000 - now.getTime()) / 1000);
-      if (waitSeconds > 0) {
-        throw apiError(HttpStatus.TOO_MANY_REQUESTS, 'OTP_TOO_FREQUENT', 'Wait before requesting another code', {
-          retryAfterSeconds: waitSeconds,
-        });
-      }
-    }
-    const [phoneCount, ipCount] = await Promise.all([
-      this.prisma.verificationCode.count({ where: { countryCode, phone, createdAt: { gt: hourAgo } } }),
-      ip ? this.prisma.verificationCode.count({ where: { ip, createdAt: { gt: hourAgo } } }) : Promise.resolve(0),
-    ]);
-    if (phoneCount >= limits.otpPerPhonePerHour || ipCount >= limits.otpPerIpPerHour) {
-      throw apiError(HttpStatus.TOO_MANY_REQUESTS, 'OTP_LIMIT_REACHED', 'Too many codes requested');
-    }
-
     const expiresAt = new Date(now.getTime() + CODE_TTL_MS);
+
     // Development mode is decided now and stored on this request: no SMS is sent
     // and the configured code's hash is saved, so later setting changes do not
     // affect codes already issued.
     const development = await this.developmentLogin.forNewRequest();
-    if (development.enabled) {
-      await this.prisma.verificationCode.create({
-        data: { countryCode, phone, ip, mode: 'DEVELOPMENT', codeHash: development.codeHash, expiresAt },
+    const appReview =
+      !development.enabled && this.appReviewLogin
+        ? await this.appReviewLogin.forPhoneRequest(countryCode, phone, now)
+        : { matched: false, codeHash: '' };
+
+    // Check SMS readiness before check-and-insert when going through SMS, while still enforcing rate limits first if already throttled.
+    const mode = development.enabled ? ('DEVELOPMENT' as const) : appReview.matched ? ('APP_REVIEW' as const) : ('SMS' as const);
+    const smsReady = mode === 'SMS' ? await this.sms.canSend(countryCode) : true;
+    const code = mode === 'SMS' ? randomSixDigits() : '';
+    const codeHash =
+      mode === 'DEVELOPMENT'
+        ? development.codeHash
+        : mode === 'APP_REVIEW'
+          ? appReview.codeHash
+          : this.codeHash(countryCode, phone, code);
+
+    const lockKeys = [`otp:phone:${countryCode}:${phone}`, ...(ip ? [`otp:ip:${ip}`] : [])].sort();
+    const created = await this.prisma.$transaction(async (tx) => {
+      for (const lockKey of lockKeys) {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`;
+      }
+      const latest = await tx.verificationCode.findFirst({
+        where: { countryCode, phone },
+        orderBy: { createdAt: 'desc' },
+        select: { createdAt: true },
       });
-      return { resendAfterSeconds: limits.otpResendSeconds };
-    }
-
-    const appReview = this.appReviewLogin ? await this.appReviewLogin.forPhoneRequest(countryCode, phone, now) : { matched: false, codeHash: '' };
-    if (appReview.matched) {
-      await this.prisma.verificationCode.create({
-        data: { countryCode, phone, ip, mode: 'APP_REVIEW', codeHash: appReview.codeHash, expiresAt },
+      if (latest) {
+        const waitSeconds = Math.ceil((latest.createdAt.getTime() + limits.otpResendSeconds * 1000 - now.getTime()) / 1000);
+        if (waitSeconds > 0) {
+          throw apiError(HttpStatus.TOO_MANY_REQUESTS, 'OTP_TOO_FREQUENT', 'Wait before requesting another code', {
+            retryAfterSeconds: waitSeconds,
+          });
+        }
+      }
+      const [phoneCount, ipCount] = await Promise.all([
+        tx.verificationCode.count({ where: { countryCode, phone, createdAt: { gt: hourAgo } } }),
+        ip ? tx.verificationCode.count({ where: { ip, createdAt: { gt: hourAgo } } }) : Promise.resolve(0),
+      ]);
+      if (phoneCount >= limits.otpPerPhonePerHour || ipCount >= limits.otpPerIpPerHour) {
+        throw apiError(HttpStatus.TOO_MANY_REQUESTS, 'OTP_LIMIT_REACHED', 'Too many codes requested');
+      }
+      // Refused before anything is stored, so a number whose SMS is not set up is not held to the resend wait.
+      if (!smsReady) {
+        throw apiError(HttpStatus.SERVICE_UNAVAILABLE, 'SMS_NOT_CONFIGURED', 'SMS is not configured for this number');
+      }
+      return tx.verificationCode.create({
+        data: { countryCode, phone, ip, mode, codeHash, expiresAt, createdAt: now },
+        select: { id: true },
       });
-      return { resendAfterSeconds: limits.otpResendSeconds };
-    }
-
-    // Refused before anything is stored, so a number whose SMS is not set up is not held to the resend wait.
-    if (!(await this.sms.canSend(countryCode))) {
-      throw apiError(HttpStatus.SERVICE_UNAVAILABLE, 'SMS_NOT_CONFIGURED', 'SMS is not configured for this number');
-    }
-
-    const code = randomSixDigits();
-    await this.prisma.verificationCode.create({
-      data: { countryCode, phone, ip, mode: 'SMS', codeHash: this.codeHash(countryCode, phone, code), expiresAt },
     });
-    await this.sms.sendVerificationCode(countryCode, phone, code);
+
+    if (mode === 'SMS') {
+      try {
+        await this.sms.sendVerificationCode(countryCode, phone, code);
+      } catch (error) {
+        // Upstream SMS failed: roll back the unconsumed code row so the driver can retry immediately without a 60s lockout.
+        await this.prisma.verificationCode.deleteMany({ where: { id: created.id, consumedAt: null } }).catch(() => undefined);
+        throw error;
+      }
+    }
     return { resendAfterSeconds: limits.otpResendSeconds };
   }
 

@@ -2,9 +2,12 @@ import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
+import type { Request } from 'express';
 import { loadConfig } from '../config';
 import { sniffMedia } from './media-file';
+import { readLimited } from './read-body';
 import { GcsMediaStorage, LocalMediaStorage, createMediaStorage } from '../storage/media-storage';
 
 const padded = (head: number[] | string) => Buffer.concat([Buffer.from(head as never, 'latin1'), Buffer.alloc(32)]);
@@ -85,4 +88,37 @@ test('SUPPORT_MEDIA_DIR is read in production too', () => {
   const env = { NODE_ENV: 'production', OTP_PEPPER: 'x'.repeat(32), DATA_ENCRYPTION_KEY: Buffer.alloc(32).toString('base64') };
   assert.equal(loadConfig({ ...env, SUPPORT_MEDIA_DIR: ' /data/media ' }).supportMediaDir, '/data/media');
   assert.equal(loadConfig(env).supportMediaDir, null);
+});
+
+test('readLimited never hangs on already-consumed streams and enforces byte limits immediately', async () => {
+  const consumeStream = async (extra: Record<string, unknown> = {}) => {
+    const stream = new PassThrough();
+    stream.resume();
+    stream.end(Buffer.from('{"a":1}'));
+    await new Promise<void>((resolve) => stream.once('end', () => resolve()));
+    return Object.assign(stream, { headers: {}, complete: true, ...extra }) as unknown as Request;
+  };
+
+  // 1. Stream already consumed by global JSON parser with rawBody preserved
+  const parsedWithRaw = await consumeStream({ rawBody: Buffer.from('{"a":1}') });
+  assert.equal((await readLimited(parsedWithRaw, 64))?.toString(), '{"a":1}');
+  assert.equal(await readLimited(parsedWithRaw, 4), null);
+
+  // 2. Stream already consumed without rawBody returns empty buffer immediately instead of hanging
+  const parsedEmpty = await consumeStream();
+  assert.equal((await readLimited(parsedEmpty, 64))?.length, 0);
+
+  // 3. Live stream within limit
+  const within = Object.assign(new PassThrough(), { headers: {} }) as unknown as Request;
+  const withinPromise = readLimited(within, 16);
+  (within as unknown as PassThrough).write(Buffer.from('hello '));
+  (within as unknown as PassThrough).end(Buffer.from('world'));
+  assert.equal((await withinPromise)?.toString(), 'hello world');
+
+  // 4. Live stream exceeding limit settles null immediately before 'end' arrives
+  const over = Object.assign(new PassThrough(), { headers: {} }) as unknown as Request;
+  const overPromise = readLimited(over, 8);
+  (over as unknown as PassThrough).write(Buffer.from('0123456789'));
+  assert.equal(await overPromise, null);
+  (over as unknown as PassThrough).end();
 });

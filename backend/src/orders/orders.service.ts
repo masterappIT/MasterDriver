@@ -493,10 +493,14 @@ export class OrdersService {
     }
     const cancelled = await this.prisma.$transaction(async (tx) => {
       await this.lockJourney(tx, journeyId);
-      const legs = await tx.order.findMany({ where: { journeyId, status: { in: ['OPEN', 'ASSIGNED'] } }, select: { id: true } });
+      const allLegs = await tx.order.findMany({ where: { journeyId }, select: { id: true, status: true } });
+      const legs = allLegs.filter((leg) => leg.status === 'OPEN' || leg.status === 'ASSIGNED');
       if (legs.length === 0) throw this.invalidStatus();
       await tx.order.updateMany({ where: { id: { in: legs.map((leg) => leg.id) } }, data: { status: 'CANCELLED', cancelledAt: now } });
-      await this.credits.refundOrder(tx, journeyId);
+      // Only refund the trip's one service fee when no leg of the journey was already completed.
+      if (allLegs.every((leg) => leg.status !== 'COMPLETED')) {
+        await this.credits.refundOrder(tx, journeyId);
+      }
       return legs;
     });
     for (const leg of cancelled) await this.tell(leg.id, 'ORDER_CANCELLED', 'driver');
@@ -1172,12 +1176,28 @@ export class OrdersService {
    */
   private async takeCarpool(tx: Prisma.TransactionClient, userId: string, carpoolId: string, orderId: string, now: Date) {
     await tx.$queryRaw`SELECT "id" FROM "Carpool" WHERE "id" = ${carpoolId} FOR UPDATE`;
+    await tx.carpoolSeat.updateMany({
+      where: { carpoolId, status: 'PENDING', expiresAt: { lte: now } },
+      data: { status: 'EXPIRED' },
+    });
+    const waiting = await tx.carpoolSeat.count({ where: { carpoolId, status: 'PENDING' } });
+    if (waiting > 0) {
+      throw apiError(HttpStatus.CONFLICT, 'CARPOOL_PENDING_SEATS', 'Answer the seats waiting for you first', { count: waiting });
+    }
+    const unaccepted = await tx.carpoolSeat.count({ where: { carpoolId, status: 'CONFIRMED', reconfirmAt: { not: null } } });
+    if (unaccepted > 0) {
+      throw apiError(HttpStatus.CONFLICT, 'CARPOOL_RECONFIRM_PENDING', 'Some passengers have not accepted the change', { count: unaccepted });
+    }
     const taken = await tx.carpool.updateMany({
       where: { id: carpoolId, driverId: userId, orderId: null, status: { in: ['OPEN', 'CLOSED'] } },
       data: { status: 'ORDERED', orderId },
     });
     if (taken.count === 0) throw apiError(HttpStatus.CONFLICT, 'CARPOOL_NOT_OPEN', 'The carpool is no longer open');
-    const load = await tx.carpoolSeat.aggregate({ where: { carpoolId, status: 'CONFIRMED' }, _sum: { passengers: true, luggage: true }, _count: true });
+    const load = await tx.carpoolSeat.aggregate({
+      where: { carpoolId, status: 'CONFIRMED', reconfirmAt: null },
+      _sum: { passengers: true, luggage: true },
+      _count: true,
+    });
     if (load._count === 0) throw apiError(HttpStatus.CONFLICT, 'CARPOOL_NO_PASSENGERS', 'No confirmed passengers');
     return tx.order.update({
       where: { id: orderId },
