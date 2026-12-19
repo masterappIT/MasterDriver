@@ -133,6 +133,7 @@ onBeforeUnmount(() => {
   position: absolute;
   inset: 0;
   opacity: 0;
+  font-size: 16px;
   cursor: pointer;
 }
 /* The radar in the middle of the screen while the pool is empty. */

@@ -268,6 +268,7 @@ onBeforeUnmount(() => {
   position: absolute;
   inset: 0;
   opacity: 0;
+  font-size: 16px;
   cursor: pointer;
 }
 .flights-page__search {
@@ -285,10 +286,11 @@ onBeforeUnmount(() => {
   background: var(--color-surface);
   color: var(--color-text);
   font: inherit;
-  font-size: var(--font-label);
+  font-size: var(--font-body);
 }
 .flights-page__input::placeholder {
   color: var(--color-text-muted);
+  font-size: var(--font-label);
 }
 .flights-page__both {
   flex: none;

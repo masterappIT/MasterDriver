@@ -217,6 +217,13 @@ h2 {
   font-size: var(--font-body-large);
 }
 
+/* 16px baseline on every form control stops iOS WebKit auto-zooming unclassed fields. */
+input,
+select,
+textarea {
+  font-size: 16px;
+}
+
 .input,
 .select,
 .textarea {
@@ -380,6 +387,7 @@ input[type='checkbox'].switch:checked::after {
   background: var(--color-gold-tint);
   color: var(--color-gold-ink);
   font: inherit;
+  font-size: var(--font-body);
   font-weight: 700;
 }
 .amount-line > input {

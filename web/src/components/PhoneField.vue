@@ -98,7 +98,7 @@ function optionLabel(code: string, zhHant: string, zhHans: string, en: string) {
 }
 .phone-field__country {
   flex-shrink: 0;
-  max-width: 124px;
+  max-width: 132px;
   min-height: 34px;
   padding: 0 var(--space-sm);
   border: none;
@@ -106,7 +106,7 @@ function optionLabel(code: string, zhHant: string, zhHans: string, en: string) {
   background: var(--color-tint);
   color: var(--color-primary-dark);
   font: inherit;
-  font-size: var(--font-label);
+  font-size: var(--font-body);
   font-weight: 700;
 }
 .phone-field__custom-code {
