@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
+import { ANNOUNCEMENT_INTERNAL_TARGETS } from '@masterdriver/shared/announcement-targets';
 import { api } from '../api';
 import AdminSelect from '../components/AdminSelect.vue';
 import GuideLinksPanel from '../components/GuideLinksPanel.vue';
@@ -37,23 +38,96 @@ function readAsDataUrl(file: File): Promise<string> {
 }
 
 // --------------------------------------------------------- Tab 1: 公告與彈窗
-const announcement = reactive({ text: '', enabled: false });
-const announcementSaved = reactive({ text: '', enabled: false });
+type TargetMode = 'none' | 'internal' | 'external';
+const TARGET_MODE_OPTIONS: { value: TargetMode; label: string }[] = [
+  { value: 'none', label: '不跳轉' },
+  { value: 'internal', label: '站內頁面' },
+  { value: 'external', label: '外部網址' },
+];
+const INTERNAL_TARGET_OPTIONS = ANNOUNCEMENT_INTERNAL_TARGETS.map((item) => ({
+  value: item.path,
+  label: `${item.label}（${item.path}）`,
+}));
+const DEFAULT_INTERNAL_TARGET = INTERNAL_TARGET_OPTIONS[0]?.value ?? '/app';
+
+function internalOptionsFor(current: string) {
+  if (current && !INTERNAL_TARGET_OPTIONS.some((item) => item.value === current)) {
+    return [{ value: current, label: `目前路徑（${current}）` }, ...INTERNAL_TARGET_OPTIONS];
+  }
+  return INTERNAL_TARGET_OPTIONS;
+}
+
+function parseTarget(raw: string): { mode: TargetMode; internal: string; external: string } {
+  const value = raw.trim();
+  if (!value) return { mode: 'none', internal: DEFAULT_INTERNAL_TARGET, external: '' };
+  if (/^https:\/\//i.test(value)) return { mode: 'external', internal: DEFAULT_INTERNAL_TARGET, external: value };
+  return { mode: 'internal', internal: value, external: '' };
+}
+
+function composeTarget(mode: TargetMode, internal: string, external: string): string {
+  if (mode === 'internal') return internal.trim();
+  if (mode === 'external') return external.trim();
+  return '';
+}
+
+function validateExternalTarget(mode: TargetMode, external: string): string | null {
+  if (mode !== 'external') return null;
+  const trimmed = external.trim();
+  if (!trimmed || !/^https:\/\/[^\s]+$/i.test(trimmed)) {
+    return '外部網址必須以 https:// 開頭，且不能包含空白';
+  }
+  return null;
+}
+
+interface GeneralSetting {
+  announcementText: string;
+  announcementEnabled: boolean;
+  announcementTarget: string;
+  updatedAt: string;
+  updatedBy: string | null;
+}
+
+const announcement = reactive({
+  text: '',
+  enabled: false,
+  targetMode: 'none' as TargetMode,
+  targetInternal: DEFAULT_INTERNAL_TARGET,
+  targetExternal: '',
+});
+const announcementSaved = reactive({ text: '', enabled: false, targetUrl: '' });
 const announcementMeta = ref<{ updatedAt: string; updatedBy: string | null } | null>(null);
 const announcementSaving = ref(false);
-const announcementDirty = computed(() => announcement.text !== announcementSaved.text || announcement.enabled !== announcementSaved.enabled);
+const announcementTarget = computed(() =>
+  composeTarget(announcement.targetMode, announcement.targetInternal, announcement.targetExternal),
+);
+const announcementDirty = computed(
+  () =>
+    announcement.text !== announcementSaved.text ||
+    announcement.enabled !== announcementSaved.enabled ||
+    announcementTarget.value !== announcementSaved.targetUrl,
+);
 
-function fillAnnouncement(setting: { announcementText: string; announcementEnabled: boolean; updatedAt: string; updatedBy: string | null }) {
+function fillAnnouncement(setting: GeneralSetting) {
+  const savedTarget = setting.announcementTarget ?? '';
+  const parsed = parseTarget(savedTarget);
   announcement.text = setting.announcementText;
   announcement.enabled = setting.announcementEnabled;
+  announcement.targetMode = parsed.mode;
+  announcement.targetInternal = parsed.internal;
+  announcement.targetExternal = parsed.external;
   announcementSaved.text = setting.announcementText;
   announcementSaved.enabled = setting.announcementEnabled;
+  announcementSaved.targetUrl = savedTarget;
   announcementMeta.value = { updatedAt: setting.updatedAt, updatedBy: setting.updatedBy };
 }
 
 function resetAnnouncement() {
+  const parsed = parseTarget(announcementSaved.targetUrl);
   announcement.text = announcementSaved.text;
   announcement.enabled = announcementSaved.enabled;
+  announcement.targetMode = parsed.mode;
+  announcement.targetInternal = parsed.internal;
+  announcement.targetExternal = parsed.external;
 }
 
 async function saveAnnouncement() {
@@ -61,13 +135,18 @@ async function saveAnnouncement() {
     notify('開啟顯示前請先填寫公告文字', true);
     return;
   }
+  const targetError = validateExternalTarget(announcement.targetMode, announcement.targetExternal);
+  if (targetError) {
+    notify(targetError, true);
+    return;
+  }
   announcementSaving.value = true;
   try {
-    const updated = await api<{ announcementText: string; announcementEnabled: boolean; updatedAt: string; updatedBy: string | null }>(
-      'PUT',
-      '/settings/general',
-      { announcementText: announcement.text, announcementEnabled: announcement.enabled },
-    );
+    const updated = await api<GeneralSetting>('PUT', '/settings/general', {
+      announcementText: announcement.text,
+      announcementEnabled: announcement.enabled,
+      announcementTarget: announcementTarget.value,
+    });
     fillAnnouncement(updated);
     notify('頂部公告已儲存');
   } catch (e) {
@@ -81,23 +160,54 @@ interface UpdateNotice {
   enabled: boolean;
   version: number;
   images: { hant: string | null; hans: string | null };
+  targetUrl: string;
   seen: number;
   users: number;
   updatedAt: string;
 }
 const notice = ref<UpdateNotice | null>(null);
-const noticeUploading = reactive<Record<'zh-Hant' | 'zh-Hans', boolean>>({ 'zh-Hant': false, 'zh-Hans': false });
+const noticeSaving = ref(false);
+const noticeForm = reactive({
+  targetMode: 'none' as TargetMode,
+  targetInternal: DEFAULT_INTERNAL_TARGET,
+  targetExternal: '',
+  hantDataUrl: null as string | null,
+  hansDataUrl: null as string | null,
+  removeHans: false,
+});
+
+const noticeTarget = computed(() => composeTarget(noticeForm.targetMode, noticeForm.targetInternal, noticeForm.targetExternal));
+const hantPreview = computed(() => noticeForm.hantDataUrl ?? notice.value?.images.hant ?? null);
+const hansPreview = computed(() => noticeForm.hansDataUrl ?? (noticeForm.removeHans ? null : (notice.value?.images.hans ?? null)));
+const noticeDirty = computed(() =>
+  Boolean(
+    noticeForm.hantDataUrl ||
+      noticeForm.hansDataUrl ||
+      noticeForm.removeHans ||
+      (notice.value && noticeTarget.value !== (notice.value.targetUrl ?? '')),
+  ),
+);
+
+function resetNoticeForm() {
+  const parsed = parseTarget(notice.value?.targetUrl ?? '');
+  noticeForm.targetMode = parsed.mode;
+  noticeForm.targetInternal = parsed.internal;
+  noticeForm.targetExternal = parsed.external;
+  noticeForm.hantDataUrl = null;
+  noticeForm.hansDataUrl = null;
+  noticeForm.removeHans = false;
+}
 
 async function setNoticeEnabled(enabled: boolean) {
   try {
     notice.value = await api<UpdateNotice>('PUT', '/settings/update-notice', { enabled });
-    notify(enabled ? '更新說明彈窗已開啟（即時生效）' : '更新說明彈窗已關閉（即時生效）');
+    notify(enabled ? '彈窗廣告已開啟（即時生效）' : '彈窗廣告已關閉（即時生效）');
   } catch (e) {
     notify((e as Error).message, true);
   }
 }
 
-async function uploadNotice(language: 'zh-Hant' | 'zh-Hans', event: Event) {
+async function pickNoticeImage(language: 'zh-Hant' | 'zh-Hans', event: Event) {
   const input = event.target as HTMLInputElement;
   const file = input.files?.[0];
   input.value = '';
@@ -106,22 +216,54 @@ async function uploadNotice(language: 'zh-Hant' | 'zh-Hans', event: Event) {
     notify(`圖片檔案太大（${Math.round(file.size / 1024)} KB），上限 400 KB`, true);
     return;
   }
-  if (notice.value?.enabled) {
+  const dataUrl = await readAsDataUrl(file);
+  if (language === 'zh-Hans') {
+    noticeForm.hansDataUrl = dataUrl;
+    noticeForm.removeHans = false;
+  } else {
+    noticeForm.hantDataUrl = dataUrl;
+  }
+}
+
+function removeHansImage() {
+  if (noticeForm.hansDataUrl) {
+    noticeForm.hansDataUrl = null;
+  } else if (notice.value?.images.hans) {
+    noticeForm.removeHans = true;
+  }
+}
+
+async function saveNotice() {
+  if (!notice.value || !noticeDirty.value) return;
+  const targetError = validateExternalTarget(noticeForm.targetMode, noticeForm.targetExternal);
+  if (targetError) {
+    notify(targetError, true);
+    return;
+  }
+  const hasNewImage = Boolean(noticeForm.hantDataUrl || noticeForm.hansDataUrl);
+  if (hasNewImage && notice.value.enabled) {
     const ok = await ask({
-      title: '更換更新說明圖片',
-      text: '換了新圖片後，所有司機會再看到一次這個彈窗。確定上傳？',
-      confirm: '確定上傳',
+      title: '儲存新彈窗廣告圖片',
+      text: '儲存新圖片後，所有司機會再看到一次這個彈窗廣告。確定儲存？',
+      confirm: '確定儲存',
     });
     if (ok === null) return;
   }
-  noticeUploading[language] = true;
+  const payload: Record<string, unknown> = {};
+  if (noticeTarget.value !== (notice.value.targetUrl ?? '')) payload.targetUrl = noticeTarget.value;
+  if (noticeForm.hantDataUrl) payload.hantImage = noticeForm.hantDataUrl;
+  if (noticeForm.hansDataUrl) payload.hansImage = noticeForm.hansDataUrl;
+  else if (noticeForm.removeHans) payload.removeHans = true;
+
+  noticeSaving.value = true;
   try {
-    notice.value = await api<UpdateNotice>('PUT', '/settings/update-notice/image', { language, image: await readAsDataUrl(file) });
-    notify(language === 'zh-Hans' ? '簡體圖片已更新（即時生效）' : '繁體圖片已更新（即時生效）');
+    notice.value = await api<UpdateNotice>('PUT', '/settings/update-notice', payload);
+    resetNoticeForm();
+    notify(hasNewImage ? '彈窗廣告已儲存（新版本已生效）' : '彈窗廣告設定已儲存（不影響已看紀錄）');
   } catch (e) {
     notify((e as Error).message, true);
   } finally {
-    noticeUploading[language] = false;
+    noticeSaving.value = false;
   }
 }
 
@@ -282,13 +424,14 @@ async function loadAll() {
   loadError.value = '';
   try {
     const [general, noticeRes, adsRes, interestRes] = await Promise.all([
-      api<{ announcementText: string; announcementEnabled: boolean; updatedAt: string; updatedBy: string | null }>('GET', '/settings/general'),
+      api<GeneralSetting>('GET', '/settings/general'),
       api<UpdateNotice>('GET', '/settings/update-notice'),
       api<Ad[]>('GET', '/ads'),
       api<AppInterest>('GET', '/settings/app-interest'),
     ]);
     fillAnnouncement(general);
     notice.value = noticeRes;
+    resetNoticeForm();
     ads.value = adsRes;
     interest.value = interestRes;
   } catch (e) {
@@ -344,6 +487,31 @@ onMounted(loadAll);
           公告文字
           <input v-model="announcement.text" class="input" maxlength="300" placeholder="例如：系統將於今晚 02:00 進行 10 分鐘維護" />
         </label>
+        <div class="outreach__target">
+          <div class="field">
+            點擊指向（選填）
+            <AdminSelect
+              :model-value="announcement.targetMode"
+              :options="TARGET_MODE_OPTIONS"
+              block
+              aria-label="頂部公告點擊指向類型"
+              @update:model-value="announcement.targetMode = $event as TargetMode"
+            />
+          </div>
+          <div v-if="announcement.targetMode === 'internal'" class="field">
+            站內頁面
+            <AdminSelect
+              v-model="announcement.targetInternal"
+              :options="internalOptionsFor(announcement.targetInternal)"
+              block
+              aria-label="頂部公告站內目的地"
+            />
+          </div>
+          <label v-else-if="announcement.targetMode === 'external'" class="field">
+            外部網址（僅限 https://）
+            <input v-model="announcement.targetExternal" class="input" maxlength="500" placeholder="https://example.com" />
+          </label>
+        </div>
         <label class="row">
           <input v-model="announcement.enabled" type="checkbox" />
           <span>在司機端顯示這則公告</span>
@@ -365,17 +533,17 @@ onMounted(loadAll);
       <section v-if="notice" class="mt-card">
         <div class="mt-card-head">
           <div>
-            <h2>更新說明彈窗</h2>
-            <p>每位司機登入後彈出一張圖片一次，換手機也不會重彈；換新圖片後所有司機會再看一次。</p>
+            <h2>彈窗廣告</h2>
+            <p>每位司機進入司機端後彈出一次圖片廣告，換手機不重彈；可選填點擊跳轉目的地，換新圖片後所有司機會再看一次。</p>
           </div>
           <div class="mt-switch-row">
             <span class="mt-instant-tag">即時生效</span>
-            <label class="switch" :title="notice.images.hant ? (notice.enabled ? '關閉更新說明彈窗' : '開啟更新說明彈窗') : '先上傳繁體圖片'">
+            <label class="switch" :title="notice.images.hant ? (notice.enabled ? '關閉彈窗廣告' : '開啟彈窗廣告') : '先上傳並儲存繁體圖片'">
               <input
                 type="checkbox"
                 :checked="notice.enabled"
                 :disabled="!notice.images.hant"
-                aria-label="顯示更新說明彈窗"
+                aria-label="顯示彈窗廣告"
                 @change="setNoticeEnabled(($event.target as HTMLInputElement).checked)"
               />
               <span class="slider"></span>
@@ -383,24 +551,73 @@ onMounted(loadAll);
           </div>
         </div>
         <div class="outreach__images">
-          <div
-            v-for="item in ([['zh-Hant', '繁體圖片（必須）', notice.images.hant], ['zh-Hans', '簡體圖片（選填；沒有就看繁體）', notice.images.hans]] as const)"
-            :key="item[0]"
-            class="outreach__image"
-          >
-            <span class="hint">{{ item[1] }}</span>
-            <img v-if="item[2]" :src="item[2]" :alt="item[1]" />
+          <div class="outreach__image">
+            <span class="hint">繁體圖片（必須）<strong v-if="noticeForm.hantDataUrl" class="outreach__pending">待儲存</strong></span>
+            <img v-if="hantPreview" :src="hantPreview" alt="繁體彈窗廣告預覽" />
             <span v-else class="outreach__empty">尚未上傳</span>
-            <label class="button secondary outreach__upload" :class="{ 'is-disabled': noticeUploading[item[0]] }">
-              {{ noticeUploading[item[0]] ? '上傳中…' : item[2] ? '更換圖片' : '上傳圖片' }}
-              <input type="file" accept="image/png,image/jpeg,image/webp" :disabled="noticeUploading[item[0]]" @change="uploadNotice(item[0], $event)" />
+            <label class="button secondary outreach__upload">
+              {{ hantPreview ? '更換圖片' : '上傳圖片' }}
+              <input type="file" accept="image/png,image/jpeg,image/webp" @change="pickNoticeImage('zh-Hant', $event)" />
             </label>
           </div>
+          <div class="outreach__image">
+            <span class="hint">
+              簡體圖片（選填；沒有就看繁體）
+              <strong v-if="noticeForm.hansDataUrl" class="outreach__pending">待儲存</strong>
+              <strong v-else-if="noticeForm.removeHans" class="outreach__pending">待移除</strong>
+            </span>
+            <img v-if="hansPreview" :src="hansPreview" alt="簡體彈窗廣告預覽" />
+            <span v-else class="outreach__empty">尚未上傳</span>
+            <div class="outreach__image-actions">
+              <label class="button secondary outreach__upload">
+                {{ hansPreview ? '更換圖片' : '上傳圖片' }}
+                <input type="file" accept="image/png,image/jpeg,image/webp" @change="pickNoticeImage('zh-Hans', $event)" />
+              </label>
+              <button v-if="hansPreview" type="button" class="button secondary" @click="removeHansImage">移除簡體圖</button>
+            </div>
+          </div>
+        </div>
+        <div class="outreach__target">
+          <div class="field">
+            點擊指向（選填）
+            <AdminSelect
+              :model-value="noticeForm.targetMode"
+              :options="TARGET_MODE_OPTIONS"
+              block
+              aria-label="彈窗廣告點擊指向類型"
+              @update:model-value="noticeForm.targetMode = $event as TargetMode"
+            />
+          </div>
+          <div v-if="noticeForm.targetMode === 'internal'" class="field">
+            站內頁面
+            <AdminSelect
+              v-model="noticeForm.targetInternal"
+              :options="internalOptionsFor(noticeForm.targetInternal)"
+              block
+              aria-label="彈窗廣告站內目的地"
+            />
+          </div>
+          <label v-else-if="noticeForm.targetMode === 'external'" class="field">
+            外部網址（僅限 https://）
+            <input v-model="noticeForm.targetExternal" class="input" maxlength="500" placeholder="https://example.com" />
+          </label>
         </div>
         <p class="hint" style="margin: 0">
-          {{ notice.version ? `已有 ${notice.seen} 位司機看過這次的更新說明（共 ${notice.users} 位司機）。` : '還沒有上傳過圖片。' }}
-          PNG、JPG 或 WebP，400 KB 以內，建議直向 3:4。
+          {{ notice.version ? `已有 ${notice.seen} 位司機看過這次的彈窗廣告（共 ${notice.users} 位司機）。` : '還沒有上傳過圖片。' }}
+          PNG、JPG 或 WebP，400 KB 以內，建議直向 3:4。只改指向或移除簡體圖不會重彈；同時更換繁簡兩張圖只會算一個新版本。
         </p>
+        <div class="mt-save-bar">
+          <span v-if="noticeDirty" class="mt-save-bar__dirty">有未儲存的修改</span>
+          <span v-else class="mt-save-bar__meta">
+            最後更新：{{ dateTime(notice.updatedAt) }}
+          </span>
+          <div class="mt-save-bar__actions">
+            <button v-if="noticeDirty" type="button" class="button secondary" @click="resetNoticeForm">還原</button>
+            <button type="button" class="button" :disabled="noticeSaving || !noticeDirty" @click="saveNotice">
+              {{ noticeSaving ? '儲存中…' : '儲存彈窗設定' }}
+            </button>
+          </div>
+        </div>
       </section>
     </template>
 
@@ -629,5 +846,29 @@ onMounted(loadAll);
 
 .outreach__upload input {
   display: none;
+}
+
+.outreach__image-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.outreach__pending {
+  margin-left: 6px;
+  color: #b45309;
+  font-weight: 600;
+}
+
+.outreach__target {
+  display: grid;
+  grid-template-columns: minmax(160px, 220px) minmax(240px, 1fr);
+  gap: 12px;
+}
+
+@media (max-width: 640px) {
+  .outreach__target {
+    grid-template-columns: 1fr;
+  }
 }
 </style>

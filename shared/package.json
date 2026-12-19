@@ -25,6 +25,7 @@
     "./vehicle-plate": "./src/vehicle-plate.ts",
     "./phone": "./src/phone.ts",
     "./guides": "./src/guides.ts",
+    "./announcement-targets": "./src/announcement-targets.ts",
     "./charter": "./src/charter.ts",
     "./app-interest": "./src/app-interest.ts",
     "./i18n-terms": "./src/i18n-terms.ts",

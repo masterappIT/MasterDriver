@@ -16,13 +16,20 @@ after(async () => {
   await ctx?.prisma.$disconnect();
 });
 
-test('public settings show the announcement only when switched on', async () => {
-  await ctx.site.updateAppSetting({ upgradeUrl: 'https://mt.example/demo', announcementText: '系統維護 22:00' }, 'test');
+test('public settings show the announcement and its target only when switched on with text', async () => {
+  await ctx.site.updateAppSetting(
+    { upgradeUrl: 'https://mt.example/demo', announcementText: '系統維護 22:00', announcementTarget: '/guide/faq' },
+    'test',
+  );
   assert.equal((await ctx.site.publicSettings()).announcement, null);
+  assert.equal((await ctx.site.publicSettings()).announcementTarget, null);
   await ctx.site.updateAppSetting({ announcementEnabled: true }, 'test');
   const settings = await ctx.site.publicSettings();
   assert.equal(settings.announcement, '系統維護 22:00');
+  assert.equal(settings.announcementTarget, '/guide/faq');
   assert.equal(settings.upgradeUrl, 'https://mt.example/demo');
+  await ctx.site.updateAppSetting({ announcementText: '' }, 'test');
+  assert.equal((await ctx.site.publicSettings()).announcementTarget, null);
 });
 
 test('the logo is uploaded as a real picture, served to public pages, and can be replaced or removed', async () => {
@@ -181,6 +188,27 @@ test('更新說明彈窗 shows once per account, comes back with a new picture, 
   assert.deepEqual(again.notice?.images, { hant: '/api/public/update-notice/zh-Hant?v=2', hans: '/api/public/update-notice/zh-Hans?v=2' });
   await ctx.site.closeUpdateNotice(a, 2);
   assert.equal((await ctx.site.updateNoticeStatus()).seen, 1);
+
+  // Updating targetUrl alone does not bump version and does not re-show to drivers who already closed v2.
+  const targeted = await ctx.site.updateUpdateNotice({ targetUrl: '/app/deals' }, 'test');
+  assert.equal(targeted.version, 2);
+  assert.equal(targeted.targetUrl, '/app/deals');
+  assert.deepEqual(await ctx.site.updateNoticeFor(a), { notice: null });
+  const unseenDriver = await createDriver(ctx);
+  assert.equal((await ctx.site.updateNoticeFor(unseenDriver)).notice?.targetUrl, '/app/deals');
+
+  // Uploading both Traditional and Simplified images in one save bumps version only once.
+  const both = await ctx.site.updateUpdateNotice({ hantImage: picture, hansImage: picture, targetUrl: 'https://example.com/promo' }, 'test');
+  assert.equal(both.version, 3);
+  assert.equal(both.seen, 0);
+  assert.equal(both.targetUrl, 'https://example.com/promo');
+  assert.deepEqual(both.images, { hant: '/api/public/update-notice/zh-Hant?v=3', hans: '/api/public/update-notice/zh-Hans?v=3' });
+
+  // Removing the Simplified image keeps the current version and clears hans so users fall back to Traditional.
+  const removed = await ctx.site.updateUpdateNotice({ removeHans: true }, 'test');
+  assert.equal(removed.version, 3);
+  assert.deepEqual(removed.images, { hant: '/api/public/update-notice/zh-Hant?v=3', hans: null });
+  assert.equal(await ctx.site.updateNoticeImage('zh-Hans'), null);
 });
 
 // App 意向問卷: asked once while it is on; skipping counts; the first answer stays.

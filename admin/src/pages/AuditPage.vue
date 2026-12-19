@@ -67,7 +67,7 @@ const ACTION: Record<string, { label: string; category: AdminAuditCategory }> = 
   'ads.create': { label: '新增廣告', category: 'CONTENT' },
   'ads.update': { label: '修改廣告', category: 'CONTENT' },
   'ads.delete': { label: '刪除廣告', category: 'CONTENT' },
-  'settings.updateNotice': { label: '修改更新說明彈窗', category: 'CONTENT' },
+  'settings.updateNotice': { label: '修改彈窗廣告', category: 'CONTENT' },
   'settings.appInterest': { label: '開關 App 意向問卷', category: 'CONTENT' },
   'settings.appRelease': { label: '修改 App 版本更新設定', category: 'CONTENT' },
   'settings.developmentLogin': { label: '修改開發模式登入', category: 'CHANNELS' },

@@ -1,10 +1,12 @@
 import { reactive } from 'vue';
 
 /**
- * The pop-ups over the driver app take turns: the App 意向問卷 waits while the 更新說明彈窗 is being
- * looked up or is showing, and comes up once it is closed, so the two never show at once.
+ * The pop-ups over the driver app take turns: the App 意向問卷 and optional App update prompt wait
+ * while the 彈窗廣告 is being looked up or is showing, and come up once it is closed, so they never
+ * overlap or flicker.
  */
 export const popups = reactive({
-  updateNotice: 'pending' as 'pending' | 'none' | 'shown',
+  updateNotice: 'none' as 'pending' | 'none' | 'shown',
+  closeUpdateNotice: null as (() => void) | null,
   appUpdateRequired: false,
 });

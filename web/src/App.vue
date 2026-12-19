@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, onMounted, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
+import { openAnnouncementTarget } from './announcement-target';
+import AppIcon from './components/AppIcon.vue';
 import AppInterestSurvey from './components/AppInterestSurvey.vue';
 import AppLaunchSplash from './components/AppLaunchSplash.vue';
 import AppUpdatePrompt from './components/AppUpdatePrompt.vue';
@@ -22,16 +24,19 @@ import { refreshUnread } from './unread';
 
 const route = useRoute();
 const router = useRouter();
-const announcement = ref<string | null>(null);
+const announcement = computed(() => site.settings?.announcement ?? null);
+const announcementTarget = computed(() => site.settings?.announcementTarget ?? null);
 
 onMounted(() => {
   unlockOnFirstTouch();
   onDeferredBoot(() => {
-    void loadSite().then(() => {
-      announcement.value = site.settings?.announcement ?? null;
-    });
+    void loadSite();
   });
 });
+
+function openAnnouncement() {
+  void openAnnouncementTarget(announcementTarget.value, router);
+}
 
 // Notifications arrive on every page while someone is signed in, and stop for whoever signs out.
 watch(
@@ -94,7 +99,11 @@ async function openBanner() {
 
 <template>
   <AppLaunchSplash v-if="launchSplash.active" />
-  <div v-if="announcement && route.meta.app" class="announcement">{{ t(announcement) }}</div>
+  <button v-if="announcement && route.meta.app && announcementTarget" type="button" class="announcement announcement--clickable" @click="openAnnouncement">
+    <span class="announcement__text">{{ t(announcement) }}</span>
+    <AppIcon name="chevron" :size="16" class="announcement__arrow" />
+  </button>
+  <div v-else-if="announcement && route.meta.app" class="announcement">{{ t(announcement) }}</div>
   <RouterView v-slot="{ Component, route: viewRoute }">
     <KeepAlive :key="session.user?.id ?? 'guest'" :include="['HomePage', 'PoolPage', 'OrdersPage', 'MePage']">
       <component
@@ -119,7 +128,7 @@ async function openBanner() {
     <span>{{ t('網路不穩，部分內容沒有載入') }}</span>
     <button type="button" @click="reload">{{ t('重新載入') }}</button>
   </div>
-  <!-- 更新說明彈窗: once per account, over everything but the toast and new notifications. -->
+  <!-- 彈窗廣告: once per account, over everything but the toast and new notifications. -->
   <UpdateNotice />
   <!-- App 版本更新提示: native Android & iOS only. -->
   <AppUpdatePrompt />
@@ -178,6 +187,23 @@ async function openBanner() {
   padding: calc(var(--space-sm) + env(safe-area-inset-top, 0px)) var(--space-lg) var(--space-sm);
   font-size: var(--font-label);
   text-align: center;
+}
+.announcement--clickable {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  width: 100%;
+  border: none;
+  font: inherit;
+  font-size: var(--font-label);
+  cursor: pointer;
+}
+.announcement__text {
+  min-width: 0;
+}
+.announcement__arrow {
+  opacity: 0.72;
 }
 .announcement + :deep(.page) {
   padding-top: var(--space-lg);

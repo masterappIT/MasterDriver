@@ -56,7 +56,7 @@ watch(
 const visible = computed(() => {
   if (!active || !ready.value) return false;
   if (isRequired.value) return true;
-  return check.value.status === 'optional' && popups.updateNotice !== 'shown';
+  return check.value.status === 'optional' && popups.updateNotice === 'none';
 });
 
 watchEffect(() => {

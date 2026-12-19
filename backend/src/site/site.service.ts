@@ -15,6 +15,7 @@ import type {
   LimitSettingUpdate,
   SeoSiteUpdate,
   UpdateNoticeLanguage,
+  UpdateNoticeSetting,
 } from '@masterdriver/shared';
 import { APP_INTEREST_CHOICES } from '@masterdriver/shared';
 import type { Prisma } from '../../generated/prisma';
@@ -110,32 +111,64 @@ export class SiteService {
     return { hant: notice.hantMime ? url('zh-Hant') : null, hans: notice.hansMime ? url('zh-Hans') : null };
   }
 
-  /** What 一般設定 shows: the pictures, the switch, and how many users closed the notice of this version. */
+  /** What 一般設定 shows: the pictures, the switch, optional click target, and how many users closed this version. */
   async updateNoticeStatus() {
     const notice = await this.updateNotice();
     const [seen, users] = await Promise.all([
       notice.version > 0 ? this.prisma.user.count({ where: { updateNoticeSeen: { gte: notice.version } } }) : 0,
       this.prisma.user.count({ where: { suspendedAt: null } }),
     ]);
-    return { enabled: notice.enabled, version: notice.version, images: this.noticeImages(notice), seen, users, updatedAt: notice.updatedAt.toISOString() };
+    return {
+      enabled: notice.enabled,
+      version: notice.version,
+      images: this.noticeImages(notice),
+      targetUrl: notice.targetUrl,
+      seen,
+      users,
+      updatedAt: notice.updatedAt.toISOString(),
+    };
   }
 
   /** A new picture is a new notice: the version goes up, so every driver sees it once more. */
   async setUpdateNoticeImage(language: UpdateNoticeLanguage, dataUrl: string, actor: string) {
-    const image = decodeQrImage(dataUrl);
-    if (!image) throw apiError(HttpStatus.BAD_REQUEST, 'NOTICE_IMAGE_INVALID', 'Upload a PNG, JPEG or WebP image up to 400 KB');
-    await this.updateNotice();
-    const picture = language === 'zh-Hans' ? { hansMime: image.mime, hansImage: image.bytes } : { hantMime: image.mime, hantImage: image.bytes };
-    await this.prisma.updateNotice.update({ where: { id: DEFAULT_ID }, data: { ...picture, version: { increment: 1 }, updatedBy: actor } });
+    return this.updateUpdateNotice(language === 'zh-Hans' ? { hansImage: dataUrl } : { hantImage: dataUrl }, actor);
+  }
+
+  /**
+   * Updates the popup ad atomically: switch, optional click target, Traditional/Simplified images,
+   * or removing the Simplified image. Only uploading a new image bumps `version` (at most once per
+   * save even when both languages are uploaded together); switching on/off, changing `targetUrl`, or
+   * removing the Simplified image keeps the current version so drivers who closed it are not re-prompted.
+   */
+  async updateUpdateNotice(input: UpdateNoticeSetting, actor: string) {
+    const hant = input.hantImage !== undefined ? decodeQrImage(input.hantImage) : null;
+    if (input.hantImage !== undefined && !hant) {
+      throw apiError(HttpStatus.BAD_REQUEST, 'NOTICE_IMAGE_INVALID', 'Upload a PNG, JPEG or WebP image up to 400 KB');
+    }
+    const hans = input.hansImage !== undefined ? decodeQrImage(input.hansImage) : null;
+    if (input.hansImage !== undefined && !hans) {
+      throw apiError(HttpStatus.BAD_REQUEST, 'NOTICE_IMAGE_INVALID', 'Upload a PNG, JPEG or WebP image up to 400 KB');
+    }
+    const notice = await this.updateNotice();
+    if (input.enabled === true && !hant && !notice.hantMime) {
+      throw apiError(HttpStatus.BAD_REQUEST, 'NOTICE_IMAGE_MISSING', 'Upload the Traditional picture first');
+    }
+    const hasNewImage = Boolean(hant || hans);
+    const data: Prisma.UpdateNoticeUpdateInput = {
+      updatedBy: actor,
+      ...(input.enabled !== undefined ? { enabled: input.enabled } : {}),
+      ...(input.targetUrl !== undefined ? { targetUrl: input.targetUrl } : {}),
+      ...(hant ? { hantMime: hant.mime, hantImage: hant.bytes } : {}),
+      ...(hans ? { hansMime: hans.mime, hansImage: hans.bytes } : input.removeHans ? { hansMime: null, hansImage: null } : {}),
+      ...(hasNewImage ? { version: { increment: 1 } } : {}),
+    };
+    await this.prisma.updateNotice.update({ where: { id: DEFAULT_ID }, data });
     return this.updateNoticeStatus();
   }
 
   /** On or off; the version stays, so a driver who closed it does not see it again. */
   async setUpdateNoticeEnabled(enabled: boolean, actor: string) {
-    const notice = await this.updateNotice();
-    if (enabled && !notice.hantMime) throw apiError(HttpStatus.BAD_REQUEST, 'NOTICE_IMAGE_MISSING', 'Upload the Traditional picture first');
-    await this.prisma.updateNotice.update({ where: { id: DEFAULT_ID }, data: { enabled, updatedBy: actor } });
-    return this.updateNoticeStatus();
+    return this.updateUpdateNotice({ enabled }, actor);
   }
 
   async updateNoticeImage(language: UpdateNoticeLanguage) {
@@ -153,12 +186,12 @@ export class SiteService {
   async updateNoticeFor(userId: string) {
     const notice = await this.prisma.updateNotice.findUnique({
       where: { id: DEFAULT_ID },
-      select: { enabled: true, version: true, hantMime: true, hansMime: true },
+      select: { enabled: true, version: true, hantMime: true, hansMime: true, targetUrl: true },
     });
     if (!notice?.enabled || notice.version === 0 || !notice.hantMime) return { notice: null };
     const user = await this.prisma.user.findUnique({ where: { id: userId }, select: { updateNoticeSeen: true } });
     if (!user || user.updateNoticeSeen >= notice.version) return { notice: null };
-    return { notice: { version: notice.version, images: this.noticeImages(notice) } };
+    return { notice: { version: notice.version, images: this.noticeImages(notice), targetUrl: notice.targetUrl || null } };
   }
 
   /** Closed: never again for this version, on any phone. An older version never undoes a newer one. */
@@ -312,6 +345,10 @@ export class SiteService {
       upgradeUrl: setting.upgradeUrl || null,
       support: { wechatId: setting.supportWechatId || null, whatsapp: setting.supportWhatsapp || null },
       announcement: setting.announcementEnabled && setting.announcementText ? setting.announcementText : null,
+      announcementTarget:
+        setting.announcementEnabled && setting.announcementText && setting.announcementTarget
+          ? setting.announcementTarget
+          : null,
       appReleases: {
         android: this.publicRelease(releases.android),
         ios: this.publicRelease(releases.ios),

@@ -280,8 +280,20 @@ export class AdminSiteController {
   @Put('settings/update-notice')
   @AdminRoles(...WRITE_ROLES)
   async setUpdateNotice(@Body(new ZodPipe(updateNoticeSettingSchema)) body: UpdateNoticeSetting, @CurrentAdmin() admin: AdminUser, @Req() request: Request) {
-    const result = await this.site.setUpdateNoticeEnabled(body.enabled, `admin:${admin.username}`);
-    await this.log(admin, 'settings.updateNotice', request, { action: body.enabled ? 'on' : 'off' });
+    const result = await this.site.updateUpdateNotice(body, `admin:${admin.username}`);
+    const fields = Object.keys(body);
+    const languages = [
+      ...(body.hantImage !== undefined ? ['zh-Hant'] : []),
+      ...(body.hansImage !== undefined ? ['zh-Hans'] : []),
+    ];
+    await this.log(admin, 'settings.updateNotice', request, {
+      fields,
+      ...(body.enabled !== undefined ? { enabled: body.enabled } : {}),
+      ...(body.targetUrl !== undefined ? { targetUrl: body.targetUrl } : {}),
+      ...(languages.length ? { uploadedLanguages: languages } : {}),
+      ...(body.removeHans ? { removedSimplified: true } : {}),
+      version: result.version,
+    });
     return result;
   }
 

@@ -36,8 +36,8 @@ async function bootstrap() {
   // 數據流監控 counts every request when its answer has gone out.
   const { ObservabilityService } = await import('./observability/observability.service');
   app.use(app.get(ObservabilityService).middleware);
-  // Room for a QR image upload (at most 400 KB, about 540 KB as base64).
-  app.useBodyParser('json', { limit: '1mb' });
+  // Room for uploading both Traditional and Simplified popup-ad images at once (up to 400 KB each, ~1.1 MB as base64).
+  app.useBodyParser('json', { limit: '2mb' });
   app.setGlobalPrefix('api');
   app.enableShutdownHooks();
   await app.listen(config.port);

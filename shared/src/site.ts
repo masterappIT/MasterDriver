@@ -1,5 +1,8 @@
 import { z } from 'zod';
+import { ANNOUNCEMENT_INTERNAL_TARGETS, isValidAnnouncementTarget } from './announcement-targets';
 import { APP_INTEREST_CHOICES, APP_INTEREST_NOTE_MAX, validAppInterest } from './app-interest';
+
+export { ANNOUNCEMENT_INTERNAL_TARGETS, isValidAnnouncementTarget };
 
 /** Empty, or an https:// URL. Anything else (javascript:, http:) is rejected. */
 const httpsUrl = z
@@ -7,6 +10,12 @@ const httpsUrl = z
   .trim()
   .max(500)
   .refine((value) => value === '' || /^https:\/\/[^\s]+$/i.test(value), { message: 'HTTPS_URL_REQUIRED' });
+
+export const announcementTargetSchema = z
+  .string()
+  .trim()
+  .max(500)
+  .refine(isValidAnnouncementTarget, { message: 'ANNOUNCEMENT_TARGET_INVALID' });
 
 /** Site-verification tokens and analytics ids are plain identifiers, never markup. */
 const token = z
@@ -26,6 +35,7 @@ export const appSettingUpdateSchema = z
     privacyText: text(20_000),
     announcementText: text(300),
     announcementEnabled: z.boolean(),
+    announcementTarget: announcementTargetSchema,
   })
   .partial();
 export type AppSettingUpdate = z.infer<typeof appSettingUpdateSchema>;
@@ -42,7 +52,24 @@ export const UPDATE_NOTICE_LANGUAGES = ['zh-Hant', 'zh-Hans'] as const;
 export type UpdateNoticeLanguage = (typeof UPDATE_NOTICE_LANGUAGES)[number];
 export const updateNoticeImageSchema = z.object({ language: z.enum(UPDATE_NOTICE_LANGUAGES), image: z.string().max(600_000) });
 export type UpdateNoticeImage = z.infer<typeof updateNoticeImageSchema>;
-export const updateNoticeSettingSchema = z.object({ enabled: z.boolean() });
+export const updateNoticeSettingSchema = z
+  .object({
+    enabled: z.boolean(),
+    targetUrl: announcementTargetSchema,
+    hantImage: z.string().max(600_000),
+    hansImage: z.string().max(600_000),
+    removeHans: z.boolean(),
+  })
+  .partial()
+  .refine(
+    (value) =>
+      value.enabled !== undefined ||
+      value.targetUrl !== undefined ||
+      value.hantImage !== undefined ||
+      value.hansImage !== undefined ||
+      value.removeHans !== undefined,
+    { message: 'NOTHING_TO_UPDATE' },
+  );
 export type UpdateNoticeSetting = z.infer<typeof updateNoticeSettingSchema>;
 /** The driver closed the notice of this version. */
 export const updateNoticeSeenSchema = z.object({ version: z.number().int().min(1) });

@@ -168,6 +168,10 @@ export function initNativeLifecycle(router: Router) {
       void appPlugin.exitApp?.();
       return;
     }
+    if (popups.updateNotice === 'shown' && popups.closeUpdateNotice) {
+      popups.closeUpdateNotice();
+      return;
+    }
     const current = router.currentRoute.value.path;
     if (ROOT_PATHS.has(current) || !canGoBack) {
       void appPlugin.exitApp?.();

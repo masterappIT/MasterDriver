@@ -138,7 +138,7 @@ onMounted(load);
             <small>{{ data.radar.announcement.enabled ? (data.radar.announcement.text || '（無文字）') : '司機端頂部' }}</small>
           </RouterLink>
           <RouterLink to="/outreach?tab=notices" class="dashboard__radar-item" :class="{ 'is-on': data.radar.updateNotice.enabled }">
-            <span>更新說明彈窗</span>
+            <span>彈窗廣告</span>
             <strong>{{ data.radar.updateNotice.enabled ? '顯示中' : '已關閉' }}</strong>
             <small>{{ data.radar.updateNotice.version ? `版本 v${data.radar.updateNotice.version}` : '未上傳圖片' }}</small>
           </RouterLink>

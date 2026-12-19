@@ -655,6 +655,7 @@ model AppSetting {
   privacyText         String   @default("")
   announcementText    String   @default("")
   announcementEnabled Boolean  @default(false)
+  announcementTarget  String   @default("")
   updatedAt           DateTime @updatedAt
   updatedBy           String?
 }
@@ -671,6 +672,7 @@ model UpdateNotice {
   hantImage Bytes?
   hansMime  String?
   hansImage Bytes?
+  targetUrl String   @default("")
   updatedAt DateTime @updatedAt
   updatedBy String?
 }
