@@ -15,7 +15,7 @@ import { activeLocale, t } from '../i18n';
 const OTHER = '__other__';
 const country = defineModel<string>('country', { required: true });
 const phone = defineModel<string>('phone', { required: true });
-defineProps<{ id?: string }>();
+withDefaults(defineProps<{ id?: string; autocomplete?: string }>(), { autocomplete: 'off' });
 
 const customMode = ref(Boolean(country.value && !PASSENGER_COUNTRY_CODES.includes(country.value)));
 let fromCustomInput = false;
@@ -82,7 +82,7 @@ function optionLabel(code: string, zhHant: string, zhHans: string, en: string) {
       class="line-input"
       type="tel"
       inputmode="tel"
-      autocomplete="off"
+      :autocomplete="autocomplete"
       maxlength="20"
       :placeholder="t(passengerPhonePlaceholder(country))"
       required

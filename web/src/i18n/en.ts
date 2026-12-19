@@ -98,6 +98,23 @@ const EXACT: Record<string, string> = {
     "This is the driver's personal page. MasterDriver does not vet drivers or guarantee services. Fares and trip details are agreed directly with the driver; the platform collects no payment.",
   檢舉這個頁面: 'Report this page',
   '請向介紹你來的司機要一條新的連結。': 'Please ask the driver who shared this link for a new one.',
+  看大圖: 'Zoom',
+  展開全文: 'Read more',
+  收合: 'Show less',
+  限時特價車: 'Special Deal',
+  行程資料: 'Trip Details',
+  聯絡方式: 'Contact Info',
+  後天: 'In 2 days',
+  互換出發地與目的地: 'Swap pickup and drop-off',
+  改回原路返回: 'Use reverse route',
+  '航班號（選填，方便司機查詢延誤）': 'Flight No. (optional, for delay tracking)',
+  '例如：CX888': 'e.g. CX888',
+  '已自動帶入上次聯絡資料，可隨時修改': 'Prefilled from your last visit (saved on this device).',
+  清除: 'Clear',
+  '送出中…': 'Sending…',
+  請選擇未來的上車時間: 'Please choose a pickup time in the future.',
+  減少: 'Decrease',
+  增加: 'Increase',
 
   // Plate kinds & vehicle regions
   單牌: 'Single-Plate',
@@ -308,6 +325,10 @@ const PATTERNS: readonly [RegExp, (...groups: string[]) => string][] = [
   [/^原價 (.+)$/, (price) => `Reg. ${price}`],
   [/^預約，包車 (.+)$/, (price) => `Book Private Car · ${price}`],
   [/^不填就是 (.+)$/, (place) => `Leave blank for ${place}`],
+  [
+    /^超出此車座位數（(\d+)座車建議最多 (\d+) 位乘客），送出後司機可協助安排大車或多車報價。$/,
+    (seats, max) => `Exceeds this ${seats}-seater capacity (recommended max ${max} pax). You can still submit; the driver can quote a larger or extra car.`,
+  ],
 ];
 
 const CHARTER_EXTRA_EN: Record<string, string> = {

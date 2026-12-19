@@ -14,6 +14,7 @@ import { APP_CONFIG, type AppConfig } from '../config';
 import { randomCode } from '../common/crypto';
 import { apiError } from '../common/errors';
 import { readLimits } from '../common/limits';
+import { ACTIVE } from '../deals/deal-hold';
 import { MasterBoxCustomers } from '../masterbox/masterbox-customers';
 import { NotificationsService } from '../notifications/notifications.service';
 import { telemetry } from '../observability/telemetry';
@@ -202,7 +203,13 @@ export class ProfilePagesService {
     if (!page || (!page.published && page.userId !== viewerId)) throw this.pageNotFound();
     const view = await this.view(page);
     // A page from when several photos were allowed shows its newest; the owner removes the rest in their settings.
-    return { ...view, photos: view.photos.slice(-PROFILE_PHOTO_MAX), published: page.published, mine: page.userId === viewerId };
+    return {
+      ...view,
+      photos: view.photos.slice(-PROFILE_PHOTO_MAX),
+      openDeals: await this.openDealsFor(page.userId),
+      published: page.published,
+      mine: page.userId === viewerId,
+    };
   }
 
   async createBooking(code: string, input: BookingCreate, ip: string | undefined, now = new Date()) {
@@ -389,6 +396,46 @@ export class ProfilePagesService {
     return this.prisma.order.count({ where: { claimedById: userId, status: 'COMPLETED' } });
   }
 
+  /** This driver's own open, unexpired, not-full special deals (at most 5). */
+  private async openDealsFor(userId: string, now = new Date()) {
+    const rows = await this.prisma.deal.findMany({
+      where: { driverId: userId, status: 'OPEN', deletedAt: null },
+      orderBy: { pickupAt: 'asc' },
+      take: 12,
+      select: {
+        code: true,
+        status: true,
+        pickupAt: true,
+        pickupUntil: true,
+        origin: true,
+        destination: true,
+        priceMinor: true,
+        currency: true,
+        originalPriceMinor: true,
+        maxPassengers: true,
+        maxLuggage: true,
+        maxBookings: true,
+        autoAccept: true,
+        bookings: { where: { status: { in: ACTIVE } }, select: { id: true } },
+      },
+    });
+    return rows
+      .filter((deal) => (deal.pickupUntil ?? deal.pickupAt) > now && (deal.maxBookings === null || deal.bookings.length < deal.maxBookings))
+      .slice(0, 5)
+      .map((deal) => ({
+        code: deal.code,
+        pickupAt: deal.pickupAt.toISOString(),
+        pickupUntil: deal.pickupUntil?.toISOString() ?? null,
+        origin: deal.origin,
+        destination: deal.destination,
+        price: money(deal.priceMinor, deal.currency),
+        originalPrice: money(deal.originalPriceMinor, deal.currency),
+        maxPassengers: deal.maxPassengers,
+        maxLuggage: deal.maxLuggage,
+        autoAccept: deal.autoAccept,
+      }));
+  }
+
   private async view(page: PageRow) {
     const profile = page.user.profile;
     return {
@@ -398,6 +445,8 @@ export class ProfilePagesService {
       seats: profile?.seats ?? null,
       color: profile?.color ?? null,
       plateType: profile?.plateType ?? null,
+      // Where their plates are from (「香港」「粵Z」), never the numbers.
+      plateRegions: profile ? plateRegions(profile) : [],
       intro: page.intro,
       enName: page.enName,
       enIntro: page.enIntro,
@@ -428,8 +477,6 @@ export class ProfilePagesService {
       /** 下架 by the platform after a complaint, with the reason the owner is shown. */
       blocked: page.blockedAt ? { at: page.blockedAt.toISOString(), reason: page.blockedReason ?? '' } : null,
       hasDriverProfile: Boolean(page.user.profile),
-      // For the owner's 名片圖: where their plates are from (「香港」「粵Z」), never the numbers.
-      plateRegions: page.user.profile ? plateRegions(page.user.profile) : [],
       url,
       /** What the driver pastes to share the page: a few lines about them, then the link. */
       shareText: profileShareText(view, url),

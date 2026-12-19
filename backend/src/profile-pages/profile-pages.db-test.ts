@@ -354,3 +354,73 @@ test('multilingual profile card, international passenger booking, bilingual quot
   assert.deepEqual(passengerView.quoteTags, ['TOLLS_INCLUDED', 'AIRPORT_WAIT_60']);
   assert.match(passengerView.confirmUrl ?? '', /^\/c\/.+\?lang=en$/);
 });
+
+test('publicPage returns plateRegions without plate numbers and only the driver own valid open deals', async () => {
+  const { userId, code } = await publishedPage('陳師傅');
+  const pageRow = await ctx.prisma.profilePage.findUniqueOrThrow({ where: { code }, select: { id: true } });
+  await ctx.prisma.driverProfile.update({
+    where: { userId },
+    data: { hkPlate: 'AB1234', mainlandPlate: '粵Z·AB12港', plateType: 'DUAL' },
+  });
+  const otherId = await createDriver(ctx, '李師傅');
+
+  const tomorrow = new Date(Date.now() + 86_400_000);
+  const yesterday = new Date(Date.now() - 86_400_000);
+  const baseDeal = {
+    driverId: userId,
+    pickupAt: tomorrow,
+    origin: '深圳灣口岸',
+    destination: '香港國際機場',
+    priceMinor: 42000,
+    originalPriceMinor: 58000,
+    currency: 'CNY' as const,
+  };
+
+  // 1. Valid open deal (should appear)
+  const valid = await ctx.prisma.deal.create({ data: { ...baseDeal, code: 'OPENDEAL01', maxPassengers: 6, maxLuggage: 4, autoAccept: true } });
+  // 2. Closed deal (should not appear)
+  await ctx.prisma.deal.create({ data: { ...baseDeal, code: 'CLOSEDDEAL', status: 'CLOSED', closedAt: new Date() } });
+  // 3. Expired deal (should not appear)
+  await ctx.prisma.deal.create({ data: { ...baseDeal, code: 'EXPIRED001', pickupAt: yesterday } });
+  // 4. Full deal (should not appear)
+  const full = await ctx.prisma.deal.create({ data: { ...baseDeal, code: 'FULLDEAL01', maxBookings: 1 } });
+  await ctx.prisma.bookingRequest.create({
+    data: {
+      pageId: pageRow.id,
+      dealId: full.id,
+      code: 'BOOKINGFULL00001',
+      status: 'PENDING',
+      pickupAt: tomorrow,
+      origin: baseDeal.origin,
+      destination: baseDeal.destination,
+      passengers: 2,
+      luggage: 1,
+      passengerName: '王小姐',
+      passengerContact: '+852 91234567',
+    },
+  });
+  // 5. Deleted deal (should not appear)
+  await ctx.prisma.deal.create({ data: { ...baseDeal, code: 'DELETED001', deletedAt: new Date() } });
+  // 6. Another driver's open deal (should not appear)
+  await ctx.prisma.deal.create({ data: { ...baseDeal, driverId: otherId, code: 'OTHERDRIV1' } });
+
+  const shown = await ctx.profilePages.publicPage(code);
+  assert.deepEqual(shown.plateRegions, ['香港', '粵Z']);
+  const serialized = JSON.stringify(shown);
+  assert.equal(serialized.includes('AB1234'), false, 'must never leak HK plate number');
+  assert.equal(serialized.includes('粵Z·AB12港'), false, 'must never leak mainland plate number');
+
+  assert.equal(shown.openDeals.length, 1);
+  assert.deepEqual(shown.openDeals[0], {
+    code: valid.code,
+    pickupAt: tomorrow.toISOString(),
+    pickupUntil: null,
+    origin: '深圳灣口岸',
+    destination: '香港國際機場',
+    price: { amount: 420, currency: 'CNY' },
+    originalPrice: { amount: 580, currency: 'CNY' },
+    maxPassengers: 6,
+    maxLuggage: 4,
+    autoAccept: true,
+  });
+});
