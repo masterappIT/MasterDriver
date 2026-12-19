@@ -5,7 +5,6 @@ import { formatPassengerPhone, isValidPassengerPhone, passengerPhoneErrorText } 
 import { api, errorText } from '../api';
 import { DEAL_STATE, dealLimits, dealTime, type PublicDeal } from '../deal';
 import CarpoolCarCard from '../components/CarpoolCar.vue';
-import DateTimeSheet from '../components/DateTimeSheet.vue';
 import PageBack from '../components/PageBack.vue';
 import PhoneField from '../components/PhoneField.vue';
 import PublicLanguage from '../components/PublicLanguage.vue';
@@ -163,14 +162,17 @@ onMounted(load);
           {{ deal.autoAccept ? t('送出就訂到，整部車給你這一組。不用註冊，也不用先付款。') : t('送出後等司機確認，整部車給你這一組。不用註冊，也不用先付款。') }}
         </p>
         <div v-if="formError" class="notice error">{{ formError }}</div>
-        <DateTimeSheet
-          v-if="deal.pickupUntil"
-          v-model="form.pickupAt"
-          label="出發時間（香港時間）"
-          :min="earliest"
-          :max="toLocalInput(new Date(deal.pickupUntil))"
-          required
-        />
+        <label v-if="deal.pickupUntil" class="line-field">
+          <span>{{ t('出發時間（香港時間）') }}</span>
+          <input
+            v-model="form.pickupAt"
+            class="line-input"
+            type="datetime-local"
+            :min="earliest"
+            :max="toLocalInput(new Date(deal.pickupUntil))"
+            required
+          />
+        </label>
         <div class="deal-public__pair">
           <label class="line-field">
             <span>{{ t('人數') }}</span>

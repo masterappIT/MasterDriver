@@ -14,7 +14,6 @@ import { api, errorText } from '../api';
 import AppIcon from '../components/AppIcon.vue';
 import BrandMark from '../components/BrandMark.vue';
 import ContactLines from '../components/ContactLines.vue';
-import DateTimeSheet from '../components/DateTimeSheet.vue';
 import { fromLocalInput, plateKind, toLocalInput } from '../format';
 import PageBack from '../components/PageBack.vue';
 import PhoneField from '../components/PhoneField.vue';
@@ -282,12 +281,10 @@ onBeforeUnmount(() => watcher?.disconnect());
         <span class="section-label">{{ t('預約行程') }}</span>
         <p class="hint profile__form-hint">{{ t('送出後司機會回覆報價。不用註冊，也不用先付款。') }}</p>
         <div v-if="formError" class="notice error">{{ formError }}</div>
-        <DateTimeSheet
-          id="booking-pickup"
-          v-model="form.pickupAt"
-          :label="form.roundTrip ? '去程日期時間（香港時間）' : '出發時間'"
-          required
-        />
+        <label class="line-field">
+          <span>{{ form.roundTrip ? t('去程日期時間（香港時間）') : t('日期時間（香港時間）') }}</span>
+          <input id="booking-pickup" v-model="form.pickupAt" class="line-input" type="datetime-local" required />
+        </label>
         <div class="segment segment--block profile__mode" role="group" :aria-label="t('直達、往返或接駁')">
           <button type="button" :aria-pressed="!form.transfer && !form.roundTrip" @click="setMode('direct')">{{ t('直達') }}</button>
           <button type="button" :aria-pressed="form.roundTrip" @click="setMode('roundTrip')">{{ t('往返') }}</button>
@@ -296,13 +293,10 @@ onBeforeUnmount(() => watcher?.disconnect());
         <p v-if="form.transfer" class="hint profile__mode-hint">{{ t('中途換一次車，由兩位司機接送，你只付一個價錢。在哪裡換車由司機安排。') }}</p>
         <template v-if="form.roundTrip">
           <p class="hint profile__mode-hint">{{ t('去程到目的地，回程預設原路回來，一個價錢。') }}</p>
-          <DateTimeSheet
-            id="booking-return"
-            v-model="form.returnPickupAt"
-            label="回程時間"
-            :min="form.pickupAt"
-            required
-          />
+          <label class="line-field">
+            <span>{{ t('回程時間（香港時間）') }}</span>
+            <input id="booking-return" v-model="form.returnPickupAt" class="line-input" type="datetime-local" :min="form.pickupAt" required />
+          </label>
         </template>
         <ol class="route-inputs profile__route">
           <li class="route-inputs__stop route-inputs__stop--origin">
