@@ -24,7 +24,7 @@ test('looks up public IPs and keeps private and unknown fallbacks', () => {
     requested.push(ip);
     return sample;
   };
-  assert.deepEqual(placeFromGeoIp('8.8.8.8', lookup), { region: '美國 · California', area: 'OTHER' });
+  assert.deepEqual(placeFromGeoIp('8.8.8.8', lookup), { region: '美國 · California · Mountain View', area: 'OTHER' });
   assert.deepEqual(requested, ['8.8.8.8']);
   assert.equal(placeFromGeoIp('192.168.1.4', lookup).region, '本機／內網');
   assert.equal(placeFromGeoIp('169.254.1.1', lookup).area, 'INTERNAL');
@@ -38,6 +38,27 @@ test('mainland, Hong Kong and Macau are told apart by country code', () => {
   assert.deepEqual(placeFromGeoIp('1.2.3.4', at('CN', '中国')), { region: '中国', area: 'MAINLAND' });
   assert.equal(placeFromGeoIp('1.2.3.4', at('HK', '香港')).area, 'HONG_KONG');
   assert.equal(placeFromGeoIp('1.2.3.4', at('MO', '澳门')).area, 'MACAU');
+});
+
+test('keeps country, subdivision and city while deduplicating identical names', () => {
+  const withPlace = (
+    iso: string,
+    country: string,
+    subdivision?: string,
+    city?: string,
+  ) =>
+    () =>
+      ({
+        country: { iso_code: iso, names: { 'zh-CN': country } },
+        ...(subdivision ? { subdivisions: [{ names: { 'zh-CN': subdivision } }] } : {}),
+        ...(city ? { city: { names: { 'zh-CN': city } } } : {}),
+      }) as unknown as CityResponse;
+
+  assert.equal(placeFromGeoIp('1.2.3.4', withPlace('HK', '香港', undefined, 'Hong Kong')).region, '香港');
+  assert.equal(placeFromGeoIp('1.2.3.4', withPlace('HK', '香港', undefined, 'Kowloon')).region, '香港 · Kowloon');
+  assert.equal(placeFromGeoIp('1.2.3.4', withPlace('CN', '中国', '广东省', '深圳市')).region, '中国 · 广东省 · 深圳市');
+  assert.equal(placeFromGeoIp('1.2.3.4', withPlace('CN', '中国', '北京市', '北京')).region, '中国 · 北京市');
+  assert.equal(placeFromGeoIp('1.2.3.4', withPlace('SG', '新加坡', undefined, 'Singapore')).region, '新加坡');
 });
 
 test('lookup failures are not cached but genuine unknown results are', async () => {

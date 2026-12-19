@@ -47,6 +47,24 @@ export function isPrivateIp(ip: string) {
 
 const AREA_BY_COUNTRY: Record<string, Area> = { CN: 'MAINLAND', HK: 'HONG_KONG', MO: 'MACAU' };
 
+const PLACE_ALIASES: Record<string, string> = {
+  'hong kong': '香港',
+  'hong kong sar': '香港',
+  macau: '澳門',
+  macao: '澳門',
+  澳门: '澳門',
+  singapore: '新加坡',
+};
+
+function placeKey(name: string): string {
+  const lowered = name
+    .trim()
+    .toLowerCase()
+    .replace(/(特别行政区|特別行政區|自治区|自治區|省|市|区|區)$/u, '')
+    .trim();
+  return PLACE_ALIASES[lowered] ?? lowered;
+}
+
 export function placeFromGeoIp(ip: string | undefined, lookup: (ip: string) => CityResponse | null): Place {
   const normalized = normalizeIp(ip);
   if (isPrivateIp(normalized ?? '')) return INTERNAL;
@@ -54,7 +72,17 @@ export function placeFromGeoIp(ip: string | undefined, lookup: (ip: string) => C
   const country = record?.country?.names?.['zh-CN'] || record?.country?.names?.en;
   const subdivision = record?.subdivisions?.[0]?.names?.['zh-CN'] || record?.subdivisions?.[0]?.names?.en;
   const city = record?.city?.names?.['zh-CN'] || record?.city?.names?.en;
-  const region = [country, subdivision || city].filter(Boolean).join(' · ');
+  const seen = new Set<string>();
+  const parts: string[] = [];
+  for (const raw of [country, subdivision, city]) {
+    const trimmed = raw?.trim();
+    if (!trimmed) continue;
+    const key = placeKey(trimmed);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    parts.push(trimmed);
+  }
+  const region = parts.join(' · ');
   if (!region) return UNKNOWN;
   return { region, area: AREA_BY_COUNTRY[record?.country?.iso_code ?? ''] ?? 'OTHER' };
 }

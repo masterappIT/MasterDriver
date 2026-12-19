@@ -1392,6 +1392,7 @@ model ObservabilityRequestStat {
 model ObservabilityLoadStat {
   day          DateTime @db.Date
   area         String
+  region       String   @default("未知地區")
   client       String
   page         String
   readyCount   Int      @default(0)
@@ -1405,7 +1406,7 @@ model ObservabilityLoadStat {
   totalDataMs  BigInt   @default(0)
   updatedAt    DateTime @updatedAt
 
-  @@id([day, area, client, page])
+  @@id([day, area, region, client, page])
 }
 
 /// One API instance's live state: who was active in the last 5 minutes and which notification

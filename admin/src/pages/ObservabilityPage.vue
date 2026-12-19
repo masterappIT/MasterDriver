@@ -45,8 +45,21 @@ interface ClientLoadRow extends LoadStatsRow {
 interface AreaLoadRow extends LoadStatsRow {
   area: string;
 }
+interface RegionLoadRow extends LoadStatsRow {
+  region: string;
+  area: string;
+}
 interface PageLoadRow extends LoadStatsRow {
   page: string;
+}
+interface RegionMetricRow {
+  region: string;
+  area: string;
+  count: number;
+  errors: number;
+  clientErrors: number;
+  slow: number;
+  averageMs: number | null;
 }
 interface Snapshot {
   type: 'snapshot';
@@ -57,8 +70,9 @@ interface Snapshot {
   presence: { activity: Record<string, PresenceBucket>; connections: Record<string, PresenceBucket>; windowMs: number };
   regions: { region: string; source: string; client: string; count: number }[];
   areas: { area: string; count: number; errors: number; clientErrors: number; slow: number; averageMs: number | null }[];
+  regionMetrics?: RegionMetricRow[];
   clients: { client: Client; source: string; count: number }[];
-  loads?: { byClient: ClientLoadRow[]; byArea: AreaLoadRow[]; byPage?: PageLoadRow[] };
+  loads?: { byClient: ClientLoadRow[]; byArea: AreaLoadRow[]; byRegion?: RegionLoadRow[]; byPage?: PageLoadRow[] };
   business: { orders: number; claimsWon: number; claimsLost: number; confirmed: number; completed: number; cancelled: number; bookings: number; users: number };
   sms: { today: { provider: string; route: string; status: string; count: number }[]; lastSent: { provider: string; route: string; at: string | null }[] };
   streams: { open: number; capacity: number; perInstance: number };
@@ -383,6 +397,20 @@ const clientLoadRows = computed(() =>
 const areaLoadRows = computed(() =>
   [...(snapshot.value?.loads?.byArea ?? [])].sort((a, b) => AREA_ORDER.indexOf(a.area) - AREA_ORDER.indexOf(b.area)),
 );
+const regionMetricRows = computed(() => {
+  if (snapshot.value?.regionMetrics) {
+    return [...snapshot.value.regionMetrics]
+      .sort((a, b) => b.count - a.count)
+      .map((row) => ({ ...row, errorRate: row.count ? (row.errors / row.count) * 100 : 0 }));
+  }
+  return areaRows.value.map((row) => ({ ...row, region: AREA_LABEL[row.area] ?? row.area }));
+});
+const regionLoadRows = computed(() => {
+  if (snapshot.value?.loads?.byRegion) {
+    return [...snapshot.value.loads.byRegion].sort((a, b) => b.openings + b.stalled - (a.openings + a.stalled));
+  }
+  return areaLoadRows.value.map((row) => ({ ...row, region: AREA_LABEL[row.area] ?? row.area }));
+});
 
 function pageSceneLabel(page: string): string {
   if (page === '/app') return '司機首頁';
@@ -677,7 +705,7 @@ const eventState = (event: LiveEvent) =>
       <section class="mt-card">
         <div class="mt-card-head">
           <div>
-            <h2>地區速度與錯誤</h2>
+            <h2>國家／地區速度與錯誤</h2>
             <p>伺服器處理時間（不含手機到伺服器的網路時間）；錯誤指 500 以上伺服器出錯。</p>
           </div>
           <span class="mt-muted">資料狀態：{{ snapshotState }}</span>
@@ -685,11 +713,11 @@ const eventState = (event: LiveEvent) =>
         <div class="mt-table-wrap">
           <table class="mt-table">
             <thead>
-              <tr><th>地區</th><th class="num">請求</th><th class="num">平均處理</th><th class="num">慢（≥800 ms）</th><th class="num">錯誤</th><th class="num">錯誤率</th><th class="num">用戶端錯誤</th></tr>
+              <tr><th>國家／地區</th><th class="num">請求</th><th class="num">平均處理</th><th class="num">慢（≥800 ms）</th><th class="num">錯誤</th><th class="num">錯誤率</th><th class="num">用戶端錯誤</th></tr>
             </thead>
             <tbody>
-              <tr v-for="row in areaRows" :key="row.area" :class="{ 'obs-row-critical': row.errorRate >= 1 }">
-                <td>{{ AREA_LABEL[row.area] ?? row.area }}</td>
+              <tr v-for="row in regionMetricRows" :key="`${row.area}-${row.region}`" :class="{ 'obs-row-critical': row.errorRate >= 1 }">
+                <td>{{ row.region }}</td>
                 <td class="num">{{ row.count }}</td>
                 <td class="num">{{ row.averageMs == null ? '—' : `${row.averageMs} ms` }}</td>
                 <td class="num">{{ row.slow }}</td>
@@ -697,7 +725,7 @@ const eventState = (event: LiveEvent) =>
                 <td class="num">{{ row.errorRate.toFixed(1) }}%</td>
                 <td class="num">{{ row.clientErrors }}</td>
               </tr>
-              <tr v-if="!areaRows.length">
+              <tr v-if="!regionMetricRows.length">
                 <td colspan="7" class="mt-empty"><span>今天還沒有請求</span></td>
               </tr>
             </tbody>
@@ -739,11 +767,11 @@ const eventState = (event: LiveEvent) =>
           <div class="mt-table-wrap">
             <table class="mt-table">
               <thead>
-                <tr><th>地區</th><th class="num">打開</th><th class="num">快取秒開</th><th class="num">外殼均時</th><th class="num">首屏資料</th><th class="num">慢（≥1.5s）</th><th class="num">卡頓</th><th class="num">離線／失敗</th></tr>
+                <tr><th>國家／地區</th><th class="num">打開</th><th class="num">快取秒開</th><th class="num">外殼均時</th><th class="num">首屏資料</th><th class="num">慢（≥1.5s）</th><th class="num">卡頓</th><th class="num">離線／失敗</th></tr>
               </thead>
               <tbody>
-                <tr v-for="row in areaLoadRows" :key="row.area" :class="{ 'obs-row-critical': row.stalled > 0 }">
-                  <td>{{ AREA_LABEL[row.area] ?? row.area }}</td>
+                <tr v-for="row in regionLoadRows" :key="`${row.area}-${row.region}`" :class="{ 'obs-row-critical': row.stalled > 0 }">
+                  <td>{{ row.region }}</td>
                   <td class="num">{{ row.openings }}</td>
                   <td class="num">{{ cacheRate(row) }}</td>
                   <td class="num">{{ row.avgBootMs == null ? '—' : `${row.avgBootMs} ms` }}</td>
@@ -752,7 +780,7 @@ const eventState = (event: LiveEvent) =>
                   <td class="num" :style="row.stalled > 0 ? 'color: var(--color-danger-text); font-weight: 700' : ''">{{ row.stalled }}</td>
                   <td class="num">{{ row.offline }} / {{ row.failed }}</td>
                 </tr>
-                <tr v-if="!areaLoadRows.length">
+                <tr v-if="!regionLoadRows.length">
                   <td colspan="8" class="mt-empty"><span>今天還沒有地區載入紀錄</span></td>
                 </tr>
               </tbody>

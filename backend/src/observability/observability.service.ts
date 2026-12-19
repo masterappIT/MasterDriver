@@ -43,6 +43,7 @@ interface Counter {
 interface LoadCounter {
   day: Date;
   area: Area;
+  region: string;
   client: Client;
   page: string;
   readyCount: number;
@@ -158,14 +159,14 @@ export class ObservabilityService implements OnModuleInit, OnModuleDestroy {
     const place = await this.resolvePlace(request.ip);
     const client = clientOf(request.headers['user-agent'], request.headers['x-md-client']);
     const page = normalizeReportedPage(report.page);
-    this.countLoad({ day: hongKongDay(now), area: place.area, client, page }, report);
+    this.countLoad({ day: hongKongDay(now), area: place.area, region: place.region, client, page }, report);
     this.loadLogger.log(
       JSON.stringify({ event: 'client-load', ...report, page, region: place.region, area: place.area, client }),
     );
   }
 
-  private countLoad(key: { day: Date; area: Area; client: Client; page: string }, report: LoadReport) {
-    const id = [key.day.toISOString(), key.area, key.client, key.page].join('|');
+  private countLoad(key: { day: Date; area: Area; region: string; client: Client; page: string }, report: LoadReport) {
+    const id = [key.day.toISOString(), key.area, key.region, key.client, key.page].join('|');
     const counter = this.loadCounters.get(id) ?? {
       ...key,
       readyCount: 0,
@@ -378,9 +379,9 @@ export class ObservabilityService implements OnModuleInit, OnModuleDestroy {
         });
       }
       for (const counter of loadCounters) {
-        const { day, area, client, page } = counter;
+        const { day, area, region, client, page } = counter;
         await this.prisma.observabilityLoadStat.upsert({
-          where: { day_area_client_page: { day, area, client, page } },
+          where: { day_area_region_client_page: { day, area, region, client, page } },
           create: {
             ...counter,
             totalBootMs: BigInt(Math.round(counter.totalBootMs)),
@@ -424,7 +425,7 @@ export class ObservabilityService implements OnModuleInit, OnModuleDestroy {
 
   private mergeBackLoads(counters: LoadCounter[]) {
     for (const counter of counters) {
-      const id = [counter.day.toISOString(), counter.area, counter.client, counter.page].join('|');
+      const id = [counter.day.toISOString(), counter.area, counter.region, counter.client, counter.page].join('|');
       const current = this.loadCounters.get(id);
       if (!current) {
         this.loadCounters.set(id, counter);
@@ -512,11 +513,16 @@ export class ObservabilityService implements OnModuleInit, OnModuleDestroy {
     const day = hongKongDay(now);
     // The day's start in real time: 00:00 in Hong Kong is 16:00 UTC the day before.
     const since = new Date(day.getTime() - 8 * 60 * 60 * 1000);
-    const [instances, regions, areas, clients, loadsByClient, loadsByArea, loadsByPage, business, sms, services] = await Promise.all([
+    const [instances, regions, areas, regionMetrics, clients, loadsByClient, loadsByArea, loadsByRegion, loadsByPage, business, sms, services] = await Promise.all([
       this.liveInstances(now),
       this.prisma.observabilityRequestStat.groupBy({ by: ['region', 'source', 'client'], where: { day }, _sum: { count: true } }),
       this.prisma.observabilityRequestStat.groupBy({
         by: ['area'],
+        where: { day, category: 'application' },
+        _sum: { count: true, errors: true, clientErrors: true, slow: true, totalMs: true },
+      }),
+      this.prisma.observabilityRequestStat.groupBy({
+        by: ['region', 'area'],
         where: { day, category: 'application' },
         _sum: { count: true, errors: true, clientErrors: true, slow: true, totalMs: true },
       }),
@@ -538,6 +544,21 @@ export class ObservabilityService implements OnModuleInit, OnModuleDestroy {
       }),
       this.prisma.observabilityLoadStat.groupBy({
         by: ['area'],
+        where: { day },
+        _sum: {
+          readyCount: true,
+          cachedCount: true,
+          slowCount: true,
+          stalledCount: true,
+          failedCount: true,
+          offlineCount: true,
+          totalBootMs: true,
+          dataCount: true,
+          totalDataMs: true,
+        },
+      }),
+      this.prisma.observabilityLoadStat.groupBy({
+        by: ['region', 'area'],
         where: { day },
         _sum: {
           readyCount: true,
@@ -617,10 +638,27 @@ export class ObservabilityService implements OnModuleInit, OnModuleDestroy {
           averageMs: count ? Math.round(Number(row._sum.totalMs ?? 0) / count) : null,
         };
       }),
+      regionMetrics: regionMetrics
+        .map((row) => {
+          const count = row._sum.count ?? 0;
+          return {
+            region: row.region,
+            area: row.area,
+            count,
+            errors: row._sum.errors ?? 0,
+            clientErrors: row._sum.clientErrors ?? 0,
+            slow: row._sum.slow ?? 0,
+            averageMs: count ? Math.round(Number(row._sum.totalMs ?? 0) / count) : null,
+          };
+        })
+        .sort((a, b) => b.count - a.count),
       clients: clients.map((row) => ({ client: row.client, source: row.source, count: row._sum.count ?? 0 })),
       loads: {
         byClient: loadsByClient.map((row) => ({ client: row.client, ...formatLoadRow(row._sum) })),
         byArea: loadsByArea.map((row) => ({ area: row.area, ...formatLoadRow(row._sum) })),
+        byRegion: loadsByRegion
+          .map((row) => ({ region: row.region, area: row.area, ...formatLoadRow(row._sum) }))
+          .sort((a, b) => b.openings + b.stalled - (a.openings + a.stalled)),
         byPage: loadsByPage.map((row) => ({ page: row.page, ...formatLoadRow(row._sum) })),
       },
       business,

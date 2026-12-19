@@ -55,6 +55,7 @@ test('requests are counted by place, part and browser, added up across flushes; 
 
   const snapshot = await service.snapshot();
   assert.deepEqual(snapshot.areas.map((row) => [row.area, row.count, row.errors, row.clientErrors]), [['INTERNAL', 4, 1, 1]], 'health checks are left out of speed and errors');
+  assert.deepEqual(snapshot.regionMetrics.map((row) => [row.region, row.area, row.count, row.errors, row.clientErrors]), [['本機／內網', 'INTERNAL', 4, 1, 1]]);
   assert.equal(snapshot.presence.activity['driver:WECHAT'].count, 1);
   assert.equal(snapshot.presence.activity['passenger:WHATSAPP'].count, 1);
   assert.equal(snapshot.write.status, 'ok');
@@ -153,15 +154,29 @@ test('client load reports aggregate by client and area across flushes with norma
 
   const rows = await ctx.prisma.observabilityLoadStat.findMany({ orderBy: [{ client: 'asc' }, { page: 'asc' }] });
   assert.deepEqual(
-    rows.map((r) => [r.client, r.page, r.readyCount, r.cachedCount, r.slowCount, r.stalledCount, r.failedCount, r.offlineCount]),
+    rows.map((r) => [r.client, r.region, r.page, r.readyCount, r.cachedCount, r.slowCount, r.stalledCount, r.failedCount, r.offlineCount]),
     [
-      ['IOS_APP', '/(other)', 0, 0, 0, 1, 0, 0],
-      ['IOS_APP', '/app', 1, 2, 0, 0, 0, 1],
-      ['WECHAT', '/o/:code', 1, 0, 1, 0, 1, 0],
+      ['IOS_APP', '本機／內網', '/(other)', 0, 0, 0, 1, 0, 0],
+      ['IOS_APP', '本機／內網', '/app', 1, 2, 0, 0, 0, 1],
+      ['WECHAT', '本機／內網', '/o/:code', 1, 0, 1, 0, 1, 0],
     ],
   );
 
   const snapshot = await service.snapshot();
+  assert.deepEqual(snapshot.loads.byRegion, [
+    {
+      region: '本機／內網',
+      area: 'INTERNAL',
+      openings: 3,
+      cached: 2,
+      slow: 1,
+      stalled: 1,
+      failed: 1,
+      offline: 1,
+      avgBootMs: 217,
+      avgDataMs: 800,
+    },
+  ]);
   const ios = snapshot.loads.byClient.find((r) => r.client === 'IOS_APP');
   assert.deepEqual(ios, {
     client: 'IOS_APP',
