@@ -27,6 +27,8 @@ const carpool = ref<PublicCarpool | null>(null);
 const error = ref('');
 const formError = ref('');
 const busy = ref(false);
+const openedAt = performance.now();
+const companyRef = ref('');
 const form = reactive({
   passengers: '1',
   luggage: '0',
@@ -78,6 +80,8 @@ async function submit() {
       passengerContact: formatPassengerPhone(form.passengerCountry, form.passengerPhone),
       passengerWechat: form.passengerWechat,
       notes: form.notes,
+      companyRef: companyRef.value,
+      elapsedMs: Math.round(performance.now() - openedAt),
     });
     await router.push(`/s/${sent.code}?sent=1`);
   } catch (e) {
@@ -180,6 +184,10 @@ onMounted(load);
           <textarea v-model="form.notes" class="line-input" maxlength="300" :placeholder="t('例如：航班號碼、帶嬰兒車')" />
         </label>
         <button class="button block large" type="submit" :disabled="busy">{{ t('送出報位') }}</button>
+        <div class="hp-field" aria-hidden="true">
+          <label for="carpool-company-ref">Company Ref</label>
+          <input id="carpool-company-ref" v-model="companyRef" type="text" autocomplete="new-password" tabindex="-1" />
+        </div>
       </form>
 
       <footer class="carpool-public__footer hint">
@@ -193,6 +201,15 @@ onMounted(load);
 <style scoped>
 .carpool-public__title {
   margin: var(--space-sm) 0 var(--space-md);
+}
+.hp-field {
+  position: absolute;
+  left: -9999px;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
 }
 .carpool-public__trip {
   display: flex;

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, test } from 'node:test';
-import { createDriver, rejectsWith, sampleOrder, seedPlans, setupDatabase, type TestContext } from '../test/database';
+import { createDriver, rejectsWith, sampleOrder, seedPlans, setupDatabase, uniqueOrder, type TestContext } from '../test/database';
 
 let ctx: TestContext;
 
@@ -59,7 +59,7 @@ test('先給常用司機: only the dispatcher\'s regular drivers claim or see it
   const marked = await ctx.orders.updateDriverNote(dispatcher, regular, { favorite: true, note: '準時' });
   assert.deepEqual([marked?.favorite, marked?.note], [true, '準時']);
 
-  const first = await ctx.orders.create(dispatcher, { ...sampleOrder, favoritesFirst: true, inPool: true }, now);
+  const first = await ctx.orders.create(dispatcher, uniqueOrder({ favoritesFirst: true, inPool: true }), now);
   assert.equal(await until(first.id), new Date(now.getTime() + 30 * 60_000).toISOString());
   const inPool = async (userId: string) => (await ctx.orders.pool(userId, {}, now)).map((order) => order.code);
   assert.deepEqual(await inPool(other), []);
@@ -67,7 +67,7 @@ test('先給常用司機: only the dispatcher\'s regular drivers claim or see it
   await rejectsWith(ctx.orders.claim(first.code, other, now), 'FAVORITES_FIRST');
   assert.equal((await ctx.orders.claim(first.code, other, new Date(now.getTime() + 31 * 60_000))).result, 'WON', 'everyone after 30 minutes');
 
-  const second = await ctx.orders.create(dispatcher, { ...sampleOrder, favoritesFirst: true }, now);
+  const second = await ctx.orders.create(dispatcher, uniqueOrder({ favoritesFirst: true }), now);
   assert.equal((await ctx.orders.claim(second.code, regular, now)).result, 'WON');
 });
 
@@ -215,8 +215,8 @@ test('我的司機: who took the dispatcher\'s orders, how often, and the dispat
   const steady = await createDriver(ctx, '穩陣');
   const flaky = await createDriver(ctx, '甩單');
   const stranger = await createDriver(ctx, '陌生');
-  const one = await ctx.orders.create(dispatcher, sampleOrder);
-  const two = await ctx.orders.create(dispatcher, sampleOrder);
+  const one = await ctx.orders.create(dispatcher, uniqueOrder());
+  const two = await ctx.orders.create(dispatcher, uniqueOrder());
   await ctx.orders.claim(one.code, flaky);
   await ctx.orders.release(flaky, one.id);
   await ctx.orders.claim(one.code, steady);
@@ -237,8 +237,8 @@ test('還沒人接: the dispatcher is told 3 hours and 1 hour before an open ord
   const dispatcher = await createDriver(ctx);
   const driver = await createDriver(ctx);
   const created = new Date('2026-10-15T08:00:00+08:00');
-  const open = await ctx.orders.create(dispatcher, sampleOrder, created);
-  const taken = await ctx.orders.create(dispatcher, sampleOrder, created);
+  const open = await ctx.orders.create(dispatcher, uniqueOrder(), created);
+  const taken = await ctx.orders.create(dispatcher, uniqueOrder(), created);
   // The database dates a new order by the real clock; put it out at the simulated time instead.
   await ctx.prisma.order.updateMany({ where: { id: { in: [open.id, taken.id] } }, data: { createdAt: created } });
   await ctx.orders.claim(taken.code, driver);
@@ -282,9 +282,9 @@ test('即時單: leaves when it is put out, stays in the 接單池 while open, a
   assert.equal(order.share.dispatch.wechat.split('\n')[0], '【即時】現在出發');
 
   // In the 接單池 by default; the dispatcher can still keep it to the link.
-  const listed = await ctx.orders.create(dispatcher, { ...sampleOrder, immediate: true }, posted);
+  const listed = await ctx.orders.create(dispatcher, uniqueOrder({ immediate: true }), posted);
   assert.equal((await ctx.prisma.order.findUniqueOrThrow({ where: { id: listed.id } })).inPool, true);
-  const linkOnly = await ctx.orders.create(dispatcher, { ...sampleOrder, immediate: true, inPool: false }, posted);
+  const linkOnly = await ctx.orders.create(dispatcher, uniqueOrder({ immediate: true, inPool: false }), posted);
   assert.equal((await ctx.prisma.order.findUniqueOrThrow({ where: { id: linkOnly.id } })).inPool, false);
 
   // Leaving within the hour, 先給常用司機 does not apply either.

@@ -77,6 +77,7 @@ interface Page {
   completedTrips: number;
   openDeals?: PublicProfileDeal[];
   published: boolean;
+  acceptingBookings?: boolean;
   mine: boolean;
 }
 
@@ -93,6 +94,8 @@ const lightboxOpen = ref(false);
 const introExpanded = ref(false);
 const phoneDrawerOpen = ref(false);
 const prefilledFromDevice = ref(false);
+const openedAt = performance.now();
+const companyRef = ref('');
 /** The booking form, and whether it is on screen (the bottom button hides while it is). */
 const formEl = ref<HTMLFormElement | null>(null);
 const formInView = ref(false);
@@ -282,6 +285,8 @@ async function submit() {
       notes,
       source,
       locale: submitLocale,
+      companyRef: companyRef.value,
+      elapsedMs: Math.round(performance.now() - openedAt),
     });
     writeSavedContact({
       passengerName: form.passengerName,
@@ -335,7 +340,7 @@ onBeforeUnmount(() => watcher?.disconnect());
 </script>
 
 <template>
-  <div class="page profile" :class="{ 'has-action-bar': Boolean(page?.published && !formInView) }">
+  <div class="page profile" :class="{ 'has-action-bar': Boolean(page?.published && page.acceptingBookings !== false && !formInView) }">
     <div class="profile__top">
       <PageBack fallback="/app/profile-page" history only-in-app />
       <PublicLanguage class="profile__lang" />
@@ -514,7 +519,11 @@ onBeforeUnmount(() => watcher?.disconnect());
         </RouterLink>
       </div>
 
-      <form v-if="page.published" ref="formEl" class="card profile__form" @submit.prevent="submit">
+      <form v-if="page.published && page.acceptingBookings !== false" ref="formEl" class="card profile__form" @submit.prevent="submit">
+        <div class="hp-field" aria-hidden="true">
+          <label for="profile-company-ref">Company Ref</label>
+          <input id="profile-company-ref" v-model="companyRef" type="text" autocomplete="new-password" tabindex="-1" />
+        </div>
         <span class="section-label">{{ t('預約行程') }}</span>
         <p class="hint profile__form-hint">{{ t('送出後司機會回覆報價。不用註冊，也不用先付款。') }}</p>
         <div v-if="formError" class="notice error">{{ formError }}</div>
@@ -667,6 +676,30 @@ onBeforeUnmount(() => watcher?.disconnect());
 
         <button class="button block large" type="submit" :disabled="busy">{{ busy ? t('送出中…') : t('送出預約') }}</button>
       </form>
+      <section v-else-if="page.published && page.acceptingBookings === false" class="card profile__paused">
+        <strong>{{ t('目前暫停線上預約') }}</strong>
+        <p class="hint">{{ t('司機暫時關閉了網頁表單，如需預約請直接致電、WhatsApp 或加微信聯絡。') }}</p>
+        <div class="profile__paused-actions">
+          <a v-if="page.phones.length" class="button" :href="`tel:${page.phones[0].replace(/\s/g, '')}`">{{ t('致電司機') }}</a>
+          <a
+            v-if="whatsappNumber && !inWeChat"
+            class="button secondary"
+            :href="whatsappChat(whatsappNumber)"
+            target="_blank"
+            rel="noopener"
+          >
+            WhatsApp
+          </a>
+          <button
+            v-if="page.wechatId"
+            type="button"
+            class="button secondary"
+            @click="copy(page.wechatId, '已複製微信號，到微信加好友')"
+          >
+            {{ t('複製微信號') }}
+          </button>
+        </div>
+      </section>
 
       <footer class="profile__footer hint">
         <p>{{ t('這是司機自己的頁面。MasterDriver 不審核司機，也不擔保服務；車費和行程由你和司機自行約定，平台不收款。') }}</p>
@@ -676,7 +709,7 @@ onBeforeUnmount(() => watcher?.disconnect());
         <RouterLink to="/" class="profile__brand"><BrandMark :name="false" :size="24" /><span>{{ t('由 MasterDriver 司機幫提供') }}</span></RouterLink>
       </footer>
 
-      <div v-if="page.published && !formInView" class="action-bar">
+      <div v-if="page.published && page.acceptingBookings !== false && !formInView" class="action-bar">
         <button class="button block large" type="button" @click="goToForm">{{ t('預約這位師傅') }}</button>
       </div>
       <PhotoLightbox
@@ -1241,5 +1274,27 @@ onBeforeUnmount(() => watcher?.disconnect());
   align-items: center;
   gap: var(--space-sm);
   color: var(--color-text-muted);
+}
+.profile__paused {
+  text-align: center;
+  padding: var(--space-xl) var(--space-lg);
+}
+.profile__paused p {
+  margin: var(--space-sm) 0 var(--space-md);
+}
+.profile__paused-actions {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+}
+.hp-field {
+  position: absolute;
+  left: -9999px;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
 }
 </style>

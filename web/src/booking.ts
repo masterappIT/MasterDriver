@@ -43,11 +43,19 @@ export interface NearbyTrip {
   passengerName: string | null;
 }
 
+export interface PassengerHistory {
+  completedTrips: number;
+  cancelledBookings: number;
+  blocked: boolean;
+}
+
 export interface DriverBooking extends Booking {
   id: string;
   unread: boolean;
   source: string | null;
   orderId: string | null;
+  spamAt?: string | null;
+  passengerHistory?: PassengerHistory;
   /** Only on one request opened on its own, while it is open. */
   nearby?: NearbyTrip[];
 }

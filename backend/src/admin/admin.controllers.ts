@@ -208,6 +208,20 @@ export class AdminController {
     return this.data.restoreUser(id, admin, request.ip);
   }
 
+  @Post('users/:id/pool/block')
+  @HttpCode(200)
+  @AdminRoles(...WRITE_ROLES)
+  blockUserPool(@Param('id') id: string, @Body(new ZodPipe(adminReasonSchema)) body: AdminReason, @CurrentAdmin() admin: AdminUser, @Req() request: Request) {
+    return this.data.blockUserPool(id, body, admin, request.ip);
+  }
+
+  @Post('users/:id/pool/restore')
+  @HttpCode(200)
+  @AdminRoles(...WRITE_ROLES)
+  restoreUserPool(@Param('id') id: string, @CurrentAdmin() admin: AdminUser, @Req() request: Request) {
+    return this.data.restoreUserPool(id, admin, request.ip);
+  }
+
   @Get('users/:id/deletion')
   @AdminRoles('SUPER_ADMIN')
   userDeletion(@Param('id') id: string) {

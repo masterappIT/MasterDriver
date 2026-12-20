@@ -29,12 +29,28 @@ watch(
 interface Limits {
   bookingPerIpPerDay: number;
   bookingPerPagePerDay: number;
+  bookingPerPhonePerPagePerDay: number;
+  bookingPerPhonePerDay: number;
+  bookingPendingPerPage: number;
   dealBookingPerPhonePerDay: number;
   dealBookingPerIpPerDay: number;
   dealBookingPerDriverPerDay: number;
   otpResendSeconds: number;
   otpPerPhonePerHour: number;
   otpPerIpPerHour: number;
+  orderCreatePerMinute: number;
+  orderCreatePerHour: number;
+  orderCreatePerDay: number;
+  openPoolOrdersPerDriver: number;
+  openDealsPerDriver: number;
+  openCarpoolsPerDriver: number;
+  releaseLimitPerHour: number;
+  releaseCooldownMinutes: number;
+  carpoolSeatPerPhonePerDay: number;
+  carpoolSeatPerIpPerDay: number;
+  carpoolSeatPerDriverPerDay: number;
+  crossDriverPagesPerPhone: number;
+  crossDriverPagesPerIp: number;
   updatedAt: string;
   updatedBy: string | null;
 }
@@ -45,25 +61,61 @@ const OTP_FIELDS: LimitField[] = [
   { key: 'otpPerPhonePerHour', label: '同一個號碼每小時最多申請幾次', hint: '被人用來刷簡訊時可以調低。', min: 1, max: 20 },
   { key: 'otpPerIpPerHour', label: '同一個 IP 每小時最多申請幾次', hint: '同一個 Wi-Fi 下共用一個 IP，不要調得太低。', min: 1, max: 500 },
 ];
+const ORDER_FIELDS: LimitField[] = [
+  { key: 'orderCreatePerMinute', label: '每帳號每分鐘最多出幾張主單', hint: '往返／接駁只算 1 張主單。', min: 1, max: 120 },
+  { key: 'orderCreatePerHour', label: '每帳號每小時最多出幾張主單', hint: '避免腳本洗版。', min: 1, max: 1000 },
+  { key: 'orderCreatePerDay', label: '每帳號每天最多出幾張主單', hint: '預留高頻車隊司機容量。', min: 1, max: 5000 },
+  { key: 'openPoolOrdersPerDriver', label: '每帳號同時在接單池有效待搶單上限', hint: '過期或已被接走的單不計入。', min: 1, max: 500 },
+  { key: 'openDealsPerDriver', label: '每帳號同時進行中特價車上限', hint: '未過期且未關閉／刪除的特價車。', min: 1, max: 500 },
+  { key: 'openCarpoolsPerDriver', label: '每帳號同時進行中拼車上限', hint: '未截止報位的拼車。', min: 1, max: 500 },
+  { key: 'releaseLimitPerHour', label: '1 小時內主動退單達幾次觸發冷卻', hint: '防惡意搶單後秒退卡單（按行程計次）。', min: 1, max: 100 },
+  { key: 'releaseCooldownMinutes', label: '觸發退單冷卻後暫停搶單分鐘數', hint: '冷卻期間不可搶新單，仍可正常瀏覽。', min: 1, max: 1440 },
+];
 const BOOKING_FIELDS: LimitField[] = [
-  { key: 'bookingPerIpPerDay', label: '同一個 IP 每天最多送出幾筆預約', hint: '不含特價車。填 0 表示暫停所有名片頁的預約。', min: 0, max: 100 },
-  { key: 'bookingPerPagePerDay', label: '每個名片頁每天最多收幾筆預約', hint: '超過後乘客會看到「今天的預約已滿」。', min: 0, max: 1000 },
+  { key: 'bookingPerIpPerDay', label: '同一個 IP 每天最多送出幾筆預約', hint: '不含特價車與垃圾單。填 0 表示暫停所有名片頁的預約。', min: 0, max: 100 },
+  { key: 'bookingPerPagePerDay', label: '每個名片頁每天最多收幾筆非垃圾預約', hint: '垃圾單不扣配額；超過後顯示「今天的預約已滿」。', min: 0, max: 1000 },
+  { key: 'bookingPerPhonePerPagePerDay', label: '同一個電話對同一名片頁每天上限', hint: '精準防刷單，避免共用 Wi-Fi 誤傷。', min: 0, max: 100 },
+  { key: 'bookingPerPhonePerDay', label: '同一個電話全站名片頁每天上限', hint: '填 0 表示暫停所有名片頁的預約。', min: 0, max: 500 },
+  { key: 'bookingPendingPerPage', label: '每個名片頁同時待回覆上限', hint: '司機處理或標記垃圾後即釋放名額。', min: 0, max: 500 },
+  { key: 'crossDriverPagesPerPhone', label: '10 分鐘內同電話向幾位不同司機下單觸發攔截', hint: '填 0 關閉此檢查。', min: 0, max: 100 },
+  { key: 'crossDriverPagesPerIp', label: '10 分鐘內同 IP 向幾位不同司機下單觸發攔截', hint: '兜底防腳本；建議設較寬避免口岸共用網路誤殺。', min: 0, max: 200 },
 ];
 const DEAL_FIELDS: LimitField[] = [
   { key: 'dealBookingPerPhonePerDay', label: '同一個乘客電話每天最多預約幾次特價車', hint: '填 0 表示暫停所有特價車的預約。', min: 0, max: 100 },
   { key: 'dealBookingPerIpPerDay', label: '同一個 IP 每天最多送出幾筆特價車預約', hint: '只用來擋大量灌單，不要調得太低。', min: 0, max: 1000 },
   { key: 'dealBookingPerDriverPerDay', label: '每位司機的特價車每天最多收幾筆預約', hint: '一位司機所有特價車一起算。', min: 0, max: 5000 },
 ];
+const CARPOOL_FIELDS: LimitField[] = [
+  { key: 'carpoolSeatPerPhonePerDay', label: '同一個乘客電話每天最多拼車報位幾次', hint: '獨立於名片頁限額；填 0 暫停拼車報位。', min: 0, max: 100 },
+  { key: 'carpoolSeatPerIpPerDay', label: '同一個 IP 每天最多送出幾筆拼車報位', hint: '避免共用網路誤傷。', min: 0, max: 1000 },
+  { key: 'carpoolSeatPerDriverPerDay', label: '每位司機的拼車每天最多收幾筆報位', hint: '一位司機所有拼車一起算。', min: 0, max: 5000 },
+];
 
 const limitForm = reactive({
   bookingPerIpPerDay: 0,
   bookingPerPagePerDay: 0,
+  bookingPerPhonePerPagePerDay: 3,
+  bookingPerPhonePerDay: 5,
+  bookingPendingPerPage: 15,
   dealBookingPerPhonePerDay: 0,
   dealBookingPerIpPerDay: 0,
   dealBookingPerDriverPerDay: 0,
   otpResendSeconds: 60,
   otpPerPhonePerHour: 1,
   otpPerIpPerHour: 1,
+  orderCreatePerMinute: 5,
+  orderCreatePerHour: 40,
+  orderCreatePerDay: 150,
+  openPoolOrdersPerDriver: 20,
+  openDealsPerDriver: 15,
+  openCarpoolsPerDriver: 15,
+  releaseLimitPerHour: 3,
+  releaseCooldownMinutes: 30,
+  carpoolSeatPerPhonePerDay: 5,
+  carpoolSeatPerIpPerDay: 20,
+  carpoolSeatPerDriverPerDay: 100,
+  crossDriverPagesPerPhone: 3,
+  crossDriverPagesPerIp: 10,
 });
 const limitSaved = ref('');
 const limitMeta = ref<{ updatedAt: string; updatedBy: string | null } | null>(null);
@@ -72,7 +124,7 @@ const limitError = ref('');
 const limitDirty = computed(() => limitSaved.value !== '' && JSON.stringify(limitForm) !== limitSaved.value);
 
 function fillLimits(limits: Limits) {
-  for (const field of [...OTP_FIELDS, ...BOOKING_FIELDS, ...DEAL_FIELDS]) limitForm[field.key] = limits[field.key];
+  for (const field of [...OTP_FIELDS, ...ORDER_FIELDS, ...BOOKING_FIELDS, ...DEAL_FIELDS, ...CARPOOL_FIELDS]) limitForm[field.key] = limits[field.key];
   limitSaved.value = JSON.stringify(limitForm);
   limitMeta.value = { updatedAt: limits.updatedAt, updatedBy: limits.updatedBy };
 }
@@ -290,9 +342,31 @@ onMounted(() => {
         </section>
 
         <section class="mt-card">
+          <h2>司機出單、接單池與防卡單</h2>
+          <div class="security__fields">
+            <label v-for="field in ORDER_FIELDS" :key="field.key" class="field">
+              {{ field.label }}
+              <input v-model.number="limitForm[field.key]" class="input" type="number" :min="field.min" :max="field.max" step="1" required />
+              <span class="hint">{{ field.hint }}（可填 {{ field.min }} 到 {{ field.max }}）</span>
+            </label>
+          </div>
+        </section>
+
+        <section class="mt-card">
           <h2>特價車預約</h2>
           <div class="security__fields">
             <label v-for="field in DEAL_FIELDS" :key="field.key" class="field">
+              {{ field.label }}
+              <input v-model.number="limitForm[field.key]" class="input" type="number" :min="field.min" :max="field.max" step="1" required />
+              <span class="hint">{{ field.hint }}（可填 {{ field.min }} 到 {{ field.max }}）</span>
+            </label>
+          </div>
+        </section>
+
+        <section class="mt-card">
+          <h2>拼車報位（獨立限額）</h2>
+          <div class="security__fields">
+            <label v-for="field in CARPOOL_FIELDS" :key="field.key" class="field">
               {{ field.label }}
               <input v-model.number="limitForm[field.key]" class="input" type="number" :min="field.min" :max="field.max" step="1" required />
               <span class="hint">{{ field.hint }}（可填 {{ field.min }} 到 {{ field.max }}）</span>

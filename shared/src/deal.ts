@@ -111,5 +111,9 @@ export const dealBookingCreateSchema = z.object({
     .optional()
     .transform((value) => value || undefined),
   locale: z.enum(PUBLIC_LOCALES).default('zh-Hant'),
+  /** Optional honeypot field (hidden from real users). */
+  companyRef: z.string().max(200).optional(),
+  /** Elapsed milliseconds since the public page opened (client performance.now()). */
+  elapsedMs: z.number().int().min(0).max(86_400_000).optional(),
 });
 export type DealBookingCreate = z.infer<typeof dealBookingCreateSchema>;

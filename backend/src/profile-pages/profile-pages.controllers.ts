@@ -1,10 +1,14 @@
 import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Inject, Param, Post, Put, Req, Res, UseGuards } from '@nestjs/common';
 import {
   PROFILE_PHOTO_MAX_BYTES,
+  blockedPassengerCreateSchema,
   bookingCreateSchema,
+  bookingDeclineSchema,
   bookingQuoteSchema,
   profilePageUpdateSchema,
+  type BlockedPassengerCreate,
   type BookingCreate,
+  type BookingDecline,
   type BookingQuote,
   type ProfilePageUpdate,
 } from '@masterdriver/shared';
@@ -68,8 +72,30 @@ export class MyProfilePageController {
 
   @Post('bookings/:id/decline')
   @HttpCode(200)
-  decline(@CurrentUser() user: SessionUser, @Param('id') id: string) {
-    return this.pages.decline(user.id, id);
+  decline(
+    @CurrentUser() user: SessionUser,
+    @Param('id') id: string,
+    @Body(new ZodPipe(bookingDeclineSchema.optional())) body?: BookingDecline,
+  ) {
+    return this.pages.decline(user.id, id, body ?? {});
+  }
+
+  @Get('blocked-passengers')
+  blockedPassengers(@CurrentUser() user: SessionUser) {
+    return this.pages.blockedPassengers(user.id);
+  }
+
+  @Post('blocked-passengers')
+  blockPassenger(
+    @CurrentUser() user: SessionUser,
+    @Body(new ZodPipe(blockedPassengerCreateSchema)) body: BlockedPassengerCreate,
+  ) {
+    return this.pages.blockPassenger(user.id, body.passengerContact);
+  }
+
+  @Delete('blocked-passengers/:id')
+  unblockPassenger(@CurrentUser() user: SessionUser, @Param('id') id: string) {
+    return this.pages.unblockPassenger(user.id, id);
   }
 }
 

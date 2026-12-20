@@ -48,6 +48,8 @@ export interface AppConfig {
   masterboxWebhookSecret: string | null;
   /** Apple Push Notification service (.p8 HTTP/2 JWT); null when not configured. */
   apns: ApnsConfig | null;
+  /** Trusted proxy hop count for Express `trust proxy` (web nginx sets X-Forwarded-For to restored $remote_addr = 1 hop). */
+  trustProxyHops: number | boolean;
   /** Google Firebase Cloud Messaging HTTP v1 service account; null when not configured. */
   fcm: FcmConfig | null;
 }
@@ -113,6 +115,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       ? { projectId: fcmProjectId, clientEmail: fcmClientEmail, privateKey: fcmPrivateKey }
       : null;
 
+  const rawHops = env.TRUST_PROXY_HOPS?.trim();
+  const parsedHops = rawHops ? Number(rawHops) : NaN;
+  const trustProxyHops =
+    rawHops === 'true' ? true : rawHops === 'false' ? false : Number.isInteger(parsedHops) && parsedHops >= 1 ? parsedHops : 1;
+
   return {
     port: Number(env.PORT ?? 3020),
     isProduction,
@@ -130,6 +137,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     masterboxWebhookSecret: env.MASTERBOX_WEBHOOK_SECRET?.trim() || null,
     apns,
     fcm,
+    trustProxyHops,
   };
 }
 

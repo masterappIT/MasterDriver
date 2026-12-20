@@ -44,6 +44,8 @@ interface UserDetail {
   createdAt: string;
   suspendedAt: string | null;
   suspendedReason: string | null;
+  poolBlockedAt: string | null;
+  poolBlockedReason: string | null;
   devices: UserDeviceInfo[];
   profile: {
     vehicleOwnership: string | null;
@@ -220,6 +222,22 @@ async function suspend() {
 async function restore() {
   if ((await ask({ title: '恢復這個帳號', text: '對方可以再登入。', confirm: '恢復帳號' })) === null) return;
   await run(() => api('POST', `${base.value}/restore`), '帳號已恢復');
+}
+
+async function blockPool() {
+  const reason = await ask({
+    title: '禁止放入接單池',
+    text: '這個帳號將無法再將訂單放入接單池，目前已待搶且在池的訂單也會立即移出接單池。',
+    reason: '原因（會記在操作紀錄）',
+    confirm: '禁止進池',
+    danger: true,
+  });
+  if (reason) await run(() => api('POST', `${base.value}/pool/block`, { reason }), '已禁止放入接單池');
+}
+
+async function restorePool() {
+  if ((await ask({ title: '恢復接單池權限', text: '恢復後對方可再將訂單放入接單池。', confirm: '恢復權限' })) === null) return;
+  await run(() => api('POST', `${base.value}/pool/restore`), '已恢復接單池權限');
 }
 
 interface DeletionBlocker {
@@ -551,8 +569,11 @@ onBeforeUnmount(() => {
         </div>
         <div class="mt-drawer-status">
           <span class="mt-status" :class="user.suspendedAt ? 'cancelled' : 'completed'">{{ user.suspendedAt ? '已停用' : '使用中' }}</span>
+          <span v-if="user.poolBlockedAt" class="mt-status danger">禁止進接單池</span>
           <span v-if="user.profilePage?.blockedAt" class="mt-status danger">名片頁已下架</span>
           <template v-if="can.write()">
+            <button v-if="user.poolBlockedAt" type="button" class="mt-button restore" @click="restorePool">恢復接單池權限</button>
+            <button v-else type="button" class="mt-button danger-outline" @click="blockPool">禁止放入接單池</button>
             <button v-if="user.suspendedAt" type="button" class="mt-button restore" @click="restore">恢復用戶</button>
             <button v-else type="button" class="mt-button danger-outline" @click="suspend">停用用戶</button>
           </template>
@@ -584,6 +605,9 @@ onBeforeUnmount(() => {
     <div v-if="user" class="mt-drawer-body">
       <div v-if="user.suspendedAt" class="mt-banner is-danger" style="margin-bottom: 14px">
         <span>{{ dateTime(user.suspendedAt) }} 停用，原因：{{ user.suspendedReason ?? '—' }}</span>
+      </div>
+      <div v-if="user.poolBlockedAt" class="mt-banner is-danger" style="margin-bottom: 14px">
+        <span>{{ dateTime(user.poolBlockedAt) }} 禁止放入接單池，原因：{{ user.poolBlockedReason ?? '—' }}</span>
       </div>
 
       <!-- Tab 1: 基本與司機資料 -->

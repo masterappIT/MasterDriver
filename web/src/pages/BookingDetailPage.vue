@@ -80,9 +80,33 @@ const sendQuote = () =>
     '報價已送出，乘客打開自己的連結就看得到',
   );
 
-function decline() {
-  if (!confirm(t(booking.value?.deal ? '確定婉拒這組預約？乘客會在自己的連結看到。' : '確定婉拒這個詢價？乘客會在自己的連結看到。'))) return;
-  return run(() => api<DriverBooking>('POST', `/me/bookings/${id}/decline`), '已婉拒');
+function decline(spam = false) {
+  const promptText = spam
+    ? '確定婉拒並標記為垃圾單？此筆不會扣減你的每日預約配額。'
+    : booking.value?.deal
+      ? '確定婉拒這組預約？乘客會在自己的連結看到。'
+      : '確定婉拒這個詢價？乘客會在自己的連結看到。';
+  if (!confirm(t(promptText))) return;
+  return run(() => api<DriverBooking>('POST', `/me/bookings/${id}/decline`, { spam }), spam ? '已標記為垃圾單並婉拒' : '已婉拒');
+}
+
+async function blockThisPhone() {
+  const b = booking.value;
+  if (!b || !contactPhone.value) return;
+  const normalized = formatPassengerPhone(contactPhone.value.countryCode, contactPhone.value.phone);
+  if (!confirm(t(`確定封鎖 ${normalized}？封鎖後對方無法向你的名片頁、特價車及拼車下單。`))) return;
+  error.value = '';
+  busy.value = true;
+  try {
+    await api('POST', '/me/blocked-passengers', { passengerContact: normalized });
+    if (b.passengerHistory) b.passengerHistory.blocked = true;
+    else b.passengerHistory = { completedTrips: 0, cancelledBookings: 0, blocked: true };
+    toast('已封鎖此電話');
+  } catch (e) {
+    error.value = errorText(e);
+  } finally {
+    busy.value = false;
+  }
 }
 
 async function copy(text: string) {
@@ -193,6 +217,15 @@ onBeforeUnmount(() => {
         <div class="booking-detail__badges">
           <span class="booking-detail__status" :class="`booking-detail__status--${bookingTone(booking.status)}`">{{ t(bookingStatusText(booking, 'driver')) }}</span>
           <span v-if="booking.locale === 'en'" class="leg-tag">{{ t('英文客人') }}</span>
+          <span v-if="booking.passengerHistory && booking.passengerHistory.completedTrips > 0" class="booking-detail__pill booking-detail__pill--repeat">
+            {{ t(`熟客・搭過 ${booking.passengerHistory.completedTrips} 次`) }}
+          </span>
+          <span v-if="booking.passengerHistory && booking.passengerHistory.cancelledBookings > 0" class="booking-detail__pill booking-detail__pill--cancelled">
+            {{ t(`曾取消 ${booking.passengerHistory.cancelledBookings} 次`) }}
+          </span>
+          <span v-if="booking.passengerHistory?.blocked" class="booking-detail__pill booking-detail__pill--blocked">
+            {{ t('已封鎖') }}
+          </span>
         </div>
         <strong class="booking-detail__time">{{ pickup(booking.pickupAt) }}</strong>
         <div class="booking-detail__route">{{ t(`${booking.origin} ${booking.roundTrip && !returnRoute(booking) ? '往返' : '至'} ${booking.destination}`) }}</div>
@@ -323,9 +356,29 @@ onBeforeUnmount(() => {
             <template v-else>{{ booking.status === 'ACCEPTED' || booking.deal ? t('自己做：直接成為你的行程，不用再填資料。派給其他司機：帶入出單表格，填出單價後貼到群裡。') : t('和乘客談好後就可以成單。自己做：直接成為你的行程；派給其他司機：帶入出單表格。') }}</template>
           </p>
         </template>
-        <button class="booking-detail__decline" type="button" :disabled="busy" @click="decline">{{ booking.deal ? t('婉拒這組預約') : t('婉拒這個詢價') }}</button>
+        <div class="booking-detail__secondary-actions">
+          <button class="booking-detail__decline booking-detail__decline--muted" type="button" :disabled="busy" @click="decline(false)">
+            {{ booking.deal ? t('婉拒這組預約') : t('婉拒這個詢價') }}
+          </button>
+          <span class="booking-detail__sep" aria-hidden="true">|</span>
+          <button class="booking-detail__decline" type="button" :disabled="busy" @click="decline(true)">
+            {{ t('標記垃圾單') }}
+          </button>
+        </div>
       </template>
       <RouterLink v-else-if="booking.orderId" class="button block" :to="`/app/orders/${booking.orderId}`">{{ t('查看這張單') }}</RouterLink>
+      <div v-if="contactPhone" class="booking-detail__secondary-actions booking-detail__block-row">
+        <button
+          v-if="!booking.passengerHistory?.blocked"
+          class="booking-detail__decline"
+          type="button"
+          :disabled="busy"
+          @click="blockThisPhone"
+        >
+          {{ t('封鎖此電話') }}
+        </button>
+        <span v-else class="booking-detail__blocked-note">{{ t('已封鎖此電話') }}</span>
+      </div>
     </template>
   </div>
 </template>
@@ -470,16 +523,55 @@ onBeforeUnmount(() => {
 .booking-detail__order {
   margin-bottom: var(--space-sm);
 }
+.booking-detail__pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px var(--space-sm);
+  border-radius: var(--radius-pill);
+  font-size: var(--font-caption);
+  font-weight: 700;
+  white-space: nowrap;
+}
+.booking-detail__pill--repeat {
+  background: var(--status-confirmed-tint);
+  color: var(--status-confirmed);
+}
+.booking-detail__pill--cancelled {
+  background: var(--color-divider);
+  color: var(--color-text-secondary);
+}
+.booking-detail__pill--blocked {
+  background: var(--color-error-tint);
+  color: var(--color-error);
+}
+.booking-detail__secondary-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  margin-top: var(--space-xs);
+}
+.booking-detail__sep {
+  color: var(--color-border);
+  font-size: var(--font-caption);
+}
 .booking-detail__decline {
-  display: block;
-  margin: 0 auto;
   min-height: 44px;
-  padding: 0 var(--space-xl);
+  padding: 0 var(--space-xs);
   border: none;
   background: none;
   color: var(--color-error);
   font: inherit;
+  font-size: var(--font-label);
   font-weight: 600;
   cursor: pointer;
+}
+.booking-detail__decline--muted {
+  color: var(--color-text-secondary);
+}
+.booking-detail__blocked-note {
+  color: var(--color-text-muted);
+  font-size: var(--font-label);
 }
 </style>

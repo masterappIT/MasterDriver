@@ -338,3 +338,13 @@ test('staffListAll paginates in the database and filters accurately across OPEN,
   const searched = await ctx.deals.staffListAll({ page: 1, pageSize: 10, state: 'OPEN', q: '羅湖' }, fiveHoursLater);
   assert.deepEqual(searched.items.map((d) => d.id), [openDeal.id]);
 });
+
+test('openDealsPerDriver caps active deals and blocked passengers cannot book a deal', async () => {
+  const driverId = await createDriver(ctx, '特價司機');
+  await ctx.site.updateLimits({ openDealsPerDriver: 1 }, 'test');
+  const first = await ctx.deals.create(driverId, deal());
+  await rejectsWith(ctx.deals.create(driverId, deal({ origin: '羅湖口岸' })), 'DEAL_OPEN_LIMIT');
+
+  await ctx.profilePages.blockPassenger(driverId, '+852 63000001');
+  await rejectsWith(ctx.deals.createBooking(first.code, booking({ passengerContact: '+852 63000001' }), '1.2.3.4'), 'PASSENGER_BLOCKED');
+});

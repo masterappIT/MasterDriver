@@ -288,6 +288,23 @@ const EXACT: Record<string, string> = {
   '行李超過這個特價車的上限，請直接聯絡司機': 'Luggage count exceeds this deal’s limit. Please contact the driver directly.',
   這個電話已經預約了同一個時間: 'This phone number already has a booking for this pickup time.',
   '這個電話今天預約的特價車太多了，請直接聯絡司機': 'Too many deal bookings from this phone today. Please contact the driver directly.',
+  目前暫停線上預約: 'Online bookings paused',
+  '司機暫時關閉了網頁表單，如需預約請直接致電、WhatsApp 或加微信聯絡。':
+    'The driver has paused the online form. Please call, WhatsApp, or message on WeChat to book.',
+  致電司機: 'Call driver',
+  複製微信號: 'Copy WeChat ID',
+  '這位司機目前暫停線上預約，請直接聯絡司機': 'This driver has paused online bookings. Please contact them directly.',
+  '請選擇 180 天內的日期': 'Please choose a date within 180 days.',
+  '你剛才已送出過相同的預約，請查看原本的連結或直接聯絡司機':
+    'You already sent a matching request recently. Please check your existing link or contact the driver directly.',
+  '這個電話今天送出的預約太多了，請直接聯絡司機': 'Too many booking requests from this phone today. Please contact the driver directly.',
+  '短時間內向太多司機送出預約，請稍後再試或直接聯絡司機':
+    'Too many booking requests sent to different drivers recently. Please try again later.',
+  目前無法向這位司機送出預約: 'Unable to submit a booking request to this driver.',
+  '送出異常，請重新確認資料後再試': 'Submission could not be processed. Please review your details and try again.',
+  '請輸入有效的上車及目的地（至少兩個字元）': 'Please enter valid pickup and destination locations (at least 2 characters).',
+  '這個電話今天報位的次數太多了，請直接聯絡司機': 'Too many carpool requests from this phone today. Please contact the driver directly.',
+  '這位司機今天的拼車報位已滿，請直接聯絡司機': 'This driver’s carpool request limit is full today. Please contact them directly.',
   '請求失敗，請稍後再試': 'Request failed. Please try again later.',
   '連線失敗，請檢查網路後再試': 'Network error. Please check your connection and try again.',
 };

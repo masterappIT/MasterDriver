@@ -25,6 +25,8 @@ const deal = ref<PublicDeal | null>(null);
 const error = ref('');
 const formError = ref('');
 const busy = ref(false);
+const openedAt = performance.now();
+const companyRef = ref('');
 const form = reactive({
   pickupAt: '',
   passengers: '1',
@@ -77,6 +79,8 @@ async function submit() {
       notes: form.notes,
       source,
       locale: submitLocale,
+      companyRef: companyRef.value,
+      elapsedMs: Math.round(performance.now() - openedAt),
     });
     await router.push({ path: `/b/${sent.code}`, query: { sent: '1', lang: submitLocale } });
   } catch (e) {
@@ -208,6 +212,10 @@ onMounted(load);
           <textarea v-model="form.notes" class="line-input" maxlength="500" :placeholder="t('例如：航班號碼、帶嬰兒車')" />
         </label>
         <button class="button block large" type="submit" :disabled="busy">{{ t(`預約，包車 ${money(deal.price)}`) }}</button>
+        <div class="hp-field" aria-hidden="true">
+          <label for="deal-company-ref">Company Ref</label>
+          <input id="deal-company-ref" v-model="companyRef" type="text" autocomplete="new-password" tabindex="-1" />
+        </div>
       </form>
 
       <footer class="deal-public__footer hint">
@@ -227,6 +235,15 @@ onMounted(load);
 }
 .deal-public__lang {
   margin-left: auto;
+}
+.hp-field {
+  position: absolute;
+  left: -9999px;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
 }
 .deal-public__title {
   margin: var(--space-sm) 0 var(--space-md);

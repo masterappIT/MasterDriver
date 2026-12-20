@@ -27,6 +27,10 @@ test('translateEn covers public page copy, api errors, charter rules and progres
   assert.equal(translateEn('預約，包車 HK$680'), 'Book Private Car · HK$680');
   assert.equal(translateEn('不填就是 香港國際機場'), 'Leave blank for 香港國際機場');
   assert.equal(translateEn('這個特價車已接滿，請直接聯絡司機'), 'This special deal is fully booked. Please contact the driver directly.');
+  assert.equal(translateEn('目前暫停線上預約'), 'Online bookings paused');
+  assert.equal(translateEn('致電司機'), 'Call driver');
+  assert.equal(translateEn('這位司機目前暫停線上預約，請直接聯絡司機'), 'This driver has paused online bookings. Please contact them directly.');
+  assert.equal(translateEn('請輸入有效的上車及目的地（至少兩個字元）'), 'Please enter valid pickup and destination locations (at least 2 characters).');
 });
 
 test('public language is isolated from the signed-in driver app language', () => {

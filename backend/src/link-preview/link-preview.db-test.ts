@@ -4,7 +4,7 @@ import { carpoolCreateSchema, carpoolSeatCreateSchema, dealBookingCreateSchema, 
 import type { AppConfig } from '../config';
 import type { MediaStorage } from '../storage/media-storage';
 import { formatPickup } from '../common/hong-kong-time';
-import { createDriver, daysFromNow, sampleOrder, seedPlans, setupDatabase, type TestContext } from '../test/database';
+import { createDriver, daysFromNow, sampleOrder, seedPlans, setupDatabase, uniqueOrder, type TestContext } from '../test/database';
 import { LinkPreviewService } from './link-preview.service';
 import { SearchPageService } from './search-page.service';
 
@@ -107,9 +107,9 @@ test('a confirmation card is about the dispatcher: their car only when they driv
 test('a confirmation card counts the trips the dispatcher arranged, and offers their 名片頁 only when it is public', async () => {
   const dispatcher = await createDriver(ctx, '李師傅');
   const driver = await createDriver(ctx, '張師傅');
-  const done = await ctx.orders.create(dispatcher, sampleOrder);
+  const done = await ctx.orders.create(dispatcher, uniqueOrder());
   await ctx.prisma.order.update({ where: { id: done.id }, data: { status: 'COMPLETED', claimedById: driver } });
-  const order = await ctx.orders.create(dispatcher, sampleOrder);
+  const order = await ctx.orders.create(dispatcher, uniqueOrder());
   const confirmCode = order.links.passengerConfirm.split('/c/')[1];
 
   let card = await previews.cardData('c', confirmCode);

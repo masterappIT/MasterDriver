@@ -17,7 +17,7 @@ after(async () => {
 
 const jpeg = (size = 64) => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(size, 1)]);
 const inAWeek = () => new Date(Date.now() + 7 * 86_400_000).toISOString().replace('Z', '+00:00');
-const request = () => ({
+const request = (overrides: Record<string, unknown> = {}) => ({
   pickupAt: inAWeek(),
   origin: '香港國際機場',
   destination: '深圳灣口岸',
@@ -26,6 +26,7 @@ const request = () => ({
   passengerName: '王小姐',
   passengerContact: '+852 91234567',
   passengerWechat: 'wang-test',
+  ...overrides,
 });
 
 async function publishedPage(name = '陳師傅') {
@@ -95,7 +96,7 @@ test('the passenger sees the vehicle photos of the driver who has the order, thr
   const photoId = (await ctx.profilePages.addPhoto(driver, jpeg(10))).photos[0].id;
   const order = await ctx.orders.create(dispatcher, sampleOrder);
   const confirmCode = order.links.passengerConfirm.split('/c/')[1];
-  const other = await ctx.orders.create(dispatcher, sampleOrder);
+  const other = await ctx.orders.create(dispatcher, { ...sampleOrder, passengerContact: '+852 60009999' });
   const otherCode = other.links.passengerConfirm.split('/c/')[1];
 
   await rejectsWith(ctx.profilePages.passengerPhoto(confirmCode, photoId), 'PHOTO_NOT_FOUND');
@@ -277,19 +278,19 @@ test("a booking is its own page owner's: nobody else reads, answers or makes an 
 test('booking limits from the admin: per address and per page; an unpublished page takes none', async () => {
   const { userId, code } = await publishedPage();
   await ctx.site.updateLimits({ bookingPerIpPerDay: 2, bookingPerPagePerDay: 3 }, 'test');
-  await ctx.profilePages.createBooking(code, request(), '3.3.3.3');
-  await ctx.profilePages.createBooking(code, request(), '3.3.3.3');
-  await rejectsWith(ctx.profilePages.createBooking(code, request(), '3.3.3.3'), 'BOOKING_LIMIT');
-  await ctx.profilePages.createBooking(code, request(), '4.4.4.4');
-  await rejectsWith(ctx.profilePages.createBooking(code, request(), '5.5.5.5'), 'BOOKING_PAGE_FULL');
+  await ctx.profilePages.createBooking(code, request({ passengerContact: '+852 61000001' }), '3.3.3.3');
+  await ctx.profilePages.createBooking(code, request({ passengerContact: '+852 61000002' }), '3.3.3.3');
+  await rejectsWith(ctx.profilePages.createBooking(code, request({ passengerContact: '+852 61000003' }), '3.3.3.3'), 'BOOKING_LIMIT');
+  await ctx.profilePages.createBooking(code, request({ passengerContact: '+852 61000004' }), '4.4.4.4');
+  await rejectsWith(ctx.profilePages.createBooking(code, request({ passengerContact: '+852 61000005' }), '5.5.5.5'), 'BOOKING_PAGE_FULL');
 
   await ctx.site.updateLimits({ bookingPerPagePerDay: 30 }, 'test');
   await rejectsWith(
-    ctx.profilePages.createBooking(code, { ...request(), pickupAt: '2020-01-01T10:00:00+08:00' }, '5.5.5.5'),
+    ctx.profilePages.createBooking(code, { ...request({ passengerContact: '+852 61000006' }), pickupAt: '2020-01-01T10:00:00+08:00' }, '5.5.5.5'),
     'BOOKING_IN_THE_PAST',
   );
   await ctx.profilePages.update(userId, { published: false });
-  await rejectsWith(ctx.profilePages.createBooking(code, request(), '5.5.5.5'), 'PROFILE_PAGE_NOT_FOUND');
+  await rejectsWith(ctx.profilePages.createBooking(code, request({ passengerContact: '+852 61000007' }), '5.5.5.5'), 'PROFILE_PAGE_NOT_FOUND');
 });
 
 test('multilingual profile card, international passenger booking, bilingual quote tags and English confirm link', async () => {
@@ -423,4 +424,59 @@ test('publicPage returns plateRegions without plate numbers and only the driver 
     maxLuggage: 4,
     autoAccept: true,
   });
+});
+
+test('anti-abuse screening: pause bookings, bot checks, duplicate 409 without code leak, spam quota release, block list, cross-driver limit and passengerHistory', async () => {
+  const { userId, code } = await publishedPage();
+  const second = await publishedPage();
+  const third = await publishedPage();
+  const fourth = await publishedPage();
+
+  await ctx.profilePages.update(userId, { acceptingBookings: false });
+  assert.equal((await ctx.profilePages.publicPage(code)).acceptingBookings, false);
+  await rejectsWith(ctx.profilePages.createBooking(code, request({ passengerContact: '+852 62000001' }), '1.1.1.1'), 'BOOKING_PAUSED');
+  await ctx.profilePages.update(userId, { acceptingBookings: true });
+
+  await rejectsWith(ctx.profilePages.createBooking(code, request({ passengerContact: '+852 62000001', companyRef: 'spam-corp' }), '1.1.1.1'), 'SUBMISSION_REJECTED');
+  await rejectsWith(ctx.profilePages.createBooking(code, request({ passengerContact: '+852 62000001', elapsedMs: 300 }), '1.1.1.1'), 'SUBMISSION_REJECTED');
+  const tooFar = new Date(Date.now() + 190 * 86_400_000).toISOString();
+  await rejectsWith(ctx.profilePages.createBooking(code, request({ passengerContact: '+852 62000001', pickupAt: tooFar }), '1.1.1.1'), 'BOOKING_TOO_FAR');
+
+  const first = await ctx.profilePages.createBooking(code, request({ passengerContact: '+852 62000002' }), '2.2.2.2');
+  await rejectsWith(ctx.profilePages.createBooking(code, request({ passengerContact: '+852 62000002' }), '2.2.2.3'), 'BOOKING_DUPLICATE');
+
+  await ctx.site.updateLimits({ bookingPendingPerPage: 1, bookingPerPagePerDay: 1, bookingPerPhonePerPagePerDay: 2 }, 'test');
+  const firstRow = await ctx.prisma.bookingRequest.findUniqueOrThrow({ where: { code: first.code } });
+  await rejectsWith(ctx.profilePages.createBooking(code, request({ passengerContact: '+852 62000003', origin: '中環', destination: '皇崗口岸' }), '2.2.2.4'), 'BOOKING_PAGE_FULL');
+  await ctx.profilePages.decline(userId, firstRow.id, { spam: true });
+  const afterSpam = await ctx.profilePages.createBooking(code, request({ passengerContact: '+852 62000003', origin: '中環', destination: '皇崗口岸' }), '2.2.2.4');
+  assert.ok(afterSpam.code);
+
+  await ctx.site.updateLimits({ bookingPendingPerPage: 15, bookingPerPagePerDay: 30, bookingPerIpPerDay: 20 }, 'test');
+  const blockedEntry = await ctx.profilePages.blockPassenger(userId, '+852 62000004');
+  await rejectsWith(ctx.profilePages.createBooking(code, request({ passengerContact: '+852 62000004' }), '2.2.2.5'), 'PASSENGER_BLOCKED');
+  assert.equal((await ctx.profilePages.blockedPassengers(userId)).length, 1);
+  await ctx.profilePages.unblockPassenger(userId, blockedEntry.id);
+  assert.equal((await ctx.profilePages.blockedPassengers(userId)).length, 0);
+
+  const sprayer = '+852 62000099';
+  await ctx.profilePages.createBooking(second.code, request({ passengerContact: sprayer, origin: '上環', destination: '機場' }), '3.3.3.1');
+  await ctx.profilePages.createBooking(third.code, request({ passengerContact: sprayer, origin: '灣仔', destination: '機場' }), '3.3.3.2');
+  await ctx.profilePages.createBooking(fourth.code, request({ passengerContact: sprayer, origin: '銅鑼灣', destination: '機場' }), '3.3.3.3');
+  await rejectsWith(
+    ctx.profilePages.createBooking(code, request({ passengerContact: sprayer, origin: '北角', destination: '機場' }), '3.3.3.4'),
+    'BOOKING_CROSS_DRIVER_LIMIT',
+  );
+
+  const repeatPhone = '+852 62000077';
+  await ctx.orders.create(userId, { ...sampleOrder, passengerContact: repeatPhone, selfDrive: true });
+  const prior = await ctx.profilePages.createBooking(code, request({ passengerContact: repeatPhone, origin: '沙田', destination: '深圳灣' }), '4.4.4.1');
+  await ctx.profilePages.passengerCancel(prior.code);
+  const latest = await ctx.profilePages.createBooking(code, request({ passengerContact: repeatPhone, origin: '沙田', destination: '皇崗' }), '4.4.4.2');
+  const latestRow = await ctx.prisma.bookingRequest.findUniqueOrThrow({ where: { code: latest.code } });
+  const driverDetail = await ctx.profilePages.booking(userId, latestRow.id);
+  assert.deepEqual(driverDetail.passengerHistory, { completedTrips: 1, cancelledBookings: 1, blocked: false });
+  const passengerView = await ctx.profilePages.passengerBooking(latest.code);
+  assert.equal('passengerHistory' in passengerView, false);
+  assert.equal('spamAt' in passengerView, false);
 });

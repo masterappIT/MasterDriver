@@ -10,6 +10,7 @@ import {
 } from '@masterdriver/shared';
 import { Prisma, type CarpoolSeatStatus, type CarpoolStatus } from '../../generated/prisma';
 import { APP_CONFIG, type AppConfig } from '../config';
+import { assertNotBot, createWindowLimiter } from '../common/anti-abuse';
 import { randomCode } from '../common/crypto';
 import { apiError } from '../common/errors';
 import { readLimits } from '../common/limits';
@@ -27,6 +28,8 @@ const SEAT_CODE_LENGTH = 16;
 const HOUR_MS = 3_600_000;
 const DAY_MS = 24 * HOUR_MS;
 const LIST_LIMIT = 50;
+const BURST_PER_MINUTE = 10;
+const allowSeatBurst = createWindowLimiter(BURST_PER_MINUTE, 60_000);
 /** A seat the passenger can still be on: asked for and not answered yet, or confirmed. */
 const LIVE: CarpoolSeatStatus[] = ['PENDING', 'CONFIRMED'];
 
@@ -80,6 +83,13 @@ export class CarpoolsService {
   // ------------------------------------------------------------ the driver
 
   async create(userId: string, input: CarpoolCreate, now = new Date()) {
+    const limits = await readLimits(this.prisma);
+    const openCarpools = await this.prisma.carpool.count({
+      where: { driverId: userId, status: 'OPEN', closesAt: { gt: now } },
+    });
+    if (openCarpools >= limits.openCarpoolsPerDriver) {
+      throw apiError(HttpStatus.TOO_MANY_REQUESTS, 'CARPOOL_OPEN_LIMIT', 'Too many open carpools right now');
+    }
     const pickupAt = new Date(input.pickupAt);
     const closesAt = input.closesAt
       ? new Date(input.closesAt)
@@ -327,11 +337,34 @@ export class CarpoolsService {
    * asking closes, for the driver to answer.
    */
   async createSeat(code: string, input: CarpoolSeatCreate, ip: string | undefined, now = new Date()) {
-    const found = await this.prisma.carpool.findUnique({ where: { code }, select: { id: true } });
+    const found = await this.prisma.carpool.findUnique({ where: { code }, select: { id: true, driverId: true } });
     if (!found) throw this.notFound();
+    assertNotBot(input);
+    const blocked = await this.prisma.driverBlockedPassenger.findUnique({
+      where: { ownerId_passengerContact: { ownerId: found.driverId, passengerContact: input.passengerContact } },
+      select: { id: true },
+    });
+    if (blocked) {
+      throw apiError(HttpStatus.FORBIDDEN, 'PASSENGER_BLOCKED', 'This phone number cannot send bookings to this driver');
+    }
+    if (ip && !allowSeatBurst(`seat:${ip}`, now.getTime())) {
+      throw apiError(HttpStatus.TOO_MANY_REQUESTS, 'CARPOOL_SEAT_LIMIT', 'Too many seats asked for right now');
+    }
     const limits = await readLimits(this.prisma);
-    if (ip && (await this.prisma.carpoolSeat.count({ where: { ip, createdAt: { gte: new Date(now.getTime() - DAY_MS) } } })) >= limits.bookingPerIpPerDay) {
+    const since = { gte: new Date(now.getTime() - DAY_MS) };
+    const [fromPhone, fromIp, forDriver] = await Promise.all([
+      this.prisma.carpoolSeat.count({ where: { passengerContact: input.passengerContact, createdAt: since } }),
+      ip ? this.prisma.carpoolSeat.count({ where: { ip, createdAt: since } }) : 0,
+      this.prisma.carpoolSeat.count({ where: { carpool: { driverId: found.driverId }, createdAt: since } }),
+    ]);
+    if (fromPhone >= limits.carpoolSeatPerPhonePerDay) {
+      throw apiError(HttpStatus.TOO_MANY_REQUESTS, 'CARPOOL_PHONE_LIMIT', 'This phone has asked for too many carpool seats today');
+    }
+    if (fromIp >= limits.carpoolSeatPerIpPerDay) {
       throw apiError(HttpStatus.TOO_MANY_REQUESTS, 'CARPOOL_SEAT_LIMIT', 'Too many seats asked for from this address today');
+    }
+    if (forDriver >= limits.carpoolSeatPerDriverPerDay) {
+      throw apiError(HttpStatus.TOO_MANY_REQUESTS, 'CARPOOL_DRIVER_LIMIT', 'This driver has received their carpool seat requests for today');
     }
     const result = await this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT "id" FROM "Carpool" WHERE "id" = ${found.id} FOR UPDATE`;

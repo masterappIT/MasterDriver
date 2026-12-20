@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, test } from 'node:test';
-import { createDriver, rejectsWith, sampleOrder, seedPlans, setupDatabase, type TestContext } from '../test/database';
+import { createDriver, rejectsWith, sampleOrder, seedPlans, setupDatabase, uniqueOrder, type TestContext } from '../test/database';
 
 let ctx: TestContext;
 const DAY = 24 * 60 * 60 * 1000;
@@ -89,9 +89,10 @@ test('only live ads are served, best first, and clicks count and return the stor
 });
 
 test('the 升級 entry shows only past 30 trips in 30 days: a 接駁 trip counts once, cancelled ones not at all', async () => {
+  await ctx.site.updateLimits({ orderCreatePerMinute: 60, orderCreatePerHour: 100 }, 'test');
   const dispatcher = await createDriver(ctx);
   const orders = [];
-  for (let i = 0; i < 31; i += 1) orders.push(await ctx.orders.create(dispatcher, sampleOrder));
+  for (let i = 0; i < 31; i += 1) orders.push(await ctx.orders.create(dispatcher, uniqueOrder()));
   assert.equal((await ctx.site.upgradeOffer(dispatcher)).upgradeUrl, null, 'no link set in the admin');
 
   await ctx.site.updateAppSetting({ upgradeUrl: 'https://mt.example/demo' }, 'test');
@@ -111,7 +112,7 @@ test('busy, growing, paying dispatchers rank first; sales notes stick', async ()
   const small = await createDriver(ctx, '個體戶');
   const drivers = await Promise.all([1, 2, 3].map((i) => createDriver(ctx, `司機${i}`)));
   for (const driver of drivers) {
-    const order = await ctx.orders.create(busy, sampleOrder);
+    const order = await ctx.orders.create(busy, uniqueOrder());
     await ctx.orders.claim(order.code, driver);
   }
   await ctx.orders.create(small, sampleOrder);

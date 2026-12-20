@@ -289,6 +289,7 @@ export class AdminDataService {
           claimed: user._count.claimedOrders,
           credits: (user.creditAccount?.balanceMinor ?? 0) / 100,
           suspended: Boolean(user.suspendedAt),
+          poolBlocked: Boolean(user.poolBlockedAt),
           device: primarySession ? describeSessionDevice(primarySession, now) : null,
           activeDeviceCount: activeList.length,
           createdAt: user.createdAt.toISOString(),
@@ -355,6 +356,9 @@ export class AdminDataService {
       /** 停用: when staff stopped the account, and why. */
       suspendedAt: iso(user.suspendedAt),
       suspendedReason: user.suspendedReason,
+      /** 禁止放入接單池: when staff restricted pool listing, and why. */
+      poolBlockedAt: iso(user.poolBlockedAt),
+      poolBlockedReason: user.poolBlockedReason,
       profile: user.profile,
       devices: [...activeSessions, ...inactiveSessions].map((session) => describeSessionDevice(session, now)),
       counts: { dispatched: user._count.dispatchedOrders, claimed: user._count.claimedOrders },
@@ -516,6 +520,29 @@ export class AdminDataService {
     const restored = await this.prisma.user.updateMany({ where: { id, suspendedAt: { not: null } }, data: { suspendedAt: null, suspendedReason: null } });
     if (restored.count === 0) throw apiError(HttpStatus.CONFLICT, 'USER_NOT_SUSPENDED', 'The account is not suspended');
     await this.audit.log({ adminId: admin.id, action: 'user.restore', targetType: 'user', targetId: id, ip });
+    return this.getUser(id, now);
+  }
+
+  /** 禁止放入接單池: stops pool listing and pulls this user's currently open pool orders out of the pool. */
+  async blockUserPool(id: string, input: AdminReason, admin: AdminUser, ip?: string, now = new Date()) {
+    const user = await this.prisma.user.findUnique({ where: { id }, select: { poolBlockedAt: true } });
+    if (!user) throw apiError(HttpStatus.NOT_FOUND, 'USER_NOT_FOUND', 'User not found');
+    if (user.poolBlockedAt) throw apiError(HttpStatus.CONFLICT, 'USER_POOL_ALREADY_BLOCKED', 'This account is already restricted from the pool');
+    await this.prisma.$transaction(async (tx) => {
+      await tx.user.update({ where: { id }, data: { poolBlockedAt: now, poolBlockedReason: input.reason } });
+      await tx.order.updateMany({ where: { dispatcherId: id, status: 'OPEN', inPool: true }, data: { inPool: false } });
+      await this.audit.log({ adminId: admin.id, action: 'user.poolBlock', targetType: 'user', targetId: id, detail: { reason: input.reason }, ip }, tx);
+    });
+    return this.getUser(id, now);
+  }
+
+  async restoreUserPool(id: string, admin: AdminUser, ip?: string, now = new Date()) {
+    const restored = await this.prisma.user.updateMany({
+      where: { id, poolBlockedAt: { not: null } },
+      data: { poolBlockedAt: null, poolBlockedReason: null },
+    });
+    if (restored.count === 0) throw apiError(HttpStatus.CONFLICT, 'USER_POOL_NOT_BLOCKED', 'This account is not restricted from the pool');
+    await this.audit.log({ adminId: admin.id, action: 'user.poolRestore', targetType: 'user', targetId: id, ip });
     return this.getUser(id, now);
   }
 

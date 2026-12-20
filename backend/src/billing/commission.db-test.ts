@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, test } from 'node:test';
-import { createDriver, rejectsWith, sampleOrder, seedPlans, setupDatabase, type TestContext } from '../test/database';
+import { createDriver, rejectsWith, sampleOrder, seedPlans, setupDatabase, uniqueOrder, type TestContext } from '../test/database';
 import { COMMISSION_EXEMPT_FEATURE } from './commission.service';
 
 let ctx: TestContext;
@@ -67,9 +67,10 @@ test('the fee is charged to the dispatcher only, and returned once when the orde
 
 test('concurrent orders never spend more credits than the balance', async () => {
   await ctx.commission.update({ enabled: true, fee: 5 }, 'test');
+  await ctx.site.updateLimits({ orderCreatePerMinute: 20 }, 'test');
   const dispatcher = await createDriver(ctx);
   await topUp(dispatcher, 10);
-  const attempts = await Promise.allSettled(Array.from({ length: 6 }, () => ctx.orders.create(dispatcher, sampleOrder)));
+  const attempts = await Promise.allSettled(Array.from({ length: 6 }, () => ctx.orders.create(dispatcher, uniqueOrder())));
   assert.equal(attempts.filter((a) => a.status === 'fulfilled').length, 2);
   assert.equal(await balanceOf(dispatcher), 0);
   assert.equal(await ctx.prisma.order.count(), 2);

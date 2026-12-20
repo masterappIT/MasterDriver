@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, test } from 'node:test';
-import { createDriver, daysFromNow, sampleOrder, seedPlans, setupDatabase, type TestContext, rejectsWith } from '../test/database';
+import { createDriver, daysFromNow, sampleOrder, seedPlans, setupDatabase, uniqueOrder, type TestContext, rejectsWith } from '../test/database';
 
 let ctx: TestContext;
 
@@ -73,8 +73,9 @@ test('a dispatcher cannot claim their own order, and a driver needs details firs
 });
 
 test('the monthly quota stops order creation, even under concurrent requests', async () => {
+  await ctx.site.updateLimits({ orderCreatePerMinute: 20 }, 'test');
   const dispatcher = await createDriver(ctx);
-  const attempts = await Promise.allSettled(Array.from({ length: 6 }, () => ctx.orders.create(dispatcher, sampleOrder)));
+  const attempts = await Promise.allSettled(Array.from({ length: 6 }, () => ctx.orders.create(dispatcher, uniqueOrder())));
   assert.equal(attempts.filter((a) => a.status === 'fulfilled').length, 3);
   for (const failure of attempts.filter((a) => a.status === 'rejected')) {
     assert.match(String((failure as PromiseRejectedResult).reason?.response?.code), /QUOTA_EXCEEDED/);
@@ -85,7 +86,7 @@ test('the monthly quota stops order creation, even under concurrent requests', a
 test('the launch free period lifts the quota', async () => {
   await ctx.prisma.billingPolicy.create({ data: { name: '上線全站免費期', planKey: 'company', startsAt: new Date(0) } });
   const dispatcher = await createDriver(ctx);
-  for (let i = 0; i < 5; i += 1) await ctx.orders.create(dispatcher, sampleOrder);
+  for (let i = 0; i < 5; i += 1) await ctx.orders.create(dispatcher, uniqueOrder());
   assert.equal(await ctx.prisma.order.count(), 5);
 });
 
@@ -186,7 +187,7 @@ test("the dispatcher's own default applies to new orders", async () => {
   await ctx.prisma.user.update({ where: { id: dispatcher }, data: { contactRevealMinutes: 120 } });
   const { contactRevealMinutes: _, ...withoutReveal } = sampleOrder;
   assert.equal((await ctx.orders.create(dispatcher, withoutReveal)).contactRevealMinutes, 120);
-  assert.equal((await ctx.orders.create(dispatcher, { ...withoutReveal, contactRevealMinutes: 30 })).contactRevealMinutes, 30);
+  assert.equal((await ctx.orders.create(dispatcher, { ...withoutReveal, contactRevealMinutes: 30, passengerContact: '+852 61110002' })).contactRevealMinutes, 30);
 });
 
 test('the one-line text the order was written from is kept with the order', async () => {
@@ -239,7 +240,7 @@ test('a 接駁 order is one order in two legs: quota and fee once, one group tex
   assert.deepEqual(stored.map((leg) => leg.driverPriceMinor), [40000, 60000]);
 
   assert.equal(order.margin, null, 'HKD passenger price against an RMB leg: no spread');
-  const sameCurrency = await ctx.orders.create(dispatcher, { ...transferOrder, transfer: { ...transferOrder.transfer, driverPrice: { amount: 600, currency: 'HKD' } } });
+  const sameCurrency = await ctx.orders.create(dispatcher, { ...transferOrder, passengerContact: '+852 61110005', transfer: { ...transferOrder.transfer, driverPrice: { amount: 600, currency: 'HKD' } } });
   assert.deepEqual(sameCurrency.margin, { amount: 500, currency: 'HKD' }, 'the one passenger price against both legs');
 
   const text = order.share.dispatch.wechat;
@@ -283,7 +284,7 @@ test('the one link offers both legs; a driver takes one leg only, even with two 
   assert.deepEqual(seenByC.journey?.legs.map((leg) => leg.mine), [false, true], 'the first leg\'s link shows C which leg is theirs');
   assert.equal((await ctx.orders.getByCode(second.code, c)).journey?.legs[0].driver?.name, 'B', 'on their own leg, C sees the other driver');
 
-  const again = await ctx.orders.create(dispatcher, transferOrder);
+  const again = await ctx.orders.create(dispatcher, { ...transferOrder, passengerContact: '+852 61110003' });
   const legs = (await ctx.orders.getByCode(again.code, d)).journey!.legs;
   const taps = await Promise.allSettled(legs.map((leg) => ctx.orders.claim(leg.code, d)));
   assert.equal(taps.filter((tap) => tap.status === 'fulfilled' && tap.value.result === 'WON').length, 1);
@@ -364,7 +365,7 @@ test('取消接單: the driver gives the order back, it is open again, and the d
   await ctx.orders.complete(other, created.id);
   await rejectsWith(ctx.orders.release(other, created.id), 'INVALID_ORDER_STATUS'); // not once the trip is done
 
-  const own = await ctx.orders.create(dispatcher, { ...sampleOrder, selfDrive: true });
+  const own = await ctx.orders.create(dispatcher, uniqueOrder({ selfDrive: true }));
   await rejectsWith(ctx.orders.release(dispatcher, own.id), 'INVALID_ORDER_STATUS'); // 這單我自己做 is handed over with 交給別的司機
 });
 
@@ -493,7 +494,7 @@ test('a driver sees the dispatcher\'s 名片頁 before claiming, and each side g
   assert.equal(passenger.dispatcher?.name, '出單師傅');
   assert.ok(passenger.dispatcher?.phone.startsWith('+852 '));
   assert.equal(passenger.dispatcher?.wechatId, 'wx-dispatcherpage');
-  const selfDriven = await ctx.orders.create(dispatcher, { ...sampleOrder, selfDrive: true });
+  const selfDriven = await ctx.orders.create(dispatcher, uniqueOrder({ selfDrive: true }));
   assert.equal((await ctx.orders.getForPassenger(selfDriven.links.passengerConfirm.split('/c/')[1])).dispatcher, null);
 
   // A page that is not public is not linked, but the driver who took the order still gets the contacts on it.
@@ -510,7 +511,7 @@ test('客人通訊錄 lists the passengers of the orders someone put out, never 
   const dispatcher = await createDriver(ctx);
   const driver = await createDriver(ctx);
   const first = await ctx.orders.create(dispatcher, { ...transferOrder, passengerContact: sampleOrder.passengerContact, passengerName: '王小姐' });
-  const cancelled = await ctx.orders.create(dispatcher, sampleOrder);
+  const cancelled = await ctx.orders.create(dispatcher, { ...sampleOrder, origin: '尖沙咀', passengerName: '王小姐' });
   await ctx.orders.cancel(dispatcher, cancelled.id);
   await ctx.orders.create(dispatcher, { ...sampleOrder, passengerName: '陳先生', passengerContact: '+86 13800002222' });
   await ctx.orders.claim(first.code, driver);
@@ -559,7 +560,7 @@ test('once the trip is over the driver no longer gets the passenger phone; the d
   assert.equal((await ctx.orders.getByCode(created.code, driver)).passengerContact, null, 'nor on the claim page');
   assert.equal((await ctx.orders.getForParticipant(dispatcher, created.id)).passengerContact, '+852 9876 5432');
 
-  const second = await ctx.orders.create(dispatcher, { ...sampleOrder, contactRevealMinutes: null });
+  const second = await ctx.orders.create(dispatcher, uniqueOrder({ contactRevealMinutes: null }));
   await ctx.orders.claim(second.code, driver);
   await ctx.orders.cancel(dispatcher, second.id);
   assert.equal((await ctx.orders.getForParticipant(driver, second.id)).passengerContact, null, 'nor after a cancellation');
@@ -620,7 +621,7 @@ test('已結清 is the dispatcher\'s mark on a finished order; the driver sees i
   assert.equal((await ctx.orders.setSettlement(dispatcher, created.id, { settled: false })).settledAt, null);
 
   // 這單我自己做: there is nobody to settle with.
-  const own = await ctx.orders.create(dispatcher, { ...sampleOrder, selfDrive: true });
+  const own = await ctx.orders.create(dispatcher, uniqueOrder({ selfDrive: true }));
   await ctx.orders.complete(dispatcher, own.id);
   await rejectsWith(ctx.orders.setSettlement(dispatcher, own.id, { settled: true }), 'INVALID_ORDER_STATUS');
 });
@@ -647,8 +648,8 @@ const BEFORE_PICKUP = new Date('2026-10-14T09:00:00+08:00');
 test('接單池 lists only orders their dispatcher ticked, to drivers with details, without passenger details', async () => {
   const dispatcher = await createDriver(ctx, '派單師傅');
   const driver = await createDriver(ctx);
-  await ctx.orders.create(dispatcher, sampleOrder);
-  const listed = await ctx.orders.create(dispatcher, { ...sampleOrder, inPool: true, passengerName: '陳先生' });
+  await ctx.orders.create(dispatcher, uniqueOrder());
+  const listed = await ctx.orders.create(dispatcher, uniqueOrder({ inPool: true, passengerName: '陳先生' }));
   assert.equal(listed.inPool, true);
 
   const pool = await ctx.orders.pool(driver, {}, BEFORE_PICKUP);
@@ -700,9 +701,9 @@ test('the 接單池 default comes from the dispatcher, and 這單我自己做 ne
   const viewer = await createDriver(ctx);
   await ctx.prisma.user.update({ where: { id: dispatcher }, data: { poolByDefault: true } });
 
-  const byDefault = await ctx.orders.create(dispatcher, sampleOrder);
-  const optedOut = await ctx.orders.create(dispatcher, { ...sampleOrder, inPool: false });
-  const own = await ctx.orders.create(dispatcher, { ...sampleOrder, selfDrive: true, inPool: true });
+  const byDefault = await ctx.orders.create(dispatcher, uniqueOrder());
+  const optedOut = await ctx.orders.create(dispatcher, uniqueOrder({ inPool: false }));
+  const own = await ctx.orders.create(dispatcher, uniqueOrder({ selfDrive: true, inPool: true }));
   assert.equal(byDefault.inPool, true);
   assert.equal(optedOut.inPool, false);
   assert.equal(own.inPool, false);
@@ -802,7 +803,7 @@ test('同一位司機來回: one claim takes both legs, from either link; of two
   const mine = await ctx.orders.drivers(dispatcher);
   assert.equal(mine.find((driver) => driver.id === b)?.taken, 1, '我的司機 counts the trip once');
 
-  const again = await ctx.orders.create(dispatcher, roundTripOrder);
+  const again = await ctx.orders.create(dispatcher, { ...roundTripOrder, passengerContact: '+852 61110004' });
   const codes = again.journey!.legs.map((leg) => leg.code);
   const taps = await Promise.all([ctx.orders.claim(codes[0], b), ctx.orders.claim(codes[1], c)]);
   assert.deepEqual(taps.map((tap) => tap.result).sort(), ['LOST', 'WON']);
@@ -853,7 +854,7 @@ test('可分開接: each leg is claimed on its own, and one driver may take both
   assert.equal((await ctx.orders.claim(back.code, c)).result, 'WON');
 
   // 自己做其中一程: that leg is the dispatcher's, the other goes to the group.
-  const own = await ctx.orders.create(dispatcher, { ...apart, roundTrip: { ...apart.roundTrip, selfDriveLeg: 2 } });
+  const own = await ctx.orders.create(dispatcher, { ...apart, passengerContact: '+852 61110006', roundTrip: { ...apart.roundTrip, selfDriveLeg: 2 } });
   assert.deepEqual(own.journey?.legs.map((leg) => [leg.status, leg.selfDrive]), [['OPEN', false], ['ASSIGNED', true]]);
   assert.ok(own.share.dispatch.wechat.includes('回程：10/15（四）20:00 深圳 → 香港｜出單者自己開'));
 });
@@ -943,7 +944,7 @@ test('the way back may leave from and go to other places than the way there reve
   assert.ok(!text.includes('⇄'), 'A ⇄ B only when the way back is the way there reversed');
   assert.ok(text.includes('回程：10/15（四）20:00 福田口岸 → 九龍塘｜HK$500'));
   // Without places, the way back is the way there reversed.
-  const reversed = await ctx.orders.create(dispatcher, roundTripOrder);
+  const reversed = await ctx.orders.create(dispatcher, { ...roundTripOrder, passengerContact: '+852 61110007' });
   assert.deepEqual(reversed.journey?.legs.map((leg) => `${leg.origin}→${leg.destination}`), ['香港→深圳', '深圳→香港']);
   assert.ok(reversed.share.dispatch.wechat.includes('香港 ⇄ 深圳'));
 });
@@ -1107,4 +1108,58 @@ test('order list boundaries separate self-driven trips from dispatched orders an
   await ctx.orders.setSettlement(dispatcher, leg2.id!, { settled: true });
   const dispatchedAfter = (await ctx.orders.list(dispatcher, { role: 'dispatched' })).find((o) => o.id === hybrid.id);
   assert.ok(dispatchedAfter?.journey?.legs[1].settledAt, 'dispatcher sees updated leg 2 settledAt');
+});
+
+test('order anti-abuse: duplicate check (incl. transfer leg 1), primary-trip rate limit, active pool cap, and release cooldown', async () => {
+  await ctx.prisma.billingPolicy.create({ data: { name: '上線全站免費期', planKey: 'company', startsAt: new Date(0) } });
+  const dispatcher = await createDriver(ctx);
+  const driver = await createDriver(ctx);
+  const now = new Date('2026-12-20T10:00:00+08:00');
+  const future = (hours: number) => new Date(now.getTime() + hours * 3_600_000).toISOString();
+
+  // 1. 2-minute duplicate check (plain + transfer leg 1 destination matches transfer.place)
+  const baseTransfer = {
+    ...sampleOrder,
+    pickupAt: future(4),
+    origin: '深圳灣口岸',
+    destination: '香港國際機場',
+    passengerContact: '+852 65000001',
+    transfer: { place: '港珠澳大橋', pickupAt: future(5), requiredPlates: [], selfDriveLeg: null },
+  };
+  await ctx.orders.create(dispatcher, baseTransfer, now);
+  await rejectsWith(ctx.orders.create(dispatcher, baseTransfer, new Date(now.getTime() + 30_000)), 'ORDER_DUPLICATE');
+
+  // 2. Rate limit counts per primary trip (round-trip = 1 primary trip, not 2)
+  await ctx.site.updateLimits({ orderCreatePerMinute: 2, orderCreatePerHour: 20, openPoolOrdersPerDriver: 1, releaseLimitPerHour: 1, releaseCooldownMinutes: 30 }, 'test');
+  const expiredPool = await ctx.orders.create(
+    dispatcher,
+    uniqueOrder({ pickupAt: new Date(now.getTime() - 3_600_000).toISOString(), inPool: true }),
+    new Date(now.getTime() - 2 * 3_600_000),
+  );
+  assert.equal(expiredPool.inPool, true);
+  const rt = await ctx.orders.create(
+    dispatcher,
+    {
+      ...uniqueOrder({ pickupAt: future(6), inPool: true }),
+      roundTrip: { pickupAt: future(12), sameDriver: true, selfDriveLeg: null },
+    },
+    now,
+  );
+  await rejectsWith(ctx.orders.create(dispatcher, uniqueOrder({ pickupAt: future(8) }), now), 'ORDER_RATE_LIMIT');
+
+  // 3. Active pool cap applies in both create() and setPool(); expired OPEN pool orders do not hold a slot
+  const later = new Date(now.getTime() + 10 * 60_000);
+  await ctx.site.updateLimits({ orderCreatePerMinute: 10 }, 'test');
+  // expiredPool is already past pickupAt at `later`, so only `rt` holds the 1 pool slot.
+  await rejectsWith(ctx.orders.create(dispatcher, uniqueOrder({ pickupAt: future(10), inPool: true }), later), 'POOL_OPEN_LIMIT');
+  const linkOnly = await ctx.orders.create(dispatcher, uniqueOrder({ pickupAt: future(14), inPool: false }), later);
+  await rejectsWith(ctx.orders.setPool(dispatcher, linkOnly.id, { inPool: true }, later), 'POOL_OPEN_LIMIT');
+
+  // 4. Release cooldown counts distinct trips (releasing a 2-leg same-driver round-trip counts as 1 trip)
+  await ctx.orders.claim(rt.code, driver, later);
+  await ctx.orders.release(driver, rt.id);
+  // Mark releasedAt to `later` to align with simulated claim clock
+  await ctx.prisma.orderClaim.updateMany({ where: { driverId: driver, releasedAt: { not: null } }, data: { releasedAt: later } });
+  await rejectsWith(ctx.orders.claim(linkOnly.code, driver, new Date(later.getTime() + 5 * 60_000)), 'CLAIM_RELEASE_COOLDOWN');
+  assert.equal((await ctx.orders.claim(linkOnly.code, driver, new Date(later.getTime() + 31 * 60_000))).result, 'WON');
 });

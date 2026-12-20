@@ -122,6 +122,28 @@ export const limitSettingUpdateSchema = z
     otpResendSeconds: z.number().int().min(30).max(600),
     otpPerPhonePerHour: z.number().int().min(1).max(20),
     otpPerIpPerHour: z.number().int().min(1).max(500),
+    /** 司機出單速率上限 (per primary trip). */
+    orderCreatePerMinute: z.number().int().min(1).max(120),
+    orderCreatePerHour: z.number().int().min(1).max(1000),
+    orderCreatePerDay: z.number().int().min(1).max(5000),
+    /** 司機同時有效在池單上限、特價車與拼車同時進行中上限. */
+    openPoolOrdersPerDriver: z.number().int().min(1).max(500),
+    openDealsPerDriver: z.number().int().min(1).max(500),
+    openCarpoolsPerDriver: z.number().int().min(1).max(500),
+    /** 防惡意卡單: distinct trips released within an hour before cooldown applies. */
+    releaseLimitPerHour: z.number().int().min(1).max(100),
+    releaseCooldownMinutes: z.number().int().min(1).max(1440),
+    /** 名片頁按電話限額及同時 PENDING 上限; zero pauses new requests. */
+    bookingPerPhonePerPagePerDay: z.number().int().min(0).max(100),
+    bookingPerPhonePerDay: z.number().int().min(0).max(500),
+    bookingPendingPerPage: z.number().int().min(0).max(500),
+    /** 拼車報位獨立限額; zero pauses new seat requests. */
+    carpoolSeatPerPhonePerDay: z.number().int().min(0).max(100),
+    carpoolSeatPerIpPerDay: z.number().int().min(0).max(1000),
+    carpoolSeatPerDriverPerDay: z.number().int().min(0).max(5000),
+    /** 跨司機掃射 (10 分鐘視窗); zero disables the check. */
+    crossDriverPagesPerPhone: z.number().int().min(0).max(100),
+    crossDriverPagesPerIp: z.number().int().min(0).max(200),
   })
   .partial()
   .refine((value) => Object.values(value).some((field) => field !== undefined), { message: 'NOTHING_TO_UPDATE' });

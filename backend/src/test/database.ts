@@ -13,6 +13,7 @@ import { CommissionService } from '../billing/commission.service';
 import { GroupInvitesService } from '../groups/group-invites.service';
 import { PaymentChannelsService } from '../channels/payment-channels.service';
 import { SmsChannelsService } from '../channels/sms-channels.service';
+import { resetAllWindowLimiters } from '../common/anti-abuse';
 import { SecretBox } from '../common/secret-box';
 import { CreditsService } from '../billing/credits.service';
 import { DevelopmentLoginService } from '../auth/development-login.service';
@@ -49,6 +50,7 @@ const TABLES = [
   'CarpoolSeat',
   'Carpool',
   'Deal',
+  'DriverBlockedPassenger',
   'DriverNote',
   'BookingRequest',
   'ProfilePhoto',
@@ -194,6 +196,7 @@ export async function setupDatabase() {
       sms.sent = [];
       sms.closed.clear();
       pushSender.reset();
+      resetAllWindowLimiters();
       await prisma.$executeRawUnsafe(`TRUNCATE ${TABLES.map((table) => `"${table}"`).join(', ')} CASCADE`);
     },
   };
@@ -236,6 +239,17 @@ export const sampleOrder = {
   // Older tests expect the winner to see the contact at once; reveal timing has its own tests.
   contactRevealMinutes: null,
 };
+
+let orderSeed = 0;
+/** Returns a sample order distinct from previous calls so duplicate-order guards do not trip unrelated tests. */
+export function uniqueOrder<T extends Partial<typeof sampleOrder>>(overrides: T = {} as T) {
+  orderSeed += 1;
+  return {
+    ...sampleOrder,
+    passengerContact: `+852 6${String(2000000 + orderSeed).slice(-7)}`,
+    ...overrides,
+  };
+}
 
 /**
  * A pickup some days after the real clock, for a test that runs without a simulated "now" and needs

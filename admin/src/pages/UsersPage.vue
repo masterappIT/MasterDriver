@@ -38,6 +38,7 @@ interface UserRow {
   pagePublished: boolean;
   pageBlocked: boolean;
   suspended: boolean;
+  poolBlocked?: boolean;
   device: UserDeviceInfo | null;
   activeDeviceCount: number;
   dispatched: number;
@@ -363,6 +364,7 @@ async function act(action: () => Promise<unknown>, done: string) {
                 <td>
                   <div class="users__tags">
                     <span class="mt-status" :class="user.suspended ? 'cancelled' : 'completed'">{{ user.suspended ? '已停用' : '使用中' }}</span>
+                    <span v-if="user.poolBlocked" class="mt-status danger">禁止進池</span>
                     <span v-if="user.pageBlocked" class="mt-status danger">名片頁已下架</span>
                     <span v-else-if="user.pagePublished" class="mt-status confirmed">名片頁</span>
                   </div>

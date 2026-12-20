@@ -167,6 +167,24 @@ const ERROR_TEXT: Record<string, string> = {
   BOOKING_IN_THE_PAST: '請選擇將來的時間',
   BOOKING_LIMIT: '今天送出的預約太多了，請直接聯絡司機',
   BOOKING_PAGE_FULL: '這位司機今天的預約已滿，請直接聯絡司機或明天再試',
+  BOOKING_PAUSED: '這位司機目前暫停線上預約，請直接聯絡司機',
+  BOOKING_TOO_FAR: '請選擇 180 天內的日期',
+  BOOKING_DUPLICATE: '你剛才已送出過相同的預約，請查看原本的連結或直接聯絡司機',
+  BOOKING_PHONE_LIMIT: '這個電話今天送出的預約太多了，請直接聯絡司機',
+  BOOKING_CROSS_DRIVER_LIMIT: '短時間內向太多司機送出預約，請稍後再試或直接聯絡司機',
+  PASSENGER_BLOCKED: '目前無法向這位司機送出預約',
+  SUBMISSION_REJECTED: '送出異常，請重新確認資料後再試',
+  INVALID_PLACE: '請輸入有效的上車及目的地（至少兩個字元）',
+  ORDER_DUPLICATE: '你剛才已建立過相同的行程，請到訂單列表查看',
+  ORDER_RATE_LIMIT: '出單過於頻繁，請稍後再試',
+  POOL_BLOCKED: '此帳號目前無法將訂單放入接單池，如有疑問請聯絡客服',
+  POOL_OPEN_LIMIT: '你目前在接單池中的有效訂單已達上限，請先取消或等待司機接單',
+  CLAIM_RELEASE_COOLDOWN: '近期取消接單次數較多，暫停搶單一段時間，請稍後再試',
+  DEAL_OPEN_LIMIT: '目前進行中的特價車已達上限，請先關閉或刪除舊的特價車',
+  CARPOOL_OPEN_LIMIT: '目前進行中的拼車已達上限，請先停止或取消舊的拼車',
+  CARPOOL_PHONE_LIMIT: '這個電話今天報位的次數太多了，請直接聯絡司機',
+  CARPOOL_DRIVER_LIMIT: '這位司機今天的拼車報位已滿，請直接聯絡司機',
+  BLOCKED_PASSENGER_NOT_FOUND: '找不到這筆封鎖紀錄',
   PHOTO_TYPE: '照片只接受 PNG、JPG 或 WebP',
   PHOTO_TOO_LARGE: '照片太大，上限 5 MB',
   PHOTO_LIMIT: '車輛照片只可以放一張，要換請先刪除現有的',
@@ -228,7 +246,7 @@ const INVALID_PHONE = 'INVALID_PHONE';
 /** 往返 and 接駁 rules the schema checks; each reads as its own line in ERROR_TEXT. */
 const JOURNEY_ISSUES = ['ONE_JOURNEY_KIND', 'SELF_DRIVE_BOTH_LEGS', 'RETURN_TIME_REQUIRED', 'RETURN_BEFORE_PICKUP'];
 /** 特價車 rules the schema checks, read the same way. */
-const DEAL_ISSUES = ['DEAL_WINDOW_INVALID', 'DEAL_ORIGINAL_NOT_ABOVE'];
+const DEAL_ISSUES = ['DEAL_WINDOW_INVALID', 'DEAL_ORIGINAL_NOT_ABOVE', 'INVALID_PLACE'];
 
 export class ApiError extends Error {
   constructor(

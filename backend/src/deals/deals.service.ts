@@ -2,6 +2,7 @@ import { HttpStatus, Inject, Injectable } from '@nestjs/common';
 import { DEAL_CLASH_HOURS, DEAL_MAX_WINDOW_HOURS, type DealBookingCreate, type DealCreate, type DealUpdate } from '@masterdriver/shared';
 import { Prisma, type BookingStatus, type DealStatus } from '../../generated/prisma';
 import { APP_CONFIG, type AppConfig } from '../config';
+import { assertNotBot, createWindowLimiter, MAX_BOOKING_ADVANCE_DAYS } from '../common/anti-abuse';
 import { randomCode } from '../common/crypto';
 import { apiError } from '../common/errors';
 import { readLimits } from '../common/limits';
@@ -18,6 +19,8 @@ const BOOKING_CODE_LENGTH = 16;
 const HOUR_MS = 3_600_000;
 const DAY_MS = 24 * HOUR_MS;
 const LIST_LIMIT = 50;
+const BURST_PER_MINUTE = 10;
+const allowDealBookingBurst = createWindowLimiter(BURST_PER_MINUTE, 60_000);
 
 const toMinor = (amount: number) => Math.round(amount * 100);
 /** The driver's own trips and the 特價車 bookings waiting on them, to flag bookings close in time. */
@@ -81,6 +84,18 @@ export class DealsService {
   async create(userId: string, input: DealCreate, now = new Date()) {
     const profile = await this.prisma.driverProfile.findUnique({ where: { userId }, select: { userId: true } });
     if (!profile) throw apiError(HttpStatus.CONFLICT, 'PROFILE_REQUIRED', 'Fill in your driver details first');
+    const limits = await readLimits(this.prisma);
+    const openDeals = await this.prisma.deal.count({
+      where: {
+        driverId: userId,
+        status: 'OPEN',
+        deletedAt: null,
+        OR: [{ pickupUntil: { gt: now } }, { pickupUntil: null, pickupAt: { gt: now } }],
+      },
+    });
+    if (openDeals >= limits.openDealsPerDriver) {
+      throw apiError(HttpStatus.TOO_MANY_REQUESTS, 'DEAL_OPEN_LIMIT', 'Too many open deals right now');
+    }
     const pickupAt = new Date(input.pickupAt);
     const pickupUntil = input.pickupUntil ? new Date(input.pickupUntil) : null;
     this.checkTimes(pickupAt, pickupUntil, now);
@@ -400,6 +415,20 @@ export class DealsService {
   async createBooking(code: string, input: DealBookingCreate, ip: string | undefined, now = new Date()) {
     const found = await this.prisma.deal.findUnique({ where: { code }, select: { id: true, driverId: true, deletedAt: true } });
     if (!found || found.deletedAt) throw this.notFound();
+    assertNotBot(input);
+    const blocked = await this.prisma.driverBlockedPassenger.findUnique({
+      where: { ownerId_passengerContact: { ownerId: found.driverId, passengerContact: input.passengerContact } },
+      select: { id: true },
+    });
+    if (blocked) {
+      throw apiError(HttpStatus.FORBIDDEN, 'PASSENGER_BLOCKED', 'This phone number cannot send bookings to this driver');
+    }
+    if (ip && !allowDealBookingBurst(`deal:${ip}`, now.getTime())) {
+      throw apiError(HttpStatus.TOO_MANY_REQUESTS, 'BOOKING_LIMIT', 'Too many booking requests right now');
+    }
+    if (new Date(input.pickupAt).getTime() > now.getTime() + MAX_BOOKING_ADVANCE_DAYS * DAY_MS) {
+      throw apiError(HttpStatus.BAD_REQUEST, 'BOOKING_TOO_FAR', 'Choose a date within 180 days');
+    }
     const page = await this.pages.ensurePage(found.driverId);
     // Limits of their own, apart from 名片頁 requests (2026-10-22): mostly by the passenger's phone,
     // as on mainland mobile networks many passengers share one address.

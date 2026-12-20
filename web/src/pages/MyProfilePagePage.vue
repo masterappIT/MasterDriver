@@ -28,6 +28,8 @@ interface MyPage {
   shareText: string;
   shareByLocale?: Record<PublicLocale, { url: string; text: string }>;
   published: boolean;
+  /** 接受線上預約: toggle the web booking form while keeping the page visible. */
+  acceptingBookings: boolean;
   /** 讓搜尋引擎找到我 (2026-10-22). */
   searchable: boolean;
   /** 下架 by the platform after a complaint; it cannot be published until restored. */
@@ -149,6 +151,19 @@ async function save(published?: boolean) {
  * 讓搜尋引擎找到我: saved at once, apart from the page's words. Off by default: the page shows the
  * driver's phones, and being found by strangers is the driver's choice.
  */
+async function setAcceptingBookings(acceptingBookings: boolean) {
+  error.value = '';
+  busy.value = true;
+  try {
+    fill(await api<MyPage>('PUT', '/me/profile-page', { acceptingBookings }));
+    toast(acceptingBookings ? '已開啟線上預約' : '已暫停線上預約，名片與聯絡方式仍保持顯示');
+  } catch (e) {
+    error.value = errorText(e);
+  } finally {
+    busy.value = false;
+  }
+}
+
 async function setSearchable(searchable: boolean) {
   error.value = '';
   busy.value = true;
@@ -386,6 +401,26 @@ onMounted(async () => {
       <section class="card">
         <label class="my-page__switch">
           <span>
+            {{ t('接受線上預約') }}
+            <small>
+              {{
+                page.acceptingBookings
+                  ? t('開啟中：乘客可在名片頁直接提交詢價表單。')
+                  : t('已暫停：仍顯示名片與聯絡方式，隱藏網頁預約表單。')
+              }}
+            </small>
+          </span>
+          <input
+            class="switch"
+            type="checkbox"
+            :checked="page.acceptingBookings"
+            :disabled="busy"
+            @change="setAcceptingBookings(($event.target as HTMLInputElement).checked)"
+          />
+        </label>
+        <hr class="my-page__switch-divider" />
+        <label class="my-page__switch">
+          <span>
             {{ t('讓 Google、百度找到我的名片頁') }}
             <small>
               {{
@@ -435,6 +470,11 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+.my-page__switch-divider {
+  border: 0;
+  border-top: 1px solid var(--color-divider);
+  margin: var(--space-md) 0;
+}
 .my-page__lang-bar {
   display: flex;
   align-items: center;

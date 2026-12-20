@@ -276,3 +276,23 @@ test('start rejects under lock if a confirmed party is awaiting schedule reconfi
   await ctx.carpools.close(owner, made.id);
   await rejectsWith(ctx.carpools.start(owner, made.id, { mode: 'SELF_DRIVE' }), 'CARPOOL_RECONFIRM_PENDING');
 });
+
+test('openCarpoolsPerDriver, independent seat limits, and blocked passengers are enforced', async () => {
+  const owner = await driver();
+  await ctx.site.updateLimits(
+    { openCarpoolsPerDriver: 1, carpoolSeatPerPhonePerDay: 1, carpoolSeatPerIpPerDay: 2, carpoolSeatPerDriverPerDay: 3 },
+    'test',
+  );
+  const made = await ctx.carpools.create(owner, carpool({ seats: 6 }));
+  await rejectsWith(ctx.carpools.create(owner, carpool({ origin: '灣仔' })), 'CARPOOL_OPEN_LIMIT');
+
+  const second = await ctx.carpools.create(await driver(), carpool({ seats: 6 }));
+  await ctx.carpools.createSeat(made.code, seat({ passengerContact: '+852 64000001' }), '9.9.9.1');
+  await rejectsWith(ctx.carpools.createSeat(second.code, seat({ passengerContact: '+852 64000001' }), '9.9.9.2'), 'CARPOOL_PHONE_LIMIT');
+
+  await ctx.carpools.createSeat(made.code, seat({ passengerContact: '+852 64000002' }), '9.9.9.1');
+  await rejectsWith(ctx.carpools.createSeat(made.code, seat({ passengerContact: '+852 64000003' }), '9.9.9.1'), 'CARPOOL_SEAT_LIMIT');
+
+  await ctx.profilePages.blockPassenger(owner, '+852 64000099');
+  await rejectsWith(ctx.carpools.createSeat(made.code, seat({ passengerContact: '+852 64000099' }), '9.9.9.5'), 'PASSENGER_BLOCKED');
+});

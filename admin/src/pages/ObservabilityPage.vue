@@ -75,6 +75,10 @@ interface Snapshot {
   loads?: { byClient: ClientLoadRow[]; byArea: AreaLoadRow[]; byRegion?: RegionLoadRow[]; byPage?: PageLoadRow[] };
   business: { orders: number; claimsWon: number; claimsLost: number; confirmed: number; completed: number; cancelled: number; bookings: number; users: number };
   sms: { today: { provider: string; route: string; status: string; count: number }[]; lastSent: { provider: string; route: string; at: string | null }[] };
+  abuse?: {
+    rateLimitedTop: { ip: string; path: string; count: number; lastAt: string }[];
+    spamBookings24h: { phone: string; ip: string | null; count: number; lastAt: string }[];
+  };
   streams: { open: number; capacity: number; perInstance: number };
   services: { database: { ok: boolean; ms: number | null }; storage: { ok: boolean } };
 }
@@ -696,6 +700,60 @@ const eventState = (event: LiveEvent) =>
               </tr>
               <tr v-if="!smsRows.length">
                 <td colspan="5" class="mt-empty"><span>今天還沒有發過簡訊</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="mt-card">
+        <div class="mt-card-head">
+          <div>
+            <h2>近 1 小時觸發 429 排行</h2>
+            <p>僅保留單一 API 實例近 1 小時的記憶體紀錄，協助快速識別異常 IP 與高頻路徑。</p>
+          </div>
+        </div>
+        <div class="mt-table-wrap">
+          <table class="mt-table">
+            <thead>
+              <tr><th>IP</th><th>路徑</th><th class="num">次數</th><th>最後觸發時間</th></tr>
+            </thead>
+            <tbody>
+              <tr v-for="row in snapshot?.abuse?.rateLimitedTop ?? []" :key="`${row.ip}-${row.path}`">
+                <td class="mt-nowrap">{{ row.ip }}</td>
+                <td><code>{{ row.path }}</code></td>
+                <td class="num">{{ row.count }}</td>
+                <td class="mt-nowrap">{{ dateTime(row.lastAt) }}</td>
+              </tr>
+              <tr v-if="!(snapshot?.abuse?.rateLimitedTop?.length)">
+                <td colspan="4" class="mt-empty"><span>近 1 小時沒有觸發 429 限流</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="mt-card">
+        <div class="mt-card-head">
+          <div>
+            <h2>近 24 小時被標記垃圾單排行</h2>
+            <p>司機在「等我報價」中手動標記為垃圾單的名片頁預約。</p>
+          </div>
+        </div>
+        <div class="mt-table-wrap">
+          <table class="mt-table">
+            <thead>
+              <tr><th>乘客電話</th><th>IP</th><th class="num">次數</th><th>最後標記時間</th></tr>
+            </thead>
+            <tbody>
+              <tr v-for="row in snapshot?.abuse?.spamBookings24h ?? []" :key="`${row.phone}-${row.ip ?? ''}`">
+                <td class="mt-nowrap">{{ row.phone }}</td>
+                <td class="mt-nowrap">{{ row.ip ?? '—' }}</td>
+                <td class="num">{{ row.count }}</td>
+                <td class="mt-nowrap">{{ dateTime(row.lastAt) }}</td>
+              </tr>
+              <tr v-if="!(snapshot?.abuse?.spamBookings24h?.length)">
+                <td colspan="4" class="mt-empty"><span>近 24 小時沒有被標記的垃圾單</span></td>
               </tr>
             </tbody>
           </table>

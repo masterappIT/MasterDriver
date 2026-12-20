@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { after, before, beforeEach, test } from 'node:test';
 import type { Request, Response } from 'express';
-import { createDriver, sampleOrder, seedPlans, setupDatabase, type TestContext } from '../test/database';
+import { createDriver, sampleOrder, seedPlans, setupDatabase, uniqueOrder, type TestContext } from '../test/database';
 import { LocalMediaStorage } from '../storage/media-storage';
 import { ObservabilityService } from './observability.service';
 
@@ -99,7 +99,7 @@ test("the day's business numbers come from the records themselves", async () => 
   const view = await ctx.orders.getForParticipant(dispatcher, order.id);
   await ctx.orders.confirmByPassenger(view.links.passengerConfirm.split('/c/')[1]);
   await ctx.orders.complete(driver, order.id);
-  const second = await ctx.orders.create(dispatcher, sampleOrder);
+  const second = await ctx.orders.create(dispatcher, uniqueOrder());
   await ctx.orders.cancel(dispatcher, second.id);
   await ctx.prisma.smsMessage.create({ data: { route: 'INTERNATIONAL', countryCode: '+852', phone: '91234567', purpose: 'otp', status: 'sent' } });
   await ctx.prisma.smsMessage.create({ data: { route: 'INTERNATIONAL', countryCode: '+852', phone: '91234567', purpose: 'otp', status: 'failed' } });

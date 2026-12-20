@@ -31,6 +31,9 @@ model User {
   /// and every session they had stops working; their past orders stay as they are.
   suspendedAt          DateTime?
   suspendedReason      String?
+  /// 禁止放入接單池: set by staff to stop a user from putting orders into the pool without suspending the account.
+  poolBlockedAt        DateTime?
+  poolBlockedReason    String?
   /// 通知設定: the kinds of notification (NotificationGroup) this user turned off. Nothing is
   /// recorded for them. The alert sound and its tone are kept on each phone, not here.
   notificationsOff     NotificationGroup[] @default([])
@@ -64,6 +67,8 @@ model User {
   carpools             Carpool[]
   /// 特價車 this user put up.
   deals                Deal[]
+  /// 私人封鎖名單: passenger phones blocked by this driver across 名片頁, 特價車 and 拼車.
+  blockedPassengers    DriverBlockedPassenger[]
 
   @@unique([countryCode, phone])
 }
@@ -763,6 +768,30 @@ model LimitSetting {
   otpPerPhonePerHour                   Int      @default(5)
   /// 簡訊驗證碼: codes one address may ask for in an hour.
   otpPerIpPerHour                      Int      @default(20)
+  /// 司機出單上限: orders (counted per primary trip) one driver may create.
+  orderCreatePerMinute                 Int      @default(5)
+  orderCreatePerHour                   Int      @default(40)
+  orderCreatePerDay                    Int      @default(150)
+  /// 司機同時有效在池單上限 (counted per primary trip, unexpired OPEN only).
+  openPoolOrdersPerDriver              Int      @default(20)
+  /// 司機同時有效進行中的特價車／拼車上限.
+  openDealsPerDriver                   Int      @default(15)
+  openCarpoolsPerDriver                Int      @default(15)
+  /// 防惡意卡單: distinct trips a driver may release within an hour before cooldown applies.
+  releaseLimitPerHour                  Int      @default(3)
+  releaseCooldownMinutes               Int      @default(30)
+  /// 名片頁: non-spam bookings one passenger phone may send per page / site-wide in 24 hours.
+  bookingPerPhonePerPagePerDay         Int      @default(3)
+  bookingPerPhonePerDay                Int      @default(5)
+  /// 名片頁: concurrent PENDING non-spam requests allowed on one page.
+  bookingPendingPerPage                Int      @default(15)
+  /// 拼車報位: independent 24-hour limits (by phone, by IP, by driver).
+  carpoolSeatPerPhonePerDay            Int      @default(5)
+  carpoolSeatPerIpPerDay               Int      @default(20)
+  carpoolSeatPerDriverPerDay           Int      @default(100)
+  /// 跨司機掃射: distinct profile pages one phone / IP may submit to in 10 minutes.
+  crossDriverPagesPerPhone             Int      @default(3)
+  crossDriverPagesPerIp                Int      @default(10)
   updatedAt                            DateTime @updatedAt
   updatedBy                            String?
 }
@@ -1157,6 +1186,8 @@ model ProfilePage {
   code          String    @unique
   /// Nobody but the owner sees the page until it is published.
   published     Boolean   @default(false)
+  /// 接受線上預約: the driver can pause the web booking form while keeping the page public.
+  acceptingBookings Boolean @default(true)
   /// 讓搜尋引擎找到我 (2026-10-22): the driver lets search engines index the published page and
   /// list it in the sitemap, while the platform's SEO setting allows indexing. Off by default.
   searchable    Boolean   @default(false)
@@ -1254,6 +1285,8 @@ model BookingRequest {
   source           String?
   /// 特價車: sent from that deal's link at its price (quoteMinor), which the driver cannot change.
   dealId           String?
+  /// 標記為垃圾單: excluded from the page's daily booking quota.
+  spamAt           DateTime?
   ip               String?
   createdAt        DateTime      @default(now())
   updatedAt        DateTime      @updatedAt
@@ -1263,8 +1296,23 @@ model BookingRequest {
   deal  Deal?       @relation(fields: [dealId], references: [id], onDelete: SetNull)
 
   @@index([pageId, createdAt])
+  @@index([pageId, status])
   @@index([dealId, status])
+  @@index([passengerContact, createdAt])
   @@index([ip, createdAt])
+}
+
+/// 司機私人封鎖名單: normalised passenger phone numbers blocked by this driver.
+model DriverBlockedPassenger {
+  id               String   @id @default(cuid())
+  ownerId          String
+  passengerContact String
+  createdAt        DateTime @default(now())
+
+  owner User @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+
+  @@unique([ownerId, passengerContact])
+  @@index([ownerId, createdAt])
 }
 
 // ---------------------------------------------------------------------------
@@ -1537,6 +1585,7 @@ model CarpoolSeat {
   carpool Carpool @relation(fields: [carpoolId], references: [id], onDelete: Cascade)
 
   @@index([carpoolId, status])
+  @@index([passengerContact, createdAt])
   @@index([ip, createdAt])
 }
 

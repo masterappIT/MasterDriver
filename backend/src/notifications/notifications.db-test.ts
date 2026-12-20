@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events';
 import { after, before, beforeEach, test } from 'node:test';
 import type { Request, Response } from 'express';
 import { MAX_STREAMS_PER_USER } from './notification-streams';
-import { createDriver, sampleOrder, seedPlans, setupDatabase, type TestContext } from '../test/database';
+import { createDriver, sampleOrder, seedPlans, setupDatabase, uniqueOrder, type TestContext } from '../test/database';
 
 let ctx: TestContext;
 
@@ -53,7 +53,7 @@ test('cancelling and 改派 tell the driver; the platform cancelling also tells 
   const driver = await createDriver(ctx, '陳師傅');
   const other = await createDriver(ctx, '李師傅');
 
-  const reopened = await ctx.orders.create(dispatcher, sampleOrder);
+  const reopened = await ctx.orders.create(dispatcher, uniqueOrder());
   await ctx.orders.claim(reopened.code, driver);
   await ctx.orders.reopen(dispatcher, reopened.id);
   await ctx.orders.claim(reopened.code, other);
@@ -61,20 +61,20 @@ test('cancelling and 改派 tell the driver; the platform cancelling also tells 
   assert.deepEqual(await kinds(driver), ['ORDER_REOPENED']);
   assert.deepEqual(await kinds(other), ['ORDER_CANCELLED']);
 
-  const byStaff = await ctx.orders.create(dispatcher, sampleOrder);
+  const byStaff = await ctx.orders.create(dispatcher, uniqueOrder());
   await ctx.orders.claim(byStaff.code, driver);
   await ctx.orders.cancelForStaff(dispatcher, byStaff.id);
   assert.deepEqual(await kinds(driver), ['ORDER_REOPENED', 'ORDER_CANCELLED']);
   assert.deepEqual(await kinds(dispatcher), ['ORDER_CLAIMED', 'ORDER_CLAIMED', 'ORDER_CLAIMED', 'ORDER_CANCELLED_BY_STAFF']);
 
-  const unclaimed = await ctx.orders.create(dispatcher, sampleOrder);
+  const unclaimed = await ctx.orders.create(dispatcher, uniqueOrder());
   await ctx.orders.cancel(dispatcher, unclaimed.id);
-  const own = await ctx.orders.create(dispatcher, { ...sampleOrder, selfDrive: true });
+  const own = await ctx.orders.create(dispatcher, uniqueOrder({ selfDrive: true }));
   await ctx.orders.complete(dispatcher, own.id);
   assert.equal((await ctx.notifications.list(dispatcher)).items.length, 4, 'no driver to tell');
 
   // The driver marking done tells the dispatcher; the dispatcher marking done tells the driver.
-  const done = await ctx.orders.create(dispatcher, sampleOrder);
+  const done = await ctx.orders.create(dispatcher, uniqueOrder());
   await ctx.orders.claim(done.code, other);
   await ctx.orders.complete(dispatcher, done.id);
   assert.deepEqual(await kinds(other), ['ORDER_CANCELLED', 'ORDER_COMPLETED']);
@@ -102,7 +102,7 @@ test("可以看乘客電話了 is written once per claim, when the driver's noti
   assert.deepEqual(await kinds(driver), ['ORDER_REOPENED', 'CONTACT_REVEALED', 'CONTACT_REVEALED']);
 
   // Shown from the claim on: nothing to tell.
-  const atOnce = await ctx.orders.create(dispatcher, { ...sampleOrder, pickupAt: iso(pickupAt), contactRevealMinutes: null });
+  const atOnce = await ctx.orders.create(dispatcher, uniqueOrder({ pickupAt: iso(pickupAt), contactRevealMinutes: null }));
   const other = await createDriver(ctx);
   await ctx.orders.claim(atOnce.code, other);
   await ctx.notifications.revealDue(other, afterReveal);
@@ -124,7 +124,7 @@ test('the 名片頁 owner hears of new bookings and the passenger answering', as
   const [booking] = await ctx.profilePages.bookings(owner);
   await ctx.profilePages.quote(owner, booking.id, { amount: 800, currency: 'HKD' });
   await ctx.profilePages.passengerAccept(accepted.code);
-  const cancelled = await ctx.profilePages.createBooking(page.code, request, '2.2.2.2');
+  const cancelled = await ctx.profilePages.createBooking(page.code, { ...request, passengerContact: '+852 61230099' }, '2.2.2.2');
   await ctx.profilePages.passengerCancel(cancelled.code);
 
   assert.deepEqual(await kinds(owner), ['BOOKING_NEW', 'BOOKING_ACCEPTED', 'BOOKING_NEW', 'BOOKING_CANCELLED']);
@@ -155,13 +155,13 @@ test('a group turned off records nothing; lines are read one by one or all at on
   const driver = await createDriver(ctx);
   assert.deepEqual(await ctx.notifications.saveSettings(dispatcher, { off: ['DISPATCHED', 'DISPATCHED'] }), { off: ['DISPATCHED'] });
 
-  const first = await ctx.orders.create(dispatcher, sampleOrder);
+  const first = await ctx.orders.create(dispatcher, uniqueOrder());
   await ctx.orders.claim(first.code, driver);
   assert.deepEqual(await kinds(dispatcher), []);
 
   await ctx.notifications.saveSettings(dispatcher, { off: [] });
   for (let index = 0; index < 3; index += 1) {
-    const order = await ctx.orders.create(dispatcher, sampleOrder);
+    const order = await ctx.orders.create(dispatcher, uniqueOrder());
     await ctx.orders.claim(order.code, driver);
   }
   const { items } = await ctx.notifications.list(dispatcher);

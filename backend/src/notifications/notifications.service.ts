@@ -36,6 +36,8 @@ export interface NotificationInput {
   /** 拼車: the carpool it is about. */
   carpool?: TripRef;
   dedupeKey?: string;
+  /** True keeps the in-app notification row but suppresses the OS lock-screen push. */
+  skipPush?: boolean;
 }
 
 const tripSelect = { id: true, origin: true, destination: true, pickupAt: true } as const;
@@ -91,18 +93,20 @@ export class NotificationsService {
       });
       if (created.count > 0) {
         this.streams.poke(input.userId, now);
-        void this.push?.notifyUser(
-          input.userId,
-          {
-            kind: input.kind,
-            orderId: input.order?.id ?? null,
-            bookingId: input.booking?.id ?? null,
-            carpoolId: input.carpool?.id ?? null,
-            summary,
-            pickupAt: trip?.pickupAt ?? null,
-          },
-          now,
-        );
+        if (!input.skipPush) {
+          void this.push?.notifyUser(
+            input.userId,
+            {
+              kind: input.kind,
+              orderId: input.order?.id ?? null,
+              bookingId: input.booking?.id ?? null,
+              carpoolId: input.carpool?.id ?? null,
+              summary,
+              pickupAt: trip?.pickupAt ?? null,
+            },
+            now,
+          );
+        }
       }
     } catch (error) {
       this.logger.warn(`Notification ${input.kind} for ${input.userId} not recorded: ${(error as Error).message}`);

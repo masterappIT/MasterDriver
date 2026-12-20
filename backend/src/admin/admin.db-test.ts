@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, test } from 'node:test';
 import { carpoolCreateSchema, carpoolSeatCreateSchema } from '@masterdriver/shared';
-import { createDriver, rejectsWith, sampleOrder, seedPlans, setupDatabase, type TestContext } from '../test/database';
+import { createDriver, daysFromNow, rejectsWith, sampleOrder, seedPlans, setupDatabase, uniqueOrder, type TestContext } from '../test/database';
 
 let ctx: TestContext;
 
@@ -84,12 +84,12 @@ test('the admin sees the money marks, filters by them, and counts what is still 
   const boss = await superAdmin();
   const dispatcher = await createDriver(ctx);
   const driver = await createDriver(ctx);
-  const done = await ctx.orders.create(dispatcher, sampleOrder);
+  const done = await ctx.orders.create(dispatcher, uniqueOrder());
   await ctx.orders.claim(done.code, driver);
   await ctx.orders.complete(driver, done.id);
-  const own = await ctx.orders.create(dispatcher, { ...sampleOrder, selfDrive: true });
+  const own = await ctx.orders.create(dispatcher, uniqueOrder({ selfDrive: true }));
   await ctx.orders.complete(dispatcher, own.id);
-  await ctx.orders.create(dispatcher, sampleOrder);
+  await ctx.orders.create(dispatcher, uniqueOrder());
 
   const page = { page: 1, by: 'pickup' as const };
   let dashboard = await ctx.adminData.dashboard();
@@ -227,8 +227,8 @@ test("the user detail shows what the user turned off and their latest notificati
 
 test('the order list narrows to some days, by trip date or by the day it was put out', async () => {
   const dispatcher = await createDriver(ctx);
-  const early = await ctx.orders.create(dispatcher, sampleOrder);
-  const late = await ctx.orders.create(dispatcher, sampleOrder);
+  const early = await ctx.orders.create(dispatcher, uniqueOrder());
+  const late = await ctx.orders.create(dispatcher, uniqueOrder());
   await ctx.prisma.order.update({ where: { id: early.id }, data: { pickupAt: new Date('2026-11-02T23:30:00+08:00'), createdAt: new Date('2026-10-01T10:00:00+08:00') } });
   await ctx.prisma.order.update({ where: { id: late.id }, data: { pickupAt: new Date('2026-11-03T00:30:00+08:00'), createdAt: new Date('2026-10-02T10:00:00+08:00') } });
   const list = (query: Partial<{ by: 'pickup' | 'created'; from: string; to: string }>) =>
@@ -308,12 +308,12 @@ test('one user\'s orders: those they put out, those they drove, or both; with a 
   const dispatcher = await createDriver(ctx);
   const driver = await createDriver(ctx);
   const other = await createDriver(ctx);
-  const theirs = await ctx.orders.create(dispatcher, sampleOrder);
+  const theirs = await ctx.orders.create(dispatcher, uniqueOrder());
   await ctx.orders.claim(theirs.code, driver);
-  const driven = await ctx.orders.create(other, sampleOrder);
+  const driven = await ctx.orders.create(other, uniqueOrder());
   await ctx.orders.claim(driven.code, dispatcher);
   await ctx.orders.complete(dispatcher, driven.id);
-  await ctx.orders.create(other, sampleOrder);
+  await ctx.orders.create(other, uniqueOrder());
   const ids = (query: { user: string; role?: 'dispatcher' | 'driver'; status?: 'COMPLETED'; money?: 'UNPAID' }) =>
     ctx.adminData.listOrders({ page: 1, by: 'pickup', ...query }, 'SUPER_ADMIN').then((result) => result.items.map((item) => item.id).sort());
 
@@ -330,12 +330,12 @@ test('刪除用戶: refused while a trip with someone else is under way, then ev
   const other = await createDriver(ctx, '別的出單者');
 
   // The user's own orders: one another driver has, one they drive themselves, one nobody took.
-  const taken = await ctx.orders.create(gone, sampleOrder);
+  const taken = await ctx.orders.create(gone, uniqueOrder());
   await ctx.orders.claim(taken.code, driver);
-  const own = await ctx.orders.create(gone, { ...sampleOrder, selfDrive: true });
-  const open = await ctx.orders.create(gone, sampleOrder);
+  const own = await ctx.orders.create(gone, uniqueOrder({ selfDrive: true }));
+  const open = await ctx.orders.create(gone, uniqueOrder());
   // Another dispatcher's order the user took.
-  const theirs = await ctx.orders.create(other, sampleOrder);
+  const theirs = await ctx.orders.create(other, uniqueOrder());
   await ctx.orders.claim(theirs.code, gone);
 
   const before = await ctx.adminData.userDeletion(gone);
@@ -543,4 +543,63 @@ test('裝置與版本: listUsers and getUser report active native/web devices, b
   assert.equal(detail.devices[0].ipRegion, '中国 · 广东');
   assert.equal(detail.devices[1].client, 'WECHAT');
   assert.equal(detail.devices[1].versionLabel, '微信 8.0.50');
+});
+
+test('poolBlock removes open pool orders, blocks new pool listings, and restores cleanly; limits & spam abuse snapshot work', async () => {
+  const boss = await superAdmin();
+  const dispatcher = await createDriver(ctx, '測試派單');
+  const openOrder = await ctx.orders.create(dispatcher, uniqueOrder({ pickupAt: daysFromNow(2), inPool: true }));
+  assert.equal(openOrder.inPool, true);
+
+  const blocked = await ctx.adminData.blockUserPool(dispatcher, { reason: '疑似洗版接單池' }, boss);
+  assert.ok(blocked.poolBlockedAt);
+  assert.equal(blocked.poolBlockedReason, '疑似洗版接單池');
+  const afterBlock = await ctx.orders.getForParticipant(dispatcher, openOrder.id);
+  assert.equal(afterBlock.inPool, false, 'existing OPEN pool orders are pulled out');
+
+  await rejectsWith(ctx.orders.create(dispatcher, uniqueOrder({ pickupAt: daysFromNow(3), inPool: true })), 'POOL_BLOCKED');
+  await rejectsWith(ctx.orders.setPool(dispatcher, openOrder.id, { inPool: true }), 'POOL_BLOCKED');
+
+  const list = await ctx.adminData.listUsers({ page: 1 });
+  assert.equal(list.items.find((u) => u.id === dispatcher)?.poolBlocked, true);
+
+  const restored = await ctx.adminData.restoreUserPool(dispatcher, boss);
+  assert.equal(restored.poolBlockedAt, null);
+  const again = await ctx.orders.setPool(dispatcher, openOrder.id, { inPool: true });
+  assert.equal(again.inPool, true);
+
+  const updatedLimits = await ctx.site.updateLimits(
+    { orderCreatePerMinute: 8, openPoolOrdersPerDriver: 12, carpoolSeatPerPhonePerDay: 4, crossDriverPagesPerPhone: 5 },
+    'test',
+  );
+  assert.equal(updatedLimits.orderCreatePerMinute, 8);
+  assert.equal(updatedLimits.openPoolOrdersPerDriver, 12);
+  assert.equal(updatedLimits.carpoolSeatPerPhonePerDay, 4);
+  assert.equal(updatedLimits.crossDriverPagesPerPhone, 5);
+
+  const page = await ctx.profilePages.update(dispatcher, { published: true });
+  const sent = await ctx.profilePages.createBooking(
+    page.code,
+    {
+      pickupAt: daysFromNow(3),
+      origin: '香港機場',
+      destination: '深圳灣口岸',
+      passengers: 2,
+      luggage: 0,
+      transfer: false,
+      roundTrip: false,
+      passengerName: '垃圾單',
+      passengerContact: '+852 67770001',
+      locale: 'zh-Hant',
+    },
+    '8.8.8.8',
+  );
+  const row = await ctx.prisma.bookingRequest.findUniqueOrThrow({ where: { code: sent.code } });
+  await ctx.profilePages.decline(dispatcher, row.id, { spam: true });
+
+  const snap = await ctx.observability.snapshot();
+  assert.equal(snap.abuse.spamBookings24h.length, 1);
+  assert.equal(snap.abuse.spamBookings24h[0].phone, '+852 67****01');
+  assert.equal(snap.abuse.spamBookings24h[0].ip, '8.8.8.8');
+  assert.equal(snap.abuse.spamBookings24h[0].count, 1);
 });

@@ -51,6 +51,8 @@ const ACTION: Record<string, { label: string; category: AdminAuditCategory }> = 
   'leads.update': { label: '更新潛在客戶跟進', category: 'USERS' },
   'user.suspend': { label: '停用用戶', category: 'USERS' },
   'user.restore': { label: '恢復用戶', category: 'USERS' },
+  'user.poolBlock': { label: '禁止放入接單池', category: 'USERS' },
+  'user.poolRestore': { label: '恢復接單池權限', category: 'USERS' },
   'user.delete': { label: '刪除用戶', category: 'USERS' },
   'user.profile.update': { label: '代改司機資料', category: 'USERS' },
   'profile-page.block': { label: '下架名片頁', category: 'USERS' },

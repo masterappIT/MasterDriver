@@ -20,6 +20,16 @@ const SLOW_MS = 800;
 export const SLOW_LOAD_MS = 1_500;
 const KEEP_DAYS = 30;
 const CLEANUP_MS = 60 * 60_000;
+const HOUR_MS = 60 * 60_000;
+const DAY_MS = 24 * HOUR_MS;
+const MAX_RATE_LIMITED_ENTRIES = 500;
+
+interface RateLimitedEntry {
+  ip: string;
+  path: string;
+  count: number;
+  lastAt: number;
+}
 
 /** 通知 streams one API instance can hold before other requests wait (Cloud Run's 80 per instance). */
 const STREAMS_PER_INSTANCE = 80;
@@ -113,6 +123,7 @@ export class ObservabilityService implements OnModuleInit, OnModuleDestroy {
   private loadCounters = new Map<string, LoadCounter>();
   private readonly activity = new Map<string, Activity>();
   private readonly connections = new Map<symbol, Connection>();
+  private readonly rateLimited = new Map<string, RateLimitedEntry>();
   private timer: ReturnType<typeof setInterval> | undefined;
   private lastCleanup = 0;
   private readonly failureLogged = new Map<string, number>();
@@ -243,6 +254,7 @@ export class ObservabilityService implements OnModuleInit, OnModuleDestroy {
     const scene = sceneOf(request.method, path);
     const source = sourceOf(path);
     const category = categoryOf(path);
+    if (httpStatus === 429) this.noteRateLimited(request.ip ?? 'unknown', path, now.getTime());
     this.count({ day: hongKongDay(now), region: place.region, area: place.area, source, client, category }, httpStatus, durationMs);
     if (category === 'application') this.noteActivity(request, source, info, place, path, scene, now.getTime());
     if (category === 'health') return;
@@ -663,9 +675,77 @@ export class ObservabilityService implements OnModuleInit, OnModuleDestroy {
       },
       business,
       sms,
+      abuse: await this.abuseSnapshot(now),
       streams: { open: streams, capacity: instances.count * STREAMS_PER_INSTANCE, perInstance: STREAMS_PER_INSTANCE },
       services,
     };
+  }
+
+  private noteRateLimited(ip: string, path: string, nowMs: number) {
+    const key = `${ip}|${path}`;
+    const existing = this.rateLimited.get(key);
+    if (existing && nowMs - existing.lastAt < HOUR_MS) {
+      existing.count += 1;
+      existing.lastAt = nowMs;
+      return;
+    }
+    if (this.rateLimited.size >= MAX_RATE_LIMITED_ENTRIES) {
+      for (const [entryKey, entry] of this.rateLimited) {
+        if (nowMs - entry.lastAt >= HOUR_MS) this.rateLimited.delete(entryKey);
+      }
+      if (this.rateLimited.size >= MAX_RATE_LIMITED_ENTRIES) {
+        const oldest = this.rateLimited.keys().next().value;
+        if (oldest !== undefined) this.rateLimited.delete(oldest);
+      }
+    }
+    this.rateLimited.set(key, { ip, path, count: 1, lastAt: nowMs });
+  }
+
+  private async abuseSnapshot(now: Date) {
+    const nowMs = now.getTime();
+    for (const [entryKey, entry] of this.rateLimited) {
+      if (nowMs - entry.lastAt >= HOUR_MS) this.rateLimited.delete(entryKey);
+    }
+    const rateLimitedTop = [...this.rateLimited.values()]
+      .sort((a, b) => b.count - a.count || b.lastAt - a.lastAt)
+      .slice(0, 20)
+      .map((item) => ({ ip: item.ip, path: item.path, count: item.count, lastAt: new Date(item.lastAt).toISOString() }));
+
+    const spamRows = await this.prisma.bookingRequest.findMany({
+      where: { spamAt: { gte: new Date(nowMs - DAY_MS) } },
+      select: { passengerContact: true, ip: true, spamAt: true },
+    });
+    const byKey = new Map<string, { phone: string; ip: string | null; count: number; lastAt: Date }>();
+    for (const row of spamRows) {
+      const key = `${row.passengerContact}|${row.ip ?? ''}`;
+      const existing = byKey.get(key);
+      const markedAt = row.spamAt ?? now;
+      if (existing) {
+        existing.count += 1;
+        if (markedAt > existing.lastAt) existing.lastAt = markedAt;
+      } else {
+        byKey.set(key, { phone: row.passengerContact, ip: row.ip, count: 1, lastAt: markedAt });
+      }
+    }
+    const spamBookings24h = [...byKey.values()]
+      .sort((a, b) => b.count - a.count || b.lastAt.getTime() - a.lastAt.getTime())
+      .slice(0, 20)
+      .map((item) => ({ phone: this.maskPhone(item.phone), ip: item.ip, count: item.count, lastAt: item.lastAt.toISOString() }));
+
+    return { rateLimitedTop, spamBookings24h };
+  }
+
+  /** Mask passenger phone numbers in the observability stream (visible to OPERATOR and SUPER_ADMIN). */
+  private maskPhone(phone: string): string {
+    const trimmed = phone.trim();
+    const match = trimmed.match(/^(\+\d{1,4})\s*(\d+)$/);
+    if (match) {
+      const [, code, digits] = match;
+      if (digits.length <= 4) return `${code} ****`;
+      return `${code} ${digits.slice(0, 2)}****${digits.slice(-2)}`;
+    }
+    if (trimmed.length <= 4) return '****';
+    return `${trimmed.slice(0, 2)}****${trimmed.slice(-2)}`;
   }
 
   /** 業務即時數字 for the day so far, from the records themselves. */

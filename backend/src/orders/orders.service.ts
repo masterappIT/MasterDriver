@@ -26,6 +26,7 @@ import { Prisma, type NotificationKind, type OrderStatus } from '../../generated
 import { APP_CONFIG, type AppConfig } from '../config';
 import { randomCode } from '../common/crypto';
 import { apiError } from '../common/errors';
+import { readLimits } from '../common/limits';
 import { CommissionService } from '../billing/commission.service';
 import { CreditsService } from '../billing/credits.service';
 import { EntitlementsService, FEATURES } from '../entitlements/entitlements.service';
@@ -45,6 +46,16 @@ const LIST_LIMIT = 50;
 /** 客人通訊錄 reads this many of the dispatcher's latest orders. */
 const PASSENGER_BOOK_ORDERS = 2000;
 const DAY_MS = 24 * 60 * 60 * 1000;
+const MINUTE_MS = 60_000;
+const HOUR_MS = 60 * MINUTE_MS;
+const DUPLICATE_ORDER_WINDOW_MS = 2 * MINUTE_MS;
+/** Counted per primary trip so a 接駁 or 往返 order (two rows) counts once. */
+const PRIMARY_ORDER: Prisma.OrderWhereInput = { OR: [{ journeyId: null }, { legIndex: 1 }] };
+/** Valid OPEN pool listing window, matching pool() so expired orders never hold a pool slot. */
+const activePoolDue = (now: Date): Prisma.OrderWhereInput => ({
+  status: 'OPEN',
+  OR: [{ pickupAt: { gte: now } }, { immediate: true, pickupAt: { gte: new Date(now.getTime() - IMMEDIATE_POOL_MINUTES * MINUTE_MS) } }],
+});
 /** What a driver leaves behind on an order they no longer have: their progress and a change they had to confirm. */
 const CLEAR_TRIP_STATE = { departedAt: null, arrivedAt: null, pickedUpAt: null, changeSummary: null, changePendingAt: null } as const;
 /** 行程進度: the field each step sets. */
@@ -159,19 +170,50 @@ export class OrdersService {
           // 特價車 the driver drives themselves uses no quota and pays no service fee (2026-10-22);
           // handed to another driver later, it pays then (reopen).
           const ownDeal = Boolean(input.bookingId && input.selfDrive && !second) && (await this.isDealBooking(tx, userId, input.bookingId!));
+          const defaults = await tx.user.findUniqueOrThrow({
+            where: { id: userId },
+            select: { contactRevealMinutes: true, poolByDefault: true, poolBlockedAt: true },
+          });
+          const preference = input.contactRevealMinutes === undefined ? defaults.contactRevealMinutes : input.contactRevealMinutes;
+          // 這單我自己做 is never offered to others, so it stays out of the 接單池 too. A 接駁
+          // order always has a leg for others to take.
+          // 即時單 goes into the 接單池 unless the dispatcher said otherwise.
+          const inPool = !input.selfDrive && (input.inPool ?? (input.immediate || defaults.poolByDefault));
+
+          // 防濫用: rate limits, 2-minute duplicate check, and pool cap (counted per primary trip).
+          const limits = await readLimits(tx);
+          if (!carpool && !input.bookingId) {
+            const dup = await tx.order.count({
+              where: {
+                dispatcherId: userId,
+                status: { not: 'CANCELLED' },
+                origin: input.origin,
+                destination: second?.kind === 'TRANSFER' ? second.origin : input.destination,
+                pickupAt,
+                passengerContact: input.passengerContact,
+                createdAt: { gte: new Date(now.getTime() - DUPLICATE_ORDER_WINDOW_MS) },
+                ...PRIMARY_ORDER,
+              },
+            });
+            if (dup > 0) {
+              throw apiError(HttpStatus.CONFLICT, 'ORDER_DUPLICATE', 'A matching order was just created');
+            }
+          }
+          const [lastMinute, lastHour, lastDay] = await Promise.all([
+            tx.order.count({ where: { dispatcherId: userId, createdAt: { gte: new Date(now.getTime() - MINUTE_MS) }, ...PRIMARY_ORDER } }),
+            tx.order.count({ where: { dispatcherId: userId, createdAt: { gte: new Date(now.getTime() - HOUR_MS) }, ...PRIMARY_ORDER } }),
+            tx.order.count({ where: { dispatcherId: userId, createdAt: { gte: new Date(now.getTime() - DAY_MS) }, ...PRIMARY_ORDER } }),
+          ]);
+          if (lastMinute >= limits.orderCreatePerMinute || lastHour >= limits.orderCreatePerHour || lastDay >= limits.orderCreatePerDay) {
+            throw apiError(HttpStatus.TOO_MANY_REQUESTS, 'ORDER_RATE_LIMIT', 'Too many orders created; please try again later');
+          }
+          if (inPool) {
+            await this.assertCanListInPool(tx, userId, defaults.poolBlockedAt, limits.openPoolOrdersPerDriver, now);
+          }
           // A 接駁 or 往返 order uses the quota and pays the service fee once, like any order; a 包鐘 too,
           // however many hours.
           if (!ownDeal) await this.entitlements.consume(tx, userId, FEATURES.orderCreate, now);
           const fee = ownDeal ? 0 : await this.commission.feeFor(tx, userId, now);
-          const defaults =
-            input.contactRevealMinutes === undefined || input.inPool === undefined
-              ? await tx.user.findUniqueOrThrow({ where: { id: userId }, select: { contactRevealMinutes: true, poolByDefault: true } })
-              : null;
-          const preference = input.contactRevealMinutes === undefined ? defaults!.contactRevealMinutes : input.contactRevealMinutes;
-          // 這單我自己做 is never offered to others, so it stays out of the 接單池 too. A 接駁
-          // order always has a leg for others to take.
-          // 即時單 goes into the 接單池 unless the dispatcher said otherwise.
-          const inPool = !input.selfDrive && (input.inPool ?? (input.immediate || defaults!.poolByDefault));
           // 先給常用司機: only when the dispatcher has some, and never for an order nobody else takes,
           // nor for one that leaves too soon for anyone else to wait 30 minutes (即時單 above all).
           const favoritesFirst =
@@ -215,6 +257,7 @@ export class OrdersService {
               showPassengerPrice: input.showPassengerPrice,
               commissionMinor: fee > 0 ? fee : null,
               requiredPlates: input.requiredPlates,
+              createdAt: now,
               ...(input.selfDrive || second?.selfDriveLeg === 1 ? selfDriven : {}),
             },
             include: orderInclude,
@@ -244,6 +287,7 @@ export class OrdersService {
               requiredPlates: second.requiredPlates,
               journeyId: placed.id,
               legIndex: 2,
+              createdAt: now,
               ...journey,
               ...(second.selfDriveLeg === 2 || (second.sameDriver && input.selfDrive) ? selfDriven : {}),
             },
@@ -438,6 +482,23 @@ export class OrdersService {
     }
 
     await this.requireProfile(this.prisma, userId);
+
+    // 防惡意卡單: frequent releases within an hour put claiming into a short cooldown (distinct trips).
+    const limits = await readLimits(this.prisma);
+    const recentReleases = await this.prisma.orderClaim.findMany({
+      where: { driverId: userId, releasedAt: { gte: new Date(now.getTime() - HOUR_MS) } },
+      orderBy: { releasedAt: 'desc' },
+      select: { releasedAt: true, order: { select: { id: true, journeyId: true } } },
+    });
+    const releasedTrips = new Set(recentReleases.map((item) => item.order.journeyId ?? item.order.id));
+    if (releasedTrips.size >= limits.releaseLimitPerHour && recentReleases[0]?.releasedAt) {
+      const unlockAt = recentReleases[0].releasedAt.getTime() + limits.releaseCooldownMinutes * MINUTE_MS;
+      if (unlockAt > now.getTime()) {
+        throw apiError(HttpStatus.TOO_MANY_REQUESTS, 'CLAIM_RELEASE_COOLDOWN', 'Too many released orders recently; claiming is paused briefly', {
+          retryAfterMinutes: Math.max(1, Math.ceil((unlockAt - now.getTime()) / MINUTE_MS)),
+        });
+      }
+    }
 
     // 往返 同一位司機來回: one claim takes every leg still to drive, from either leg's link.
     const together = order.journeyKind === 'ROUND_TRIP' && order.sameDriver ? order.journeyId : null;
@@ -959,12 +1020,46 @@ export class OrdersService {
 
   /** The dispatcher lists the order in the 接單池 or takes it out; it applies at once. */
   async setPool(userId: string, id: string, input: PoolUpdate, now = new Date()) {
+    if (input.inPool) {
+      const [current, owner, limits] = await Promise.all([
+        this.prisma.order.findFirst({ where: { id, dispatcherId: userId }, select: { inPool: true, status: true } }),
+        this.prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { poolBlockedAt: true } }),
+        readLimits(this.prisma),
+      ]);
+      if (current && current.status === 'OPEN' && !current.inPool) {
+        await this.assertCanListInPool(this.prisma, userId, owner.poolBlockedAt, limits.openPoolOrdersPerDriver, now);
+      }
+    }
     const updated = await this.transition(userId, id, ['OPEN'], { inPool: input.inPool }, 'dispatcher');
     if (input.inPool) {
       const row = await this.prisma.order.findUnique({ where: { id }, include: orderInclude });
       if (row) void this.notifyPoolOrder(row, now);
     }
     return updated;
+  }
+
+  private async assertCanListInPool(
+    db: Pick<Prisma.TransactionClient, 'order'>,
+    userId: string,
+    poolBlockedAt: Date | null,
+    limit: number,
+    now: Date,
+  ) {
+    if (poolBlockedAt) {
+      throw apiError(HttpStatus.FORBIDDEN, 'POOL_BLOCKED', 'This account is currently restricted from listing orders in the pool');
+    }
+    const openInPool = await db.order.count({
+      where: {
+        dispatcherId: userId,
+        inPool: true,
+        scope: 'PUBLIC',
+        ...PRIMARY_ORDER,
+        AND: [{ OR: [activePoolDue(now), { journeyLegs: { some: activePoolDue(now) } }] }],
+      },
+    });
+    if (openInPool >= limit) {
+      throw apiError(HttpStatus.TOO_MANY_REQUESTS, 'POOL_OPEN_LIMIT', 'Too many open orders in the pool right now');
+    }
   }
 
   private async notifyPoolOrder(order: OrderWithPeople, now: Date) {

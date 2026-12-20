@@ -18,8 +18,9 @@ async function bootstrap() {
 
   // rawBody: MasterBox's webhook is checked against the exact bytes it signed (masterbox/masterbox-webhook.controller.ts).
   const app = await NestFactory.create<NestExpressApplication>(AppModule, { rawBody: true });
-  // Cloud Run sits behind Google's front end; trust it for the client IP used in rate limits.
-  app.set('trust proxy', true);
+  // Behind web nginx (which restores the real IP via real_ip and passes a single X-Forwarded-For = $remote_addr; default 1 hop, configurable via TRUST_PROXY_HOPS).
+  // Verify the exact hop count on HostKVM against live X-Forwarded-For headers after deploying.
+  app.set('trust proxy', config.trustProxyHops);
   app.disable('x-powered-by');
   // Strict allowlist for Capacitor native App origins (capacitor://localhost, https://localhost).
   const allowedOrigins = new Set(config.corsOrigins);

@@ -3,14 +3,18 @@ import {
   DEAL_CLASH_HOURS,
   PROFILE_PHOTO_MAX,
   PROFILE_PHOTO_MAX_BYTES,
+  formatPassengerPhone,
   normalizePublicLocale,
   plateRegions,
+  splitPassengerPhone,
   type BookingCreate,
+  type BookingDecline,
   type BookingQuote,
   type ProfilePageUpdate,
 } from '@masterdriver/shared';
 import { Prisma, type BookingStatus } from '../../generated/prisma';
 import { APP_CONFIG, type AppConfig } from '../config';
+import { assertNotBot, createWindowLimiter, MAX_BOOKING_ADVANCE_DAYS } from '../common/anti-abuse';
 import { randomCode } from '../common/crypto';
 import { apiError } from '../common/errors';
 import { readLimits } from '../common/limits';
@@ -26,10 +30,17 @@ import { sniffMedia } from '../support/media-file';
 
 const PAGE_CODE_LENGTH = 8;
 const BOOKING_CODE_LENGTH = 16;
-const DAY_MS = 24 * 60 * 60 * 1000;
+const MINUTE_MS = 60 * 1000;
+const DAY_MS = 24 * 60 * MINUTE_MS;
+const DUPLICATE_BOOKING_WINDOW_MS = 5 * MINUTE_MS;
+const CROSS_DRIVER_WINDOW_MS = 10 * MINUTE_MS;
+const PUSH_COALESCE_WINDOW_MS = 5 * MINUTE_MS;
 const LIST_LIMIT = 100;
+const allowProfileBookingBurst = createWindowLimiter(10, MINUTE_MS);
+const allowProfilePageBurst = createWindowLimiter(20, MINUTE_MS);
 /** A request stays open to the passenger's and the driver's actions in these states. */
 const OPEN: BookingStatus[] = ['PENDING', 'QUOTED', 'ACCEPTED'];
+const DEFAULT_PASSENGER_HISTORY = { completedTrips: 0, cancelledBookings: 0, blocked: false };
 
 const pageInclude = {
   photos: { orderBy: { createdAt: 'asc' } },
@@ -208,28 +219,114 @@ export class ProfilePagesService {
       photos: view.photos.slice(-PROFILE_PHOTO_MAX),
       openDeals: await this.openDealsFor(page.userId),
       published: page.published,
+      acceptingBookings: page.acceptingBookings,
       mine: page.userId === viewerId,
     };
   }
 
   async createBooking(code: string, input: BookingCreate, ip: string | undefined, now = new Date()) {
-    const page = await this.prisma.profilePage.findUnique({ where: { code }, select: { id: true, userId: true, published: true } });
+    const page = await this.prisma.profilePage.findUnique({
+      where: { code },
+      select: { id: true, userId: true, published: true, acceptingBookings: true },
+    });
     if (!page?.published) throw this.pageNotFound();
+    if (!page.acceptingBookings) {
+      throw apiError(HttpStatus.CONFLICT, 'BOOKING_PAUSED', 'This driver is not accepting online bookings right now');
+    }
+    assertNotBot(input);
     const pickupAt = new Date(input.pickupAt);
     if (pickupAt <= now) throw apiError(HttpStatus.BAD_REQUEST, 'BOOKING_IN_THE_PAST', 'Choose a time in the future');
+    if (pickupAt.getTime() > now.getTime() + MAX_BOOKING_ADVANCE_DAYS * DAY_MS) {
+      throw apiError(HttpStatus.BAD_REQUEST, 'BOOKING_TOO_FAR', 'Choose a date within 180 days');
+    }
+
+    // 司機私人封鎖名單（覆蓋名片頁、特價車、拼車）。
+    const blocked = await this.prisma.driverBlockedPassenger.findUnique({
+      where: { ownerId_passengerContact: { ownerId: page.userId, passengerContact: input.passengerContact } },
+      select: { id: true },
+    });
+    if (blocked) {
+      throw apiError(HttpStatus.FORBIDDEN, 'PASSENGER_BLOCKED', 'This phone number cannot send bookings to this driver');
+    }
+
+    // 短期重複提交攔截：只回 409，絕不回傳原本的預約連結 code。
+    const duplicate = await this.prisma.bookingRequest.count({
+      where: {
+        pageId: page.id,
+        dealId: null,
+        spamAt: null,
+        passengerContact: input.passengerContact,
+        OR: [
+          {
+            origin: input.origin,
+            destination: input.destination,
+            createdAt: { gte: new Date(now.getTime() - DUPLICATE_BOOKING_WINDOW_MS) },
+          },
+          {
+            status: 'PENDING',
+            pickupAt: {
+              gte: new Date(pickupAt.getTime() - 12 * 60 * MINUTE_MS),
+              lte: new Date(pickupAt.getTime() + 12 * 60 * MINUTE_MS),
+            },
+            origin: input.origin,
+            destination: input.destination,
+          },
+        ],
+      },
+    });
+    if (duplicate > 0) {
+      throw apiError(HttpStatus.CONFLICT, 'BOOKING_DUPLICATE', 'A matching booking request was already sent');
+    }
+
+    // 突發流量保護（記憶體視窗）。
+    if ((ip && !allowProfileBookingBurst(`bk-ip:${ip}`, now.getTime())) || !allowProfilePageBurst(`bk-pg:${page.id}`, now.getTime())) {
+      throw apiError(HttpStatus.TOO_MANY_REQUESTS, 'BOOKING_LIMIT', 'Too many booking requests right now');
+    }
 
     const limits = await readLimits(this.prisma);
     const since = new Date(now.getTime() - DAY_MS);
+    const crossSince = new Date(now.getTime() - CROSS_DRIVER_WINDOW_MS);
     // 名片頁 requests only: 特價車 bookings have limits of their own (2026-10-22).
-    const [fromAddress, onPage] = await Promise.all([
-      ip ? this.prisma.bookingRequest.count({ where: { dealId: null, ip, createdAt: { gte: since } } }) : 0,
-      this.prisma.bookingRequest.count({ where: { dealId: null, pageId: page.id, createdAt: { gte: since } } }),
+    // 垃圾單 (spamAt != null) 不計入司機當日配額。
+    const [pendingOnPage, onPage, fromPhoneOnPage, fromPhoneAll, fromAddress, crossPhoneRows, crossIpRows] = await Promise.all([
+      this.prisma.bookingRequest.count({ where: { dealId: null, pageId: page.id, status: 'PENDING', spamAt: null } }),
+      this.prisma.bookingRequest.count({ where: { dealId: null, pageId: page.id, spamAt: null, createdAt: { gte: since } } }),
+      this.prisma.bookingRequest.count({
+        where: { dealId: null, pageId: page.id, passengerContact: input.passengerContact, spamAt: null, createdAt: { gte: since } },
+      }),
+      this.prisma.bookingRequest.count({
+        where: { dealId: null, passengerContact: input.passengerContact, spamAt: null, createdAt: { gte: since } },
+      }),
+      ip ? this.prisma.bookingRequest.count({ where: { dealId: null, ip, spamAt: null, createdAt: { gte: since } } }) : 0,
+      limits.crossDriverPagesPerPhone > 0
+        ? this.prisma.bookingRequest.findMany({
+            where: { dealId: null, pageId: { not: page.id }, passengerContact: input.passengerContact, spamAt: null, createdAt: { gte: crossSince } },
+            select: { pageId: true },
+            distinct: ['pageId'],
+          })
+        : [],
+      ip && limits.crossDriverPagesPerIp > 0
+        ? this.prisma.bookingRequest.findMany({
+            where: { dealId: null, pageId: { not: page.id }, ip, spamAt: null, createdAt: { gte: crossSince } },
+            select: { pageId: true },
+            distinct: ['pageId'],
+          })
+        : [],
     ]);
+    if (pendingOnPage >= limits.bookingPendingPerPage || onPage >= limits.bookingPerPagePerDay) {
+      throw apiError(HttpStatus.TOO_MANY_REQUESTS, 'BOOKING_PAGE_FULL', 'This page has received its bookings for today');
+    }
+    if (fromPhoneOnPage >= limits.bookingPerPhonePerPagePerDay || fromPhoneAll >= limits.bookingPerPhonePerDay) {
+      throw apiError(HttpStatus.TOO_MANY_REQUESTS, 'BOOKING_PHONE_LIMIT', 'This phone has sent too many booking requests today');
+    }
     if (fromAddress >= limits.bookingPerIpPerDay) {
       throw apiError(HttpStatus.TOO_MANY_REQUESTS, 'BOOKING_LIMIT', 'Too many booking requests from this address today');
     }
-    if (onPage >= limits.bookingPerPagePerDay) {
-      throw apiError(HttpStatus.TOO_MANY_REQUESTS, 'BOOKING_PAGE_FULL', 'This page has received its bookings for today');
+    if (limits.crossDriverPagesPerPhone > 0 && crossPhoneRows.length >= limits.crossDriverPagesPerPhone) {
+      throw apiError(HttpStatus.TOO_MANY_REQUESTS, 'BOOKING_CROSS_DRIVER_LIMIT', 'Too many booking requests sent to different drivers recently');
+    }
+    if (limits.crossDriverPagesPerIp > 0 && crossIpRows.length >= limits.crossDriverPagesPerIp) {
+      throw apiError(HttpStatus.TOO_MANY_REQUESTS, 'BOOKING_LIMIT', 'Too many booking requests from this address recently');
     }
 
     const booking = await this.prisma.bookingRequest.create({
@@ -258,7 +355,18 @@ export class ProfilePagesService {
       },
       select: { id: true, code: true, origin: true, destination: true, pickupAt: true, locale: true },
     });
-    await this.notifications.send({ userId: page.userId, kind: 'BOOKING_NEW', group: 'BOOKINGS', booking });
+
+    // 陌生新客 5 分鐘推播合併：站內鈴鐺照常記錄，避免灌單轟炸司機手機。
+    const [knownTrips, recentBookingAlerts] = await Promise.all([
+      this.prisma.order.count({ where: { dispatcherId: page.userId, passengerContact: input.passengerContact, status: { not: 'CANCELLED' } } }),
+      this.prisma.notification.count({
+        where: { userId: page.userId, kind: 'BOOKING_NEW', createdAt: { gte: new Date(now.getTime() - PUSH_COALESCE_WINDOW_MS) } },
+      }),
+    ]);
+    await this.notifications.send(
+      { userId: page.userId, kind: 'BOOKING_NEW', group: 'BOOKINGS', booking, skipPush: knownTrips === 0 && recentBookingAlerts > 0 },
+      now,
+    );
     telemetry.domain('booking.create');
     const langQuery = booking.locale && booking.locale !== 'zh-Hant' ? `?lang=${booking.locale}` : '';
     return { code: booking.code, url: `${this.config.publicBaseUrl}/b/${booking.code}${langQuery}` };
@@ -314,14 +422,22 @@ export class ProfilePagesService {
       take: LIST_LIMIT,
       include: bookingInclude,
     });
-    return rows.map((row) => this.driverView(row));
+    const histories = await this.passengerHistories(
+      userId,
+      rows.map((row) => row.passengerContact),
+    );
+    return rows.map((row) => this.driverView(row, histories.get(row.passengerContact) ?? DEFAULT_PASSENGER_HISTORY));
   }
 
   /** Opening a request marks it read. While it is open, it says what of the driver's is close in time. */
   async booking(userId: string, id: string) {
     const row = await this.ownBooking(userId, id);
     if (row.driverUnread) await this.prisma.bookingRequest.update({ where: { id }, data: { driverUnread: false } });
-    return { ...this.driverView({ ...row, driverUnread: false }), nearby: OPEN.includes(row.status) ? await this.nearby(userId, row) : [] };
+    const histories = await this.passengerHistories(userId, [row.passengerContact]);
+    return {
+      ...this.driverView({ ...row, driverUnread: false }, histories.get(row.passengerContact) ?? DEFAULT_PASSENGER_HISTORY),
+      nearby: OPEN.includes(row.status) ? await this.nearby(userId, row) : [],
+    };
   }
 
   /**
@@ -369,8 +485,59 @@ export class ProfilePagesService {
     });
   }
 
-  async decline(userId: string, id: string) {
-    return this.driverMove(userId, id, OPEN, { status: 'DECLINED' });
+  async decline(userId: string, id: string, input: Partial<BookingDecline> = {}, now = new Date()) {
+    const existing = await this.ownBooking(userId, id);
+    const result = await this.driverMove(userId, id, OPEN, {
+      status: 'DECLINED',
+      ...(input.spam ? { spamAt: now } : {}),
+    });
+    if (input.blockPassenger) {
+      const parts = splitPassengerPhone(existing.passengerContact);
+      if (parts) {
+        const normalized = formatPassengerPhone(parts.countryCode, parts.phone);
+        await this.prisma.driverBlockedPassenger.upsert({
+          where: { ownerId_passengerContact: { ownerId: userId, passengerContact: normalized } },
+          update: {},
+          create: { ownerId: userId, passengerContact: normalized, createdAt: now },
+        });
+      }
+    }
+    return input.blockPassenger ? this.booking(userId, id) : result;
+  }
+
+  // ------------------------------------------------ driver's blocked phones
+
+  async blockedPassengers(userId: string) {
+    const rows = await this.prisma.driverBlockedPassenger.findMany({
+      where: { ownerId: userId },
+      orderBy: { createdAt: 'desc' },
+      select: { id: true, passengerContact: true, createdAt: true },
+    });
+    return rows.map((row) => ({
+      id: row.id,
+      passengerContact: row.passengerContact,
+      createdAt: row.createdAt.toISOString(),
+    }));
+  }
+
+  async blockPassenger(userId: string, passengerContact: string, now = new Date()) {
+    const row = await this.prisma.driverBlockedPassenger.upsert({
+      where: { ownerId_passengerContact: { ownerId: userId, passengerContact } },
+      update: {},
+      create: { ownerId: userId, passengerContact, createdAt: now },
+      select: { id: true, passengerContact: true, createdAt: true },
+    });
+    return {
+      id: row.id,
+      passengerContact: row.passengerContact,
+      createdAt: row.createdAt.toISOString(),
+    };
+  }
+
+  async unblockPassenger(userId: string, id: string) {
+    const deleted = await this.prisma.driverBlockedPassenger.deleteMany({ where: { id, ownerId: userId } });
+    if (deleted.count === 0) throw apiError(HttpStatus.NOT_FOUND, 'BLOCKED_PASSENGER_NOT_FOUND', 'Blocked phone not found');
+    return { deleted: true };
   }
 
   // --------------------------------------------------------------- internals
@@ -473,6 +640,7 @@ export class ProfilePagesService {
     return {
       ...view,
       published: page.published,
+      acceptingBookings: page.acceptingBookings,
       searchable: page.searchable,
       /** 下架 by the platform after a complaint, with the reason the owner is shown. */
       blocked: page.blockedAt ? { at: page.blockedAt.toISOString(), reason: page.blockedReason ?? '' } : null,
@@ -522,8 +690,71 @@ export class ProfilePagesService {
     };
   }
 
-  private driverView(row: BookingRow) {
-    return { id: row.id, ...this.bookingFields(row), unread: row.driverUnread, source: row.source, orderId: row.order?.id ?? null };
+  private driverView(row: BookingRow, passengerHistory = DEFAULT_PASSENGER_HISTORY) {
+    return {
+      id: row.id,
+      ...this.bookingFields(row),
+      unread: row.driverUnread,
+      source: row.source,
+      orderId: row.order?.id ?? null,
+      spamAt: row.spamAt?.toISOString() ?? null,
+      passengerHistory,
+    };
+  }
+
+  /** Batch credit signals for the driver's inbox: trips taken, cancelled bookings, and block state. */
+  private async passengerHistories(userId: string, rawContacts: string[]) {
+    const contacts = [...new Set(rawContacts.filter(Boolean))];
+    const map = new Map<string, { completedTrips: number; cancelledBookings: number; blocked: boolean }>();
+    if (contacts.length === 0) return map;
+
+    const [orders, seats, cancelledRows, blockedRows] = await Promise.all([
+      this.prisma.order.findMany({
+        where: { dispatcherId: userId, passengerContact: { in: contacts }, status: { not: 'CANCELLED' } },
+        select: { id: true, journeyId: true, passengerContact: true },
+      }),
+      this.prisma.carpoolSeat.findMany({
+        where: {
+          passengerContact: { in: contacts },
+          status: 'CONFIRMED',
+          carpool: { driverId: userId, order: { dispatcherId: userId, status: { not: 'CANCELLED' } } },
+        },
+        select: { passengerContact: true, carpool: { select: { orderId: true } } },
+      }),
+      this.prisma.bookingRequest.findMany({
+        where: { page: { userId }, dealId: null, passengerContact: { in: contacts }, status: 'CANCELLED' },
+        select: { passengerContact: true },
+      }),
+      this.prisma.driverBlockedPassenger.findMany({
+        where: { ownerId: userId, passengerContact: { in: contacts } },
+        select: { passengerContact: true },
+      }),
+    ]);
+
+    const tripSets = new Map<string, Set<string>>();
+    const addTrip = (contact: string | null, tripId: string | null) => {
+      if (!contact || !tripId) return;
+      const set = tripSets.get(contact) ?? new Set<string>();
+      set.add(tripId);
+      tripSets.set(contact, set);
+    };
+    for (const order of orders) addTrip(order.passengerContact, order.journeyId ?? order.id);
+    for (const seat of seats) addTrip(seat.passengerContact, seat.carpool.orderId);
+
+    const cancelledCounts = new Map<string, number>();
+    for (const row of cancelledRows) {
+      cancelledCounts.set(row.passengerContact, (cancelledCounts.get(row.passengerContact) ?? 0) + 1);
+    }
+    const blockedSet = new Set(blockedRows.map((row) => row.passengerContact));
+
+    for (const contact of contacts) {
+      map.set(contact, {
+        completedTrips: tripSets.get(contact)?.size ?? 0,
+        cancelledBookings: cancelledCounts.get(contact) ?? 0,
+        blocked: blockedSet.has(contact),
+      });
+    }
+    return map;
   }
 
   private async ownBooking(userId: string, id: string) {

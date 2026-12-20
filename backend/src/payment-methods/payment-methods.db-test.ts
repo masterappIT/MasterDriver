@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, test } from 'node:test';
-import { createDriver, rejectsWith, sampleOrder, seedPlans, setupDatabase, type TestContext } from '../test/database';
+import { createDriver, rejectsWith, sampleOrder, seedPlans, setupDatabase, uniqueOrder, type TestContext } from '../test/database';
 
 let ctx: TestContext;
 
@@ -50,7 +50,7 @@ test('the passenger sees how to pay only when the order shows it; QR images only
   assert.equal((await ctx.orders.getForPassenger(hidden)).payment, null, 'off by default');
   assert.equal(await ctx.paymentMethods.passengerQr(hidden, method.id), null);
 
-  const shown = await ctx.orders.create(dispatcher, { ...sampleOrder, passengerPrice: { amount: 800, currency: 'HKD' }, showPaymentMethods: true });
+  const shown = await ctx.orders.create(dispatcher, uniqueOrder({ passengerPrice: { amount: 800, currency: 'HKD' }, showPaymentMethods: true }));
   const shownCode = await confirmOf(shown.id);
   const page = await ctx.orders.getForPassenger(shownCode);
   assert.deepEqual(page.payment?.amount, { amount: 800, currency: 'HKD' });

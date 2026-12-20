@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createOrderSchema, driverProfileSchema, groupInviteCreateSchema, otpRequestSchema, updateOrderPassengerSchema } from './schemas';
 import { defaultLocaleFor, isValidMobile } from './phone';
-import { bookingCreateSchema } from './profile-page';
-import { appReleaseUpdateSchema } from './site';
+import { bookingCreateSchema, bookingDeclineSchema, blockedPassengerCreateSchema, isMeaningfulPlace } from './profile-page';
+import { appReleaseUpdateSchema, limitSettingUpdateSchema } from './site';
 
 test('accepts Hong Kong, mainland and Macau mobile numbers', () => {
   assert.equal(isValidMobile('+852', '91234567'), true);
@@ -277,4 +277,54 @@ test('appReleaseUpdateSchema validates version floor and https download URL', ()
     downloadUrl: 'http://example.com/app.apk',
   });
   assert.equal(insecureUrl.success, false);
+});
+
+test('isMeaningfulPlace filters single characters and punctuation while allowing same origin/destination', () => {
+  assert.equal(isMeaningfulPlace('香港機場'), true);
+  assert.equal(isMeaningfulPlace('T1'), true);
+  assert.equal(isMeaningfulPlace('a'), false);
+  assert.equal(isMeaningfulPlace('---'), false);
+  assert.equal(isMeaningfulPlace('  。！ '), false);
+
+  const base = {
+    pickupAt: '2026-12-25T10:00:00+08:00',
+    origin: '深圳灣',
+    destination: '深圳灣',
+    passengers: 2,
+    passengerName: '陳先生',
+    passengerContact: '+852 91234567',
+  };
+  assert.equal(bookingCreateSchema.safeParse(base).success, true);
+  assert.equal(bookingCreateSchema.safeParse({ ...base, origin: '!!!' }).success, false);
+  assert.equal(bookingCreateSchema.safeParse({ ...base, origin: 'x' }).success, false);
+  assert.equal(bookingCreateSchema.safeParse({ ...base, companyRef: 'bot', elapsedMs: 120 }).success, true);
+});
+
+test('bookingDeclineSchema, blockedPassengerCreateSchema and new LimitSetting fields validate properly', () => {
+  assert.deepEqual(bookingDeclineSchema.parse({}), { spam: false, blockPassenger: false });
+  assert.deepEqual(bookingDeclineSchema.parse({ spam: true, blockPassenger: true }), { spam: true, blockPassenger: true });
+  assert.deepEqual(blockedPassengerCreateSchema.parse({ passengerContact: '+852 9123-4567' }), { passengerContact: '+852 91234567' });
+  assert.equal(blockedPassengerCreateSchema.safeParse({ passengerContact: 'invalid' }).success, false);
+  assert.equal(
+    limitSettingUpdateSchema.safeParse({
+      orderCreatePerMinute: 5,
+      orderCreatePerHour: 40,
+      orderCreatePerDay: 150,
+      openPoolOrdersPerDriver: 20,
+      openDealsPerDriver: 15,
+      openCarpoolsPerDriver: 15,
+      releaseLimitPerHour: 3,
+      releaseCooldownMinutes: 30,
+      bookingPerPhonePerPagePerDay: 3,
+      bookingPerPhonePerDay: 5,
+      bookingPendingPerPage: 15,
+      carpoolSeatPerPhonePerDay: 5,
+      carpoolSeatPerIpPerDay: 20,
+      carpoolSeatPerDriverPerDay: 100,
+      crossDriverPagesPerPhone: 3,
+      crossDriverPagesPerIp: 10,
+    }).success,
+    true,
+  );
+  assert.equal(limitSettingUpdateSchema.safeParse({ orderCreatePerMinute: 0 }).success, false);
 });
