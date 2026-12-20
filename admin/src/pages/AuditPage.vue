@@ -85,6 +85,8 @@ const ACTION: Record<string, { label: string; category: AdminAuditCategory }> = 
   'channels.sms.testSend': { label: '發送測試簡訊', category: 'CHANNELS' },
   'channels.spug.save': { label: '修改 Spug 設定', category: 'CHANNELS' },
   'channels.spug.testSend': { label: 'Spug 發送測試簡訊', category: 'CHANNELS' },
+  'channels.accessyou.save': { label: '修改 AccessYou 設定', category: 'CHANNELS' },
+  'channels.accessyou.testSend': { label: 'AccessYou 發送測試簡訊', category: 'CHANNELS' },
   'settings.general': { label: '修改一般設定', category: 'SETTINGS' },
   'settings.limits': { label: '修改防濫用設定', category: 'SETTINGS' },
   'settings.logo': { label: '修改 Logo', category: 'SETTINGS' },

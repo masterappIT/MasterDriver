@@ -16,6 +16,16 @@ function stubFetch(body: Record<string, unknown>, status = 200) {
   return { calls, impl: impl as never };
 }
 
+/** Records GET requests (AccessYou) and answers with raw XML/text. */
+function stubTextFetch(body: string, status = 200) {
+  const calls: { url: string; method: string }[] = [];
+  const impl = async (url: string, init: { method: string }) => {
+    calls.push({ url, method: init.method });
+    return { ok: status < 400, status, text: async () => body, json: async () => JSON.parse(body) };
+  };
+  return { calls, impl: impl as never };
+}
+
 before(async () => {
   ctx = await setupDatabase();
 });
@@ -153,6 +163,13 @@ test('on a fresh database, +852 and +853 asked at once share one international r
   assert.equal(await ctx.prisma.smsChannel.count({ where: { route: 'INTERNATIONAL' } }), 1);
 });
 
+test('on a fresh database, concurrent accessYou reads share one default row', async () => {
+  const [a, b] = await Promise.all([ctx.smsChannels.accessYou(), ctx.smsChannels.accessYou()]);
+  assert.equal(a.mode, 'VERCODE');
+  assert.equal(b.mode, 'VERCODE');
+  assert.equal(await ctx.prisma.accessYouSetting.count({ where: { id: 'default' } }), 1);
+});
+
 test('a Spug test message goes to the number typed, under the route its country code belongs to', async () => {
   await ctx.smsChannels.saveSpug({ templateCode: 'A27LsecretbgEY', testPhone: '85291234567' }, 'test');
   const stub = stubFetch({ code: 200 });
@@ -174,4 +191,112 @@ test('a channel cannot be enabled without credentials, and templates need {code}
   const result = await ctx.smsChannels.testConnection('INTERNATIONAL');
   assert.equal(result.status, 'success');
   assert.ok(result.message.includes('1234'));
+});
+
+test('AccessYou validates settings, encrypts apiPwd, supports Part E and Part D, and keeps routes isolated', async () => {
+  await ctx.smsChannels.save('DOMESTIC', { enabled: true, account: 'cn-acct', password: 'cn-pass' }, 'test');
+  await rejectsWith(ctx.smsChannels.saveAccessYou({ endpoint: 'https://vercode.accessyou****.com' }, 'test'), 'ACCESSYOU_ENDPOINT_MASKED');
+  await rejectsWith(
+    ctx.smsChannels.saveAccessYou({ endpoint: 'https://vercode.example.com/sms/sendsms-vercode.php?accountno=1' }, 'test'),
+    'ACCESSYOU_ENDPOINT_QUERY_NOT_ALLOWED',
+  );
+  await rejectsWith(
+    ctx.smsChannels.saveAccessYou({ mode: 'OTP_TEMPLATE', endpoint: 'https://vercode.example.com/sms/sendsms-vercode.php' }, 'test'),
+    'ACCESSYOU_ENDPOINT_MODE_MISMATCH',
+  );
+  await rejectsWith(
+    ctx.smsChannels.saveAccessYou({ mode: 'VERCODE', endpoint: 'https://otp.example.com/sms/sendsms-otp.php' }, 'test'),
+    'ACCESSYOU_ENDPOINT_MODE_MISMATCH',
+  );
+  await rejectsWith(ctx.smsChannels.saveAccessYou({ enabled: true }, 'test'), 'ACCESSYOU_CREDENTIALS_REQUIRED');
+  await rejectsWith(ctx.smsChannels.saveAccessYou({ codeVar: 'b', minutesVar: 'b' }, 'test'), 'ACCESSYOU_VARS_DUPLICATE');
+
+  const savedE = await ctx.smsChannels.saveAccessYou(
+    {
+      enabled: true,
+      mode: 'VERCODE',
+      endpoint: 'https://vercode.example.com',
+      accountNo: '1001',
+      apiUser: 'api-user',
+      apiPwd: 'api-secret-pwd',
+      senderId: 'MasterDrv',
+      testPhone: '85291234567',
+    },
+    'test',
+  );
+  assert.deepEqual([savedE.enabled, savedE.mode, savedE.apiPwdConfigured, savedE.senderId], [true, 'VERCODE', true, 'MasterDrv']);
+  assert.ok(!JSON.stringify(savedE).includes('api-secret-pwd'), 'apiPwd is never returned');
+  const row = await ctx.prisma.accessYouSetting.findUniqueOrThrow({ where: { id: 'default' } });
+  assert.ok(row.apiPwdEnc?.startsWith('v1.') && !row.apiPwdEnc.includes('api-secret-pwd'));
+
+  // Blank apiPwd keeps the stored encrypted password; switching to OTP_TEMPLATE requires templateId.
+  await rejectsWith(ctx.smsChannels.saveAccessYou({ mode: 'OTP_TEMPLATE', apiPwd: '' }, 'test'), 'ACCESSYOU_TEMPLATE_ID_REQUIRED');
+
+  // Switch INTERNATIONAL to ACCESSYOU; DOMESTIC stays on SMS253 untouched.
+  const routes = await ctx.smsChannels.save('INTERNATIONAL', { provider: 'ACCESSYOU' }, 'test');
+  assert.equal(routes.find((c) => c.route === 'INTERNATIONAL')!.provider, 'ACCESSYOU');
+  assert.equal(routes.find((c) => c.route === 'DOMESTIC')!.provider, 'SMS253');
+  assert.equal(routes.find((c) => c.route === 'DOMESTIC')!.enabled, true);
+  assert.deepEqual(await Promise.all([ctx.smsChannels.canSend('+852'), ctx.smsChannels.canSend('+853')]), [true, true]);
+
+  // Part E (VERCODE) OTP send.
+  const stubE = stubTextFetch('<xml><msg><msg_status>100</msg_status><msg_id>77</msg_id></msg></xml>');
+  ctx.smsChannels.fetchImpl = stubE.impl;
+  await ctx.smsChannels.sendVerificationCode('+852', '91234567', '554433');
+  assert.equal(stubE.calls[0].method, 'GET');
+  const urlE = new URL(stubE.calls[0].url);
+  assert.equal(urlE.origin + urlE.pathname, 'https://vercode.example.com/sms/sendsms-vercode.php');
+  assert.equal(urlE.searchParams.get('phone'), '85291234567');
+  assert.equal(urlE.searchParams.get('pwd'), 'api-secret-pwd');
+  assert.equal(urlE.searchParams.get('from'), 'MasterDrv');
+  assert.ok(urlE.searchParams.get('msg')?.includes('554433'));
+
+  // Switch to Part D (OTP_TEMPLATE) keeping encrypted apiPwd.
+  await ctx.smsChannels.saveAccessYou(
+    {
+      mode: 'OTP_TEMPLATE',
+      endpoint: 'https://otp.example.com',
+      apiPwd: '',
+      templateId: 'tpl_hk_01',
+      codeVar: 'a',
+      minutesVar: 'b',
+    },
+    'test',
+  );
+  const stubD = stubTextFetch('<xml><msg><msg_status>100</msg_status><msg_id>88</msg_id></msg></xml>');
+  ctx.smsChannels.fetchImpl = stubD.impl;
+  await ctx.smsChannels.sendVerificationCode('+853', '61234567', '998877');
+  const urlD = new URL(stubD.calls[0].url);
+  assert.equal(urlD.origin + urlD.pathname, 'https://otp.example.com/sms/sendsms-otp.php');
+  assert.equal(urlD.searchParams.get('phone'), '85361234567');
+  assert.equal(urlD.searchParams.get('tid'), 'tpl_hk_01');
+  assert.equal(urlD.searchParams.get('a'), '998877');
+  assert.equal(urlD.searchParams.get('b'), '10');
+  assert.equal(urlD.searchParams.get('pwd'), 'api-secret-pwd');
+
+  // Test send updates lastTestStatus/lastTestMessage.
+  const testRes = await ctx.smsChannels.testAccessYou();
+  assert.equal(testRes.status, 'sent');
+  assert.equal(testRes.accessYou.lastTestStatus, 'success');
+
+  const logged = await ctx.prisma.smsMessage.findMany({ orderBy: { createdAt: 'asc' } });
+  assert.equal(logged.length, 3);
+  for (const code of ['554433', '998877', 'api-secret-pwd']) {
+    assert.ok(!JSON.stringify(logged).includes(code), 'secrets and OTP codes are never stored');
+  }
+  assert.deepEqual(logged.map((m) => [m.provider, m.countryCode, m.purpose]), [
+    ['ACCESSYOU', '+852', 'OTP'],
+    ['ACCESSYOU', '+853', 'OTP'],
+    ['ACCESSYOU', '+852', 'TEST'],
+  ]);
+
+  // Rejected XML response (104 IP blocked) fails with SMS_SEND_FAILED and records rejected.
+  ctx.smsChannels.fetchImpl = stubTextFetch('<xml><msg><msg_status>104</msg_status><msg_status_desc>1.2.3.4-forbidden</msg_status_desc></msg></xml>').impl;
+  await rejectsWith(ctx.smsChannels.sendVerificationCode('+852', '91234567', '111222'), 'SMS_SEND_FAILED');
+  const latest = await ctx.prisma.smsMessage.findFirstOrThrow({ orderBy: { createdAt: 'desc' } });
+  assert.deepEqual([latest.status, latest.providerCode, latest.providerError], ['rejected', '104', '1.2.3.4-forbidden']);
+
+  // Disabled AccessYou refuses with SMS_NOT_CONFIGURED.
+  await ctx.smsChannels.saveAccessYou({ enabled: false }, 'test');
+  await rejectsWith(ctx.smsChannels.sendVerificationCode('+852', '91234567', '111222'), 'SMS_NOT_CONFIGURED');
 });

@@ -15,7 +15,10 @@ import { dateTime } from '../format';
 type Tab = 'history' | 'channels' | 'testing';
 type CountryCode = '+852' | '+86' | '+853';
 type SmsRoute = 'DOMESTIC' | 'INTERNATIONAL';
-type Provider = 'SMS253' | 'SPUG';
+type Provider = 'SMS253' | 'SPUG' | 'ACCESSYOU';
+type AccessYouMode = 'VERCODE' | 'OTP_TEMPLATE';
+type AccessYouVar = 'a' | 'b' | 'c' | 'd' | 'e' | 'f';
+type AccessYouOptionalVar = '' | AccessYouVar;
 
 interface DevelopmentStatus {
   enabled: boolean;
@@ -56,6 +59,25 @@ interface Spug {
   updatedAt: string;
   updatedBy: string | null;
 }
+interface AccessYou {
+  enabled: boolean;
+  mode: AccessYouMode;
+  endpoint: string;
+  accountNo: string;
+  apiUser: string;
+  apiPwdConfigured: boolean;
+  senderId: string;
+  template: string;
+  templateId: string;
+  codeVar: AccessYouVar;
+  minutesVar: AccessYouOptionalVar;
+  testPhone: string;
+  lastTestedAt: string | null;
+  lastTestStatus: string | null;
+  lastTestMessage: string | null;
+  updatedAt: string;
+  updatedBy: string | null;
+}
 interface Message {
   id: string;
   route: SmsRoute;
@@ -85,7 +107,19 @@ const MSG_PROVIDER_OPTIONS = [
   { value: '', label: '全部供應商' },
   { value: 'SMS253', label: '253 雲通訊' },
   { value: 'SPUG', label: 'Spug 推送助手' },
+  { value: 'ACCESSYOU', label: 'AccessYou 易通訊' },
 ];
+const PROVIDER_SHORT: Record<Provider, string> = {
+  SMS253: '253',
+  SPUG: 'Spug',
+  ACCESSYOU: 'AccessYou',
+};
+const ACCESSYOU_MODE_OPTIONS = [
+  { value: 'VERCODE', label: 'Part E：驗證碼接口（sendsms-vercode.php，直接傳內容）' },
+  { value: 'OTP_TEMPLATE', label: 'Part D：模板驗證碼接口（sendsms-otp.php，傳 tid 模板 ID）' },
+];
+const ACCESSYOU_CODE_VAR_OPTIONS = ['a', 'b', 'c', 'd', 'e', 'f'].map((value) => ({ value, label: `變數 ${value}` }));
+const ACCESSYOU_MINUTES_VAR_OPTIONS = [{ value: '', label: '不使用' }, ...ACCESSYOU_CODE_VAR_OPTIONS];
 const MSG_STATUS_OPTIONS = [
   { value: '', label: '全部狀態' },
   { value: 'sent', label: '已送出' },
@@ -120,6 +154,7 @@ const development = ref<DevelopmentStatus | null>(null);
 const appReview = ref<AppReviewStatus | null>(null);
 const channels = ref<Channel[]>([]);
 const spug = ref<Spug | null>(null);
+const accessYou = ref<AccessYou | null>(null);
 const messages = ref<Message[]>([]);
 const waits = ref<{ days: number; routes: RouteWait[] } | null>(null);
 const historyLoading = ref(false);
@@ -148,6 +183,11 @@ function ready253(item: Channel) {
   return Boolean(item.enabled && item.endpoint && item.account && item.passwordConfigured);
 }
 const spugReady = computed(() => Boolean(spug.value?.enabled && spug.value.endpoint.trim() && spug.value.templateConfigured));
+const accessYouReady = computed(() => {
+  const row = accessYou.value;
+  if (!row || !row.enabled || !row.endpoint.trim() || !row.accountNo.trim() || !row.apiUser.trim() || !row.apiPwdConfigured) return false;
+  return row.mode !== 'OTP_TEMPLATE' || Boolean(row.templateId.trim());
+});
 
 function routeHealth(key: SmsRoute) {
   const item = channels.value.find((c) => c.route === key);
@@ -158,6 +198,15 @@ function routeHealth(key: SmsRoute) {
       ok: spugReady.value,
       label: spugReady.value ? '已啟用' : '未就緒',
       detail: spug.value?.lastTestMessage ? `最近檢查：${spug.value.lastTestMessage}` : '由 Spug 代發',
+    };
+  }
+  if (item.provider === 'ACCESSYOU') {
+    const modeLabel = accessYou.value?.mode === 'OTP_TEMPLATE' ? 'Part D 模板' : 'Part E 驗證碼';
+    return {
+      providerLabel: 'AccessYou 易通訊',
+      ok: accessYouReady.value,
+      label: accessYouReady.value ? '已啟用' : '未就緒',
+      detail: accessYou.value?.lastTestMessage ? `最近檢查：${accessYou.value.lastTestMessage}` : `模式：${modeLabel}`,
     };
   }
   const ok = ready253(item);
@@ -198,6 +247,7 @@ const routingWarnings = computed(() => {
     const ch = channels.value.find((c) => c.route === key);
     if (!ch) continue;
     if (routeChoice[key] === 'SPUG' && !spugReady.value) list.push(`${ROUTE[key].tab}選擇了 Spug，但 Spug 尚未啟用或未填好設定。`);
+    if (routeChoice[key] === 'ACCESSYOU' && !accessYouReady.value) list.push(`${ROUTE[key].tab}選擇了 AccessYou，但 AccessYou 尚未啟用或未填好設定。`);
     if (routeChoice[key] === 'SMS253' && !ready253(ch)) list.push(`${ROUTE[key].tab}選擇了 253，但該帳號尚未啟用或未填好設定。`);
   }
   return list;
@@ -228,7 +278,7 @@ async function saveRouting() {
   }
 }
 
-const configTarget = ref<'DOMESTIC' | 'INTERNATIONAL' | 'SPUG'>('DOMESTIC');
+const configTarget = ref<'DOMESTIC' | 'INTERNATIONAL' | 'SPUG' | 'ACCESSYOU'>('DOMESTIC');
 type ChannelForm = { enabled: boolean; endpoint: string; account: string; password: string; template: string; testPhone: string };
 const smsForms = reactive<Record<SmsRoute, ChannelForm>>({
   DOMESTIC: { enabled: false, endpoint: '', account: '', password: '', template: '', testPhone: '' },
@@ -256,7 +306,9 @@ function fillChannels(list: Channel[], only?: SmsRoute) {
 }
 
 const currentSmsChannel = computed(() =>
-  configTarget.value === 'SPUG' ? null : (channels.value.find((item) => item.route === configTarget.value) ?? null),
+  configTarget.value === 'SPUG' || configTarget.value === 'ACCESSYOU'
+    ? null
+    : (channels.value.find((item) => item.route === configTarget.value) ?? null),
 );
 
 async function saveSmsRoute(key: SmsRoute) {
@@ -356,6 +408,84 @@ async function sendTestSpug() {
   }
 }
 
+const accessYouForm = reactive({
+  enabled: false,
+  mode: 'VERCODE' as AccessYouMode,
+  endpoint: '',
+  accountNo: '',
+  apiUser: '',
+  apiPwd: '',
+  senderId: '',
+  template: '',
+  templateId: '',
+  codeVar: 'a' as AccessYouVar,
+  minutesVar: '' as AccessYouOptionalVar,
+  testPhone: '',
+});
+const accessYouDirty = ref(false);
+const accessYouSaving = ref(false);
+const accessYouTesting = ref(false);
+
+function fillAccessYou(value: AccessYou) {
+  accessYou.value = value;
+  Object.assign(accessYouForm, {
+    enabled: value.enabled,
+    mode: value.mode,
+    endpoint: value.endpoint,
+    accountNo: value.accountNo,
+    apiUser: value.apiUser,
+    apiPwd: '',
+    senderId: value.senderId,
+    template: value.template,
+    templateId: value.templateId,
+    codeVar: value.codeVar,
+    minutesVar: value.minutesVar,
+    testPhone: value.testPhone,
+  });
+  accessYouDirty.value = false;
+}
+
+async function saveAccessYou() {
+  accessYouSaving.value = true;
+  try {
+    fillAccessYou(await api<AccessYou>('PUT', '/sms-accessyou', { ...accessYouForm }));
+    notify('AccessYou 易通訊設定已儲存');
+  } catch (e) {
+    notify((e as Error).message, true);
+  } finally {
+    accessYouSaving.value = false;
+  }
+}
+
+async function sendTestAccessYou() {
+  if (accessYouDirty.value) {
+    notify('請先儲存 AccessYou 設定，再發送測試簡訊', true);
+    return;
+  }
+  const ok = await ask({
+    title: '經 AccessYou 發送測試簡訊',
+    text: `會真的經 AccessYou（${accessYouForm.mode === 'OTP_TEMPLATE' ? 'Part D 模板' : 'Part E 驗證碼'}）發出一則簡訊到 ${accessYouForm.testPhone || '測試號碼'}（會產生費用）。`,
+    confirm: '發送測試',
+  });
+  if (ok === null) return;
+  accessYouTesting.value = true;
+  try {
+    const res = await api<{ status: string; providerError: string | null; providerCode: string | null; accessYou: AccessYou }>(
+      'POST',
+      '/sms-accessyou/test-send',
+      {},
+    );
+    fillAccessYou(res.accessYou);
+    await loadHistory();
+    if (res.status === 'sent') notify('測試簡訊已送出，請檢查手機');
+    else notify(`發送失敗：${res.providerError ?? res.providerCode ?? res.status}`, true);
+  } catch (e) {
+    notify((e as Error).message, true);
+  } finally {
+    accessYouTesting.value = false;
+  }
+}
+
 // ------------------------------------------------------------ Tab 3: 審核與開發測試
 const reviewForm = reactive({ enabled: false, countryCode: '+86' as CountryCode, phone: '', code: '' });
 const reviewDirty = ref(false);
@@ -428,16 +558,18 @@ async function saveDevelopment() {
 async function loadAll() {
   pageError.value = '';
   try {
-    const [devRes, reviewRes, chanRes, spugRes] = await Promise.all([
+    const [devRes, reviewRes, chanRes, spugRes, accessYouRes] = await Promise.all([
       api<DevelopmentStatus>('GET', '/settings/phone-login-development'),
       api<AppReviewStatus>('GET', '/settings/app-review-login'),
       api<Channel[]>('GET', '/sms-channels'),
       api<Spug>('GET', '/sms-spug'),
+      api<AccessYou>('GET', '/sms-accessyou'),
     ]);
     fillDevelopment(devRes);
     fillAppReview(reviewRes);
     fillChannels(chanRes);
     fillSpug(spugRes);
+    fillAccessYou(accessYouRes);
     await loadHistory();
   } catch (e) {
     pageError.value = (e as Error).message;
@@ -550,7 +682,7 @@ onMounted(loadAll);
                 <td class="mt-nowrap">{{ dateTime(item.createdAt) }}</td>
                 <td class="mt-nowrap">{{ item.countryCode }} {{ item.phone }}</td>
                 <td class="mt-nowrap">{{ ROUTE[item.route].tab }}</td>
-                <td class="mt-nowrap">{{ item.provider === 'SPUG' ? 'Spug' : '253' }}</td>
+                <td class="mt-nowrap">{{ PROVIDER_SHORT[item.provider] ?? item.provider }}</td>
                 <td class="mt-nowrap">{{ item.purpose === 'OTP' ? '登入驗證碼' : '測試' }}</td>
                 <td>
                   <span class="mt-status" :class="item.status === 'sent' ? 'completed' : 'danger'">
@@ -589,6 +721,10 @@ onMounted(loadAll);
                 <input v-model="routeChoice[key]" type="radio" :value="'SPUG'" :disabled="!can.superAdmin()" />
                 <span>Spug 推送助手</span>
               </label>
+              <label class="mt-route-option" :class="{ 'is-active': routeChoice[key] === 'ACCESSYOU' }">
+                <input v-model="routeChoice[key]" type="radio" :value="'ACCESSYOU'" :disabled="!can.superAdmin()" />
+                <span>AccessYou 易通訊</span>
+              </label>
             </div>
           </div>
         </div>
@@ -611,10 +747,11 @@ onMounted(loadAll);
             <button type="button" class="mt-chip" :class="{ 'is-active': configTarget === 'DOMESTIC' }" @click="configTarget = 'DOMESTIC'">253 國內</button>
             <button type="button" class="mt-chip" :class="{ 'is-active': configTarget === 'INTERNATIONAL' }" @click="configTarget = 'INTERNATIONAL'">253 國際</button>
             <button type="button" class="mt-chip" :class="{ 'is-active': configTarget === 'SPUG' }" @click="configTarget = 'SPUG'">Spug 推送助手</button>
+            <button type="button" class="mt-chip" :class="{ 'is-active': configTarget === 'ACCESSYOU' }" @click="configTarget = 'ACCESSYOU'">AccessYou 易通訊</button>
           </div>
         </div>
 
-        <template v-if="configTarget !== 'SPUG' && currentSmsChannel">
+        <template v-if="configTarget !== 'SPUG' && configTarget !== 'ACCESSYOU' && currentSmsChannel">
           <fieldset :disabled="!can.superAdmin() || smsSaving" class="login-fieldset">
             <label class="row">
               <input v-model="smsForms[configTarget].enabled" type="checkbox" @change="smsDirty[configTarget] = true" />
@@ -704,6 +841,118 @@ onMounted(loadAll);
               <button type="button" class="button secondary" :disabled="spugTesting" @click="sendTestSpug">發送測試簡訊</button>
               <button type="button" class="button" :disabled="spugSaving || !spugDirty" @click="saveSpug">
                 {{ spugSaving ? '儲存中…' : '儲存 Spug 設定' }}
+              </button>
+            </div>
+          </div>
+        </template>
+
+        <template v-else-if="configTarget === 'ACCESSYOU' && accessYou">
+          <fieldset :disabled="!can.superAdmin() || accessYouSaving" class="login-fieldset">
+            <label class="row">
+              <input v-model="accessYouForm.enabled" type="checkbox" @change="accessYouDirty = true" />
+              <span>啟用 AccessYou 易通訊</span>
+            </label>
+            <label class="field">
+              接口模式（AccessYou OTP API）
+              <AdminSelect
+                v-model="accessYouForm.mode"
+                :options="ACCESSYOU_MODE_OPTIONS"
+                aria-label="AccessYou 接口模式"
+                :disabled="!can.superAdmin() || accessYouSaving"
+                @change="accessYouDirty = true"
+              />
+            </label>
+            <label class="field">
+              接口網址（請填入 AccessYou 開戶後提供的完整 HTTPS 網址，不可含 ****）
+              <input
+                v-model="accessYouForm.endpoint"
+                class="input"
+                :placeholder="
+                  accessYouForm.mode === 'OTP_TEMPLATE'
+                    ? 'https://otp.實際域名/sms/sendsms-otp.php'
+                    : 'https://vercode.實際域名/sms/sendsms-vercode.php'
+                "
+                @input="accessYouDirty = true"
+              />
+            </label>
+            <div class="mt-grid-2">
+              <label class="field">
+                帳號編號（accountno）
+                <input v-model="accessYouForm.accountNo" class="input" autocomplete="off" @input="accessYouDirty = true" />
+              </label>
+              <label class="field">
+                API 用戶名（user，非網頁登入帳號）
+                <input v-model="accessYouForm.apiUser" class="input" autocomplete="off" @input="accessYouDirty = true" />
+              </label>
+            </div>
+            <div class="mt-grid-2">
+              <label class="field">
+                API 密碼（pwd，非網頁登入密碼）
+                <input
+                  v-model="accessYouForm.apiPwd"
+                  class="input"
+                  type="password"
+                  autocomplete="new-password"
+                  :placeholder="accessYou.apiPwdConfigured ? '已加密儲存；留空不變' : '必填'"
+                  @input="accessYouDirty = true"
+                />
+              </label>
+              <label class="field">
+                Sender ID（from，選填，須先向 AccessYou 登記）
+                <input v-model="accessYouForm.senderId" class="input" autocomplete="off" maxlength="20" placeholder="留空使用預設" @input="accessYouDirty = true" />
+              </label>
+            </div>
+            <template v-if="accessYouForm.mode === 'VERCODE'">
+              <label class="field">
+                簡訊範本（必須包含 {code}；需先經 AccessYou 審核內容）
+                <textarea v-model="accessYouForm.template" class="input" rows="3" maxlength="300" @input="accessYouDirty = true" />
+              </label>
+            </template>
+            <template v-else>
+              <div class="mt-grid-2">
+                <label class="field">
+                  模板 ID（tid）
+                  <input v-model="accessYouForm.templateId" class="input" autocomplete="off" placeholder="AccessYou 核發的 tid" @input="accessYouDirty = true" />
+                </label>
+                <div class="mt-grid-2">
+                  <label class="field">
+                    驗證碼變數（預設 a）
+                    <AdminSelect
+                      v-model="accessYouForm.codeVar"
+                      :options="ACCESSYOU_CODE_VAR_OPTIONS"
+                      aria-label="驗證碼變數"
+                      :disabled="!can.superAdmin() || accessYouSaving"
+                      @change="accessYouDirty = true"
+                    />
+                  </label>
+                  <label class="field">
+                    有效分鐘數變數（選填，帶入 10）
+                    <AdminSelect
+                      v-model="accessYouForm.minutesVar"
+                      :options="ACCESSYOU_MINUTES_VAR_OPTIONS"
+                      aria-label="有效分鐘數變數"
+                      :disabled="!can.superAdmin() || accessYouSaving"
+                      @change="accessYouDirty = true"
+                    />
+                  </label>
+                </div>
+              </div>
+            </template>
+            <label class="field">
+              測試手機號碼（含區碼純數字，例如 85291234567 或 85361234567）
+              <input v-model="accessYouForm.testPhone" class="input" inputmode="numeric" placeholder="例如 85291234567" @input="accessYouDirty = true" />
+            </label>
+          </fieldset>
+          <div class="mt-save-bar">
+            <span v-if="accessYouDirty" class="mt-save-bar__dirty">有未儲存的修改</span>
+            <span v-else class="mt-save-bar__meta">
+              最後修改：{{ dateTime(accessYou.updatedAt) }} {{ accessYou.updatedBy ?? '' }}
+              · 最後測試：{{ accessYou.lastTestMessage ?? '尚未測試' }}
+            </span>
+            <div v-if="can.superAdmin()" class="mt-save-bar__actions">
+              <button type="button" class="button secondary" :disabled="accessYouTesting" @click="sendTestAccessYou">發送測試簡訊</button>
+              <button type="button" class="button" :disabled="accessYouSaving || !accessYouDirty" @click="saveAccessYou">
+                {{ accessYouSaving ? '儲存中…' : '儲存 AccessYou 設定' }}
               </button>
             </div>
           </div>

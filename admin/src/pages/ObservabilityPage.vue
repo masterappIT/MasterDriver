@@ -137,8 +137,9 @@ const OPERATION_LABEL: Record<string, string> = {
   'booking.create': '名片頁預約',
   'sms.sms253': '簡訊 253',
   'sms.spug': '簡訊 Spug',
+  'sms.accessyou': '簡訊 AccessYou',
 };
-const SMS_PROVIDER: Record<string, string> = { SMS253: '253 雲通訊', SPUG: 'Spug 推送助手' };
+const SMS_PROVIDER: Record<string, string> = { SMS253: '253 雲通訊', SPUG: 'Spug 推送助手', ACCESSYOU: 'AccessYou 易通訊' };
 const SMS_ROUTE: Record<string, string> = { DOMESTIC: '國內（+86）', INTERNATIONAL: '國際（+852／+853）' };
 
 const route = useRoute();

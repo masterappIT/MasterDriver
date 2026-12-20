@@ -225,8 +225,17 @@ export type LeadsQuery = z.infer<typeof leadsQuerySchema>;
 
 export const adPositionQuerySchema = z.object({ position: z.enum(AD_POSITIONS) });
 
-export const SMS_PROVIDERS = ['SMS253', 'SPUG'] as const;
+export const SMS_PROVIDERS = ['SMS253', 'SPUG', 'ACCESSYOU'] as const;
 export type SmsProviderKind = (typeof SMS_PROVIDERS)[number];
+
+export const ACCESSYOU_MODES = ['VERCODE', 'OTP_TEMPLATE'] as const;
+export type AccessYouMode = (typeof ACCESSYOU_MODES)[number];
+
+export const ACCESSYOU_CODE_VARS = ['a', 'b', 'c', 'd', 'e', 'f'] as const;
+export type AccessYouCodeVar = (typeof ACCESSYOU_CODE_VARS)[number];
+
+export const ACCESSYOU_OPTIONAL_VARS = ['', 'a', 'b', 'c', 'd', 'e', 'f'] as const;
+export type AccessYouOptionalVar = (typeof ACCESSYOU_OPTIONAL_VARS)[number];
 
 const testPhone = z
   .string()
@@ -268,3 +277,33 @@ export const spugSettingUpdateSchema = z
   })
   .partial();
 export type SpugSettingUpdate = z.infer<typeof spugSettingUpdateSchema>;
+
+/**
+ * Admin update of AccessYou 易通訊, one setting for both routes. Blank `apiPwd` keeps the stored
+ * encrypted password. Supports Part E (`VERCODE`) and Part D (`OTP_TEMPLATE`).
+ */
+export const accessYouSettingUpdateSchema = z
+  .object({
+    enabled: z.boolean(),
+    mode: z.enum(ACCESSYOU_MODES),
+    endpoint: httpsUrl,
+    accountNo: z.string().trim().max(60),
+    apiUser: z.string().trim().max(60),
+    apiPwd: z.string().trim().max(200),
+    senderId: z.string().trim().max(20),
+    template: z
+      .string()
+      .trim()
+      .max(300)
+      .refine((value) => value === '' || value.includes('{code}'), { message: 'TEMPLATE_NEEDS_CODE' }),
+    templateId: z
+      .string()
+      .trim()
+      .max(60)
+      .regex(/^[A-Za-z0-9_-]*$/, 'ACCESSYOU_TEMPLATE_ID_INVALID'),
+    codeVar: z.enum(ACCESSYOU_CODE_VARS),
+    minutesVar: z.enum(ACCESSYOU_OPTIONAL_VARS),
+    testPhone,
+  })
+  .partial();
+export type AccessYouSettingUpdate = z.infer<typeof accessYouSettingUpdateSchema>;

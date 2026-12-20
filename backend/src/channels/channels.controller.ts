@@ -1,5 +1,12 @@
 import { Body, Controller, Get, HttpCode, HttpStatus, Inject, Param, Post, Put, Req, UseGuards } from '@nestjs/common';
-import { smsChannelUpdateSchema, spugSettingUpdateSchema, type SmsChannelUpdate, type SpugSettingUpdate } from '@masterdriver/shared';
+import {
+  accessYouSettingUpdateSchema,
+  smsChannelUpdateSchema,
+  spugSettingUpdateSchema,
+  type AccessYouSettingUpdate,
+  type SmsChannelUpdate,
+  type SpugSettingUpdate,
+} from '@masterdriver/shared';
 import type { Request } from 'express';
 import { z } from 'zod';
 import type { AdminUser } from '../admin/admin-auth.service';
@@ -157,6 +164,41 @@ export class ChannelsController {
   async testSpug(@Body(new ZodPipe(testSendSchema)) body: z.infer<typeof testSendSchema>, @CurrentAdmin() admin: AdminUser, @Req() request: Request) {
     const result = await this.sms.testSpug(body.phone);
     await this.log(admin, 'channels.spug.testSend', request, 'SPUG');
+    return result;
+  }
+
+  // ---- AccessYou 易通訊: one setting for both routes
+
+  @Get('sms-accessyou')
+  @AdminRoles('SUPER_ADMIN', 'OPERATOR')
+  accessYou() {
+    return this.sms.accessYou();
+  }
+
+  @Put('sms-accessyou')
+  @AdminRoles('SUPER_ADMIN')
+  async saveAccessYou(
+    @Body(new ZodPipe(accessYouSettingUpdateSchema)) body: AccessYouSettingUpdate,
+    @CurrentAdmin() admin: AdminUser,
+    @Req() request: Request,
+  ) {
+    const result = await this.sms.saveAccessYou(body, `admin:${admin.username}`);
+    await this.log(
+      admin,
+      'channels.accessyou.save',
+      request,
+      'ACCESSYOU',
+      Object.keys(body).filter((key) => body[key as keyof AccessYouSettingUpdate] !== ''),
+    );
+    return result;
+  }
+
+  @Post('sms-accessyou/test-send')
+  @HttpCode(200)
+  @AdminRoles('SUPER_ADMIN')
+  async testAccessYou(@Body(new ZodPipe(testSendSchema)) body: z.infer<typeof testSendSchema>, @CurrentAdmin() admin: AdminUser, @Req() request: Request) {
+    const result = await this.sms.testAccessYou(body.phone);
+    await this.log(admin, 'channels.accessyou.testSend', request, 'ACCESSYOU');
     return result;
   }
 }

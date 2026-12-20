@@ -69,6 +69,7 @@ const TABLES = [
   'SmsMessage',
   'SmsChannel',
   'SpugSetting',
+  'AccessYouSetting',
   'PaymentChannel',
   'AdStat',
   'AdSlot',

@@ -934,10 +934,20 @@ enum SmsRoute {
 
 /// Who sends for a route. SMS253: 253 雲通訊, under our own registered signature.
 /// SPUG: Spug 推送助手, under Spug's signature and fixed template, for numbers we
-/// have no registration for.
+/// have no registration for. ACCESSYOU: AccessYou 易通訊 (Hong Kong), supporting
+/// both Part E (VERCODE) and Part D (OTP_TEMPLATE) OTP endpoints.
 enum SmsProviderKind {
   SMS253
   SPUG
+  ACCESSYOU
+}
+
+/// AccessYou OTP API mode: VERCODE (Part E, sendsms-vercode.php) sends the full
+/// approved message text; OTP_TEMPLATE (Part D, sendsms-otp.php) sends a template
+/// ID (tid) with variable parameters (a-f).
+enum AccessYouMode {
+  VERCODE
+  OTP_TEMPLATE
 }
 
 /// One per route (+86, and +852 / +853): which provider sends its sign-in codes, and the
@@ -976,6 +986,37 @@ model SpugSetting {
   lastTestStatus  String?
   lastTestMessage String?
   updatedAt       DateTime  @updatedAt
+  updatedBy       String?
+}
+
+/// AccessYou 易通訊 (Hong Kong), set up once for both routes and kept apart from the 253 and
+/// Spug settings. Supports both Part E (VERCODE) and Part D (OTP_TEMPLATE) OTP endpoints.
+model AccessYouSetting {
+  id              String        @id @default("default")
+  enabled         Boolean       @default(false)
+  mode            AccessYouMode @default(VERCODE)
+  /// Full HTTPS URL from AccessYou (their public PDF masks the real domain).
+  endpoint        String        @default("")
+  accountNo       String        @default("")
+  /// Separate API username (different from the AccessYou web portal login).
+  apiUser         String        @default("")
+  /// Separate API password, encrypted with SecretBox.
+  apiPwdEnc       String?
+  /// Optional pre-registered Sender ID (`from` parameter).
+  senderId        String        @default("")
+  /// Used in VERCODE (Part E) mode; must contain {code}.
+  template        String        @default("")
+  /// Used in OTP_TEMPLATE (Part D) mode (`tid` parameter).
+  templateId      String        @default("")
+  /// Variable slot (a-f) carrying the 6-digit code in OTP_TEMPLATE mode.
+  codeVar         String        @default("a")
+  /// Optional variable slot (a-f) carrying the validity in minutes ("10").
+  minutesVar      String        @default("")
+  testPhone       String        @default("")
+  lastTestedAt    DateTime?
+  lastTestStatus  String?
+  lastTestMessage String?
+  updatedAt       DateTime      @updatedAt
   updatedBy       String?
 }
 

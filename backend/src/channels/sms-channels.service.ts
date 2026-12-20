@@ -1,6 +1,13 @@
 import { HttpStatus, Inject, Injectable, Logger } from '@nestjs/common';
-import type { SmsChannelUpdate, SpugSettingUpdate } from '@masterdriver/shared';
-import { Prisma, type SmsChannel, type SmsProviderKind, type SmsRoute, type SpugSetting } from '../../generated/prisma';
+import type { AccessYouSettingUpdate, SmsChannelUpdate, SpugSettingUpdate } from '@masterdriver/shared';
+import {
+  Prisma,
+  type AccessYouSetting,
+  type SmsChannel,
+  type SmsProviderKind,
+  type SmsRoute,
+  type SpugSetting,
+} from '../../generated/prisma';
 import type { SmsProvider } from '../auth/sms';
 import { APP_CONFIG, type AppConfig } from '../config';
 import { randomSixDigits } from '../common/crypto';
@@ -8,6 +15,7 @@ import { apiError } from '../common/errors';
 import { SECRET_BOX, SecretBox } from '../common/secret-box';
 import { telemetry } from '../observability/telemetry';
 import { PrismaService } from '../prisma.service';
+import { ACCESSYOU_CODE_MINUTES, ACCESSYOU_DEFAULT_TEMPLATE, accessYouPhone, callAccessYou } from './accessyou';
 import { summarizeWaits } from './otp-wait';
 import { call253, destinationFor, routeFor, SMS253_DEFAULT_ENDPOINT, SMS253_DEFAULT_TEMPLATE, type Fetch } from './sms253';
 import { callSpug, isSpugTemplateCode, SPUG_CODE_MINUTES, SPUG_DEFAULT_ENDPOINT, spugTemplateCode } from './spug';
@@ -39,6 +47,28 @@ function spugView(row: SpugSetting) {
     enabled: row.enabled,
     endpoint: row.endpoint,
     templateConfigured: Boolean(row.templateCodeEnc),
+    testPhone: row.testPhone,
+    lastTestedAt: row.lastTestedAt?.toISOString() ?? null,
+    lastTestStatus: row.lastTestStatus,
+    lastTestMessage: row.lastTestMessage,
+    updatedAt: row.updatedAt.toISOString(),
+    updatedBy: row.updatedBy,
+  };
+}
+
+function accessYouView(row: AccessYouSetting) {
+  return {
+    enabled: row.enabled,
+    mode: row.mode,
+    endpoint: row.endpoint,
+    accountNo: row.accountNo,
+    apiUser: row.apiUser,
+    apiPwdConfigured: Boolean(row.apiPwdEnc),
+    senderId: row.senderId,
+    template: row.template,
+    templateId: row.templateId,
+    codeVar: row.codeVar,
+    minutesVar: row.minutesVar,
     testPhone: row.testPhone,
     lastTestedAt: row.lastTestedAt?.toISOString() ?? null,
     lastTestStatus: row.lastTestStatus,
@@ -172,6 +202,101 @@ export class SmsChannelsService implements SmsProvider {
     return { ...result, spug: await this.spug() };
   }
 
+  // ------------------------------------------------------------- AccessYou 易通訊
+
+  private async accessYouRow(): Promise<AccessYouSetting> {
+    try {
+      return await this.prisma.accessYouSetting.upsert({
+        where: { id: 'default' },
+        update: {},
+        create: { id: 'default', template: ACCESSYOU_DEFAULT_TEMPLATE },
+      });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        return this.prisma.accessYouSetting.findUniqueOrThrow({ where: { id: 'default' } });
+      }
+      throw error;
+    }
+  }
+
+  async accessYou() {
+    return accessYouView(await this.accessYouRow());
+  }
+
+  async saveAccessYou(input: AccessYouSettingUpdate, actor: string) {
+    const current = await this.accessYouRow();
+    const { apiPwd, ...rest } = input;
+    const endpoint = input.endpoint ?? current.endpoint;
+    if (endpoint.includes('*')) {
+      throw apiError(HttpStatus.BAD_REQUEST, 'ACCESSYOU_ENDPOINT_MASKED', 'Enter the full AccessYou endpoint URL without ****');
+    }
+    if (/\?.+/.test(endpoint)) {
+      throw apiError(HttpStatus.BAD_REQUEST, 'ACCESSYOU_ENDPOINT_QUERY_NOT_ALLOWED', 'Do not include query parameters in the AccessYou endpoint URL');
+    }
+    const mode = input.mode ?? current.mode;
+    if (
+      (mode === 'OTP_TEMPLATE' && /\/sendsms-vercode\.php(?:[/?]|$)/i.test(endpoint)) ||
+      (mode === 'VERCODE' && /\/sendsms-otp\.php(?:[/?]|$)/i.test(endpoint))
+    ) {
+      throw apiError(HttpStatus.BAD_REQUEST, 'ACCESSYOU_ENDPOINT_MODE_MISMATCH', 'AccessYou endpoint script path does not match the selected mode');
+    }
+    const accountNo = input.accountNo ?? current.accountNo;
+    const apiUser = input.apiUser ?? current.apiUser;
+    const senderId = input.senderId ?? current.senderId;
+    const template = input.template ?? current.template;
+    const templateId = input.templateId ?? current.templateId;
+    const codeVar = input.codeVar ?? current.codeVar;
+    const minutesVar = input.minutesVar ?? current.minutesVar;
+    const enabled = input.enabled ?? current.enabled;
+    if (minutesVar && minutesVar === codeVar) {
+      throw apiError(HttpStatus.BAD_REQUEST, 'ACCESSYOU_VARS_DUPLICATE', 'codeVar and minutesVar must be different variables');
+    }
+    if (enabled) {
+      if (!(endpoint !== '' && accountNo !== '' && apiUser !== '' && Boolean(apiPwd || current.apiPwdEnc))) {
+        throw apiError(HttpStatus.CONFLICT, 'ACCESSYOU_CREDENTIALS_REQUIRED', 'Enter endpoint, accountNo, apiUser and apiPwd before enabling');
+      }
+      if (mode === 'OTP_TEMPLATE' && templateId === '') {
+        throw apiError(HttpStatus.CONFLICT, 'ACCESSYOU_TEMPLATE_ID_REQUIRED', 'Enter templateId (tid) before enabling OTP_TEMPLATE mode');
+      }
+    }
+    await this.prisma.accessYouSetting.update({
+      where: { id: 'default' },
+      data: {
+        ...rest,
+        enabled,
+        mode,
+        endpoint,
+        accountNo,
+        apiUser,
+        senderId,
+        template,
+        templateId,
+        codeVar,
+        minutesVar,
+        updatedBy: actor,
+        ...(apiPwd
+          ? { apiPwdEnc: this.box.seal(apiPwd), lastTestedAt: null, lastTestStatus: null, lastTestMessage: null }
+          : {}),
+      },
+    });
+    return this.accessYou();
+  }
+
+  /** Sends one real SMS through AccessYou (it costs money). */
+  async testAccessYou(phone?: string) {
+    const row = await this.accessYouRow();
+    const target = (phone ?? row.testPhone).replace(/\D/g, '');
+    if (!target) throw apiError(HttpStatus.BAD_REQUEST, 'SMS_TEST_PHONE_REQUIRED', 'Enter a test phone number');
+    const { route, countryCode, local } = splitTestNumber(target);
+    const result = await this.sendAccessYou(row, route, countryCode, local, randomSixDigits(), 'TEST');
+    const message = result.status === 'sent' ? '測試簡訊已送出' : `發送失敗：${result.providerError ?? result.providerCode ?? result.status}`;
+    await this.prisma.accessYouSetting.update({
+      where: { id: 'default' },
+      data: { lastTestedAt: new Date(), lastTestStatus: result.status === 'sent' ? 'success' : 'error', lastTestMessage: message },
+    });
+    return { ...result, accessYou: await this.accessYou() };
+  }
+
   private credentials(row: SmsChannel) {
     if (!row.endpoint || !row.account || !row.passwordEnc) return null;
     return { account: row.account, password: this.box.open(row.passwordEnc) };
@@ -226,30 +351,65 @@ export class SmsChannelsService implements SmsProvider {
     return { days: WAIT_DAYS, routes: summarizeWaits(rows, routeFor, ROUTES) };
   }
 
+  private accessYouReady(row: AccessYouSetting) {
+    if (!row.enabled || !row.endpoint || !row.accountNo || !row.apiUser || !row.apiPwdEnc) return false;
+    return row.mode !== 'OTP_TEMPLATE' || Boolean(row.templateId);
+  }
+
   /** Whether the provider the route chose is switched on and filled in. */
-  private ready(row: SmsChannel, spug: SpugSetting | null) {
-    return spug ? spug.enabled && Boolean(spug.endpoint && spug.templateCodeEnc) : row.enabled && Boolean(this.credentials(row));
+  private async loadRouteProvider(countryCode: string) {
+    const row = await this.channel(routeFor(countryCode));
+    if (row.provider === 'SPUG') {
+      const spug = await this.spugRow();
+      return {
+        row,
+        provider: 'SPUG' as const,
+        spug,
+        accessYou: null,
+        ready: spug.enabled && Boolean(spug.endpoint && spug.templateCodeEnc),
+      };
+    }
+    if (row.provider === 'ACCESSYOU') {
+      const accessYou = await this.accessYouRow();
+      return {
+        row,
+        provider: 'ACCESSYOU' as const,
+        spug: null,
+        accessYou,
+        ready: this.accessYouReady(accessYou),
+      };
+    }
+    return {
+      row,
+      provider: 'SMS253' as const,
+      spug: null,
+      accessYou: null,
+      ready: row.enabled && Boolean(this.credentials(row)),
+    };
   }
 
   /** SmsProvider: a code for this number would go out now (or be logged, in local development). */
   async canSend(countryCode: string) {
-    const row = await this.channel(routeFor(countryCode));
-    const spug = row.provider === 'SPUG' ? await this.spugRow() : null;
-    return this.ready(row, spug) || this.config.devLogOtp;
+    const target = await this.loadRouteProvider(countryCode);
+    return target.ready || this.config.devLogOtp;
   }
 
   /** SmsProvider: sign-in codes, through the provider the number's route chose. */
   async sendVerificationCode(countryCode: string, phone: string, code: string) {
-    const row = await this.channel(routeFor(countryCode));
-    const spug = row.provider === 'SPUG' ? await this.spugRow() : null;
-    if (!this.ready(row, spug)) {
+    const target = await this.loadRouteProvider(countryCode);
+    if (!target.ready) {
       if (this.config.devLogOtp) {
         this.logger.warn(`[development] verification code for ${countryCode} ${phone}: ${code}`);
         return;
       }
       throw apiError(HttpStatus.SERVICE_UNAVAILABLE, 'SMS_NOT_CONFIGURED', 'SMS is not configured for this number');
     }
-    const result = spug ? await this.sendSpug(spug, row.route, countryCode, phone, code, 'OTP') : await this.send253(row, countryCode, phone, code, 'OTP');
+    const result =
+      target.provider === 'SPUG' && target.spug
+        ? await this.sendSpug(target.spug, target.row.route, countryCode, phone, code, 'OTP')
+        : target.provider === 'ACCESSYOU' && target.accessYou
+          ? await this.sendAccessYou(target.accessYou, target.row.route, countryCode, phone, code, 'OTP')
+          : await this.send253(target.row, countryCode, phone, code, 'OTP');
     if (result.status !== 'sent') throw apiError(HttpStatus.BAD_GATEWAY, 'SMS_SEND_FAILED', 'The SMS could not be sent; try again');
   }
 
@@ -276,6 +436,43 @@ export class SmsChannelsService implements SmsProvider {
       // Spug's official template carries the text; we give the number, the code and how long it lasts.
       const result = await callSpug(this.fetchImpl, row.endpoint, templateCode, { to: destinationFor(route, countryCode, phone), code, number: SPUG_CODE_MINUTES });
       return { code: result.code, errorMsg: result.errorMsg, sent: result.code === '200' };
+    });
+  }
+
+  private async sendAccessYou(
+    row: AccessYouSetting,
+    route: SmsRoute,
+    countryCode: string,
+    phone: string,
+    code: string,
+    purpose: 'OTP' | 'TEST',
+  ) {
+    if (!row.endpoint || !row.accountNo || !row.apiUser || !row.apiPwdEnc) {
+      throw apiError(HttpStatus.CONFLICT, 'ACCESSYOU_CREDENTIALS_REQUIRED', 'Enter endpoint, accountNo, apiUser and apiPwd first');
+    }
+    if (row.mode === 'OTP_TEMPLATE' && !row.templateId) {
+      throw apiError(HttpStatus.CONFLICT, 'ACCESSYOU_TEMPLATE_ID_REQUIRED', 'Enter templateId (tid) first');
+    }
+    const apiPwd = this.box.open(row.apiPwdEnc);
+    const to = accessYouPhone(countryCode, phone);
+    const message = (row.template || ACCESSYOU_DEFAULT_TEMPLATE).replace('{code}', code);
+    return this.attempt(route, 'ACCESSYOU', countryCode, phone, purpose, async () => {
+      const result = await callAccessYou(this.fetchImpl, {
+        endpoint: row.endpoint,
+        mode: row.mode,
+        accountNo: row.accountNo,
+        apiUser: row.apiUser,
+        apiPwd,
+        phone: to,
+        senderId: row.senderId || undefined,
+        msg: message,
+        templateId: row.templateId,
+        codeVar: row.codeVar || 'a',
+        code,
+        minutesVar: row.minutesVar || undefined,
+        minutes: ACCESSYOU_CODE_MINUTES,
+      });
+      return { code: result.code, errorMsg: result.errorMsg, sent: result.sent };
     });
   }
 

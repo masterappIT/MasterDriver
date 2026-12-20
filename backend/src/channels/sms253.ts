@@ -25,8 +25,8 @@ export function sms253Url(endpoint: string, path: string): string {
 
 export type Fetch = (
   url: string,
-  init: { method: string; headers: Record<string, string>; body: string; signal: AbortSignal },
-) => Promise<{ ok: boolean; status: number; json: () => Promise<unknown> }>;
+  init: { method: string; headers?: Record<string, string>; body?: string; signal: AbortSignal },
+) => Promise<{ ok: boolean; status: number; json: () => Promise<unknown>; text?: () => Promise<string> }>;
 
 /** Posts to a 253 endpoint. The account password is sent only in the request body, never logged. */
 export async function call253(
