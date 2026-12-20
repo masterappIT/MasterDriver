@@ -114,10 +114,6 @@ const PROVIDER_SHORT: Record<Provider, string> = {
   SPUG: 'Spug',
   ACCESSYOU: 'AccessYou',
 };
-const ACCESSYOU_MODE_OPTIONS = [
-  { value: 'VERCODE', label: 'Part E：驗證碼接口（sendsms-vercode.php，直接傳內容）' },
-  { value: 'OTP_TEMPLATE', label: 'Part D：模板驗證碼接口（sendsms-otp.php，傳 tid 模板 ID）' },
-];
 const ACCESSYOU_CODE_VAR_OPTIONS = ['a', 'b', 'c', 'd', 'e', 'f'].map((value) => ({ value, label: `變數 ${value}` }));
 const ACCESSYOU_MINUTES_VAR_OPTIONS = [{ value: '', label: '不使用' }, ...ACCESSYOU_CODE_VAR_OPTIONS];
 const MSG_STATUS_OPTIONS = [
@@ -426,6 +422,26 @@ const accessYouDirty = ref(false);
 const accessYouSaving = ref(false);
 const accessYouTesting = ref(false);
 
+const accessYouTemplateChars = computed(() => accessYouForm.template.trim().replace('{code}', '000000').length);
+const accessYouValidationError = computed(() => {
+  const endpoint = accessYouForm.endpoint.trim();
+  if (endpoint.includes('*')) return '接口網址不能包含星號（****），請填入 AccessYou 開戶後提供的完整網址';
+  if (/\?.+/.test(endpoint)) return '接口網址不要包含 ? 查詢參數，只填到 .php 或網域即可';
+  if (
+    (accessYouForm.mode === 'OTP_TEMPLATE' && /\/sendsms-vercode\.php(?:[/?]|$)/i.test(endpoint)) ||
+    (accessYouForm.mode === 'VERCODE' && /\/sendsms-otp\.php(?:[/?]|$)/i.test(endpoint))
+  ) {
+    return '接口網址路徑與所選模式不符（Part E 為 sendsms-vercode.php，Part D 為 sendsms-otp.php）';
+  }
+  if (accessYouForm.mode === 'OTP_TEMPLATE' && accessYouForm.minutesVar && accessYouForm.minutesVar === accessYouForm.codeVar) {
+    return '驗證碼變數與有效分鐘數變數不能使用同一個欄位';
+  }
+  if (accessYouForm.mode === 'VERCODE' && accessYouForm.template.trim() !== '' && !accessYouForm.template.includes('{code}')) {
+    return '簡訊範本必須包含 {code}';
+  }
+  return '';
+});
+
 function fillAccessYou(value: AccessYou) {
   accessYou.value = value;
   Object.assign(accessYouForm, {
@@ -714,15 +730,15 @@ onMounted(loadAll);
             <strong>{{ ROUTE[key].tab }}（{{ ROUTE[key].numbers }}）</strong>
             <div class="mt-route-options">
               <label class="mt-route-option" :class="{ 'is-active': routeChoice[key] === 'SMS253' }">
-                <input v-model="routeChoice[key]" type="radio" :value="'SMS253'" :disabled="!can.superAdmin()" />
+                <input v-model="routeChoice[key]" type="radio" :name="`sms-route-${key}`" :value="'SMS253'" :disabled="!can.superAdmin()" />
                 <span>253 雲通訊</span>
               </label>
               <label class="mt-route-option" :class="{ 'is-active': routeChoice[key] === 'SPUG' }">
-                <input v-model="routeChoice[key]" type="radio" :value="'SPUG'" :disabled="!can.superAdmin()" />
+                <input v-model="routeChoice[key]" type="radio" :name="`sms-route-${key}`" :value="'SPUG'" :disabled="!can.superAdmin()" />
                 <span>Spug 推送助手</span>
               </label>
               <label class="mt-route-option" :class="{ 'is-active': routeChoice[key] === 'ACCESSYOU' }">
-                <input v-model="routeChoice[key]" type="radio" :value="'ACCESSYOU'" :disabled="!can.superAdmin()" />
+                <input v-model="routeChoice[key]" type="radio" :name="`sms-route-${key}`" :value="'ACCESSYOU'" :disabled="!can.superAdmin()" />
                 <span>AccessYou 易通訊</span>
               </label>
             </div>
@@ -852,16 +868,25 @@ onMounted(loadAll);
               <input v-model="accessYouForm.enabled" type="checkbox" @change="accessYouDirty = true" />
               <span>啟用 AccessYou 易通訊</span>
             </label>
-            <label class="field">
-              接口模式（AccessYou OTP API）
-              <AdminSelect
-                v-model="accessYouForm.mode"
-                :options="ACCESSYOU_MODE_OPTIONS"
-                aria-label="AccessYou 接口模式"
-                :disabled="!can.superAdmin() || accessYouSaving"
-                @change="accessYouDirty = true"
-              />
-            </label>
+            <div class="field">
+              <span>接口模式（AccessYou OTP API）</span>
+              <div class="mt-route-options login-mode-options" role="radiogroup" aria-label="AccessYou 接口模式">
+                <label class="mt-route-option login-mode-option" :class="{ 'is-active': accessYouForm.mode === 'VERCODE' }">
+                  <input v-model="accessYouForm.mode" type="radio" name="accessyou-mode" value="VERCODE" @change="accessYouDirty = true" />
+                  <span class="login-mode-text">
+                    <strong>Part E：驗證碼接口</strong>
+                    <small>sendsms-vercode.php，直接傳內容</small>
+                  </span>
+                </label>
+                <label class="mt-route-option login-mode-option" :class="{ 'is-active': accessYouForm.mode === 'OTP_TEMPLATE' }">
+                  <input v-model="accessYouForm.mode" type="radio" name="accessyou-mode" value="OTP_TEMPLATE" @change="accessYouDirty = true" />
+                  <span class="login-mode-text">
+                    <strong>Part D：模板驗證碼接口</strong>
+                    <small>sendsms-otp.php，傳 tid 模板 ID</small>
+                  </span>
+                </label>
+              </div>
+            </div>
             <label class="field">
               接口網址（請填入 AccessYou 開戶後提供的完整 HTTPS 網址，不可含 ****）
               <input
@@ -906,36 +931,41 @@ onMounted(loadAll);
               <label class="field">
                 簡訊範本（必須包含 {code}；需先經 AccessYou 審核內容）
                 <textarea v-model="accessYouForm.template" class="input" rows="3" maxlength="300" @input="accessYouDirty = true" />
+                <small class="hint" :class="{ 'is-over': accessYouTemplateChars > 70 }">
+                  代入 6 位驗證碼後約 {{ accessYouTemplateChars }} / 70 字{{
+                    accessYouTemplateChars > 70 ? '（超過單條 70 字，AccessYou 預設只限單條，須另向客服開通長短信）' : '（AccessYou 預設限單條 70 字內）'
+                  }}
+                </small>
               </label>
             </template>
             <template v-else>
+              <label class="field">
+                模板 ID（tid）
+                <input v-model="accessYouForm.templateId" class="input" autocomplete="off" placeholder="AccessYou 核發的 tid" @input="accessYouDirty = true" />
+              </label>
               <div class="mt-grid-2">
                 <label class="field">
-                  模板 ID（tid）
-                  <input v-model="accessYouForm.templateId" class="input" autocomplete="off" placeholder="AccessYou 核發的 tid" @input="accessYouDirty = true" />
+                  驗證碼變數（預設 a）
+                  <AdminSelect
+                    v-model="accessYouForm.codeVar"
+                    :options="ACCESSYOU_CODE_VAR_OPTIONS"
+                    aria-label="驗證碼變數"
+                    block
+                    :disabled="!can.superAdmin() || accessYouSaving"
+                    @change="accessYouDirty = true"
+                  />
                 </label>
-                <div class="mt-grid-2">
-                  <label class="field">
-                    驗證碼變數（預設 a）
-                    <AdminSelect
-                      v-model="accessYouForm.codeVar"
-                      :options="ACCESSYOU_CODE_VAR_OPTIONS"
-                      aria-label="驗證碼變數"
-                      :disabled="!can.superAdmin() || accessYouSaving"
-                      @change="accessYouDirty = true"
-                    />
-                  </label>
-                  <label class="field">
-                    有效分鐘數變數（選填，帶入 10）
-                    <AdminSelect
-                      v-model="accessYouForm.minutesVar"
-                      :options="ACCESSYOU_MINUTES_VAR_OPTIONS"
-                      aria-label="有效分鐘數變數"
-                      :disabled="!can.superAdmin() || accessYouSaving"
-                      @change="accessYouDirty = true"
-                    />
-                  </label>
-                </div>
+                <label class="field">
+                  有效分鐘數變數（選填，帶入 10）
+                  <AdminSelect
+                    v-model="accessYouForm.minutesVar"
+                    :options="ACCESSYOU_MINUTES_VAR_OPTIONS"
+                    aria-label="有效分鐘數變數"
+                    block
+                    :disabled="!can.superAdmin() || accessYouSaving"
+                    @change="accessYouDirty = true"
+                  />
+                </label>
               </div>
             </template>
             <label class="field">
@@ -944,14 +974,20 @@ onMounted(loadAll);
             </label>
           </fieldset>
           <div class="mt-save-bar">
-            <span v-if="accessYouDirty" class="mt-save-bar__dirty">有未儲存的修改</span>
+            <span v-if="accessYouValidationError" class="mt-save-bar__dirty">{{ accessYouValidationError }}</span>
+            <span v-else-if="accessYouDirty" class="mt-save-bar__dirty">有未儲存的修改</span>
             <span v-else class="mt-save-bar__meta">
               最後修改：{{ dateTime(accessYou.updatedAt) }} {{ accessYou.updatedBy ?? '' }}
               · 最後測試：{{ accessYou.lastTestMessage ?? '尚未測試' }}
             </span>
             <div v-if="can.superAdmin()" class="mt-save-bar__actions">
               <button type="button" class="button secondary" :disabled="accessYouTesting" @click="sendTestAccessYou">發送測試簡訊</button>
-              <button type="button" class="button" :disabled="accessYouSaving || !accessYouDirty" @click="saveAccessYou">
+              <button
+                type="button"
+                class="button"
+                :disabled="accessYouSaving || !accessYouDirty || Boolean(accessYouValidationError)"
+                @click="saveAccessYou"
+              >
                 {{ accessYouSaving ? '儲存中…' : '儲存 AccessYou 設定' }}
               </button>
             </div>
@@ -1079,5 +1115,36 @@ onMounted(loadAll);
   margin: 0;
   display: grid;
   gap: 14px;
+}
+
+.login-mode-options {
+  margin-top: 0;
+}
+
+.login-mode-option {
+  align-items: flex-start;
+  padding: 12px 14px;
+}
+
+.login-mode-text {
+  display: grid;
+  gap: 2px;
+  font-weight: 400;
+}
+
+.login-mode-text strong {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.login-mode-text small {
+  color: #647892;
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.hint.is-over {
+  color: #c62828;
+  font-weight: 600;
 }
 </style>
