@@ -111,11 +111,15 @@ async function openBanner() {
 
 <template>
   <AppLaunchSplash v-if="launchSplash.active" />
-  <button v-if="announcement && route.meta.app && announcementTarget" type="button" class="announcement announcement--clickable" @click="openAnnouncement">
-    <span class="announcement__text">{{ t(announcement) }}</span>
-    <AppIcon name="chevron" :size="16" class="announcement__arrow" />
-  </button>
-  <div v-else-if="announcement && route.meta.app" class="announcement">{{ t(announcement) }}</div>
+  <div v-if="announcement && route.meta.app" class="announcement-wrap">
+    <button v-if="announcementTarget" type="button" class="announcement announcement--clickable" @click="openAnnouncement">
+      <span class="announcement__text">{{ t(announcement) }}</span>
+      <AppIcon name="chevron" :size="16" class="announcement__arrow" />
+    </button>
+    <div v-else class="announcement">
+      <span class="announcement__text">{{ t(announcement) }}</span>
+    </div>
+  </div>
   <RouterView v-slot="{ Component, route: viewRoute }">
     <KeepAlive :include="keepAliveInclude" :max="4">
       <component
@@ -193,23 +197,35 @@ async function openBanner() {
   font: inherit;
   cursor: pointer;
 }
-.announcement {
-  background: var(--color-gold-tint);
-  color: var(--color-gold-ink);
-  padding: calc(var(--space-sm) + env(safe-area-inset-top, 0px)) var(--space-lg) var(--space-sm);
-  font-size: var(--font-label);
-  text-align: center;
+.announcement-wrap {
+  padding: calc(var(--space-sm) + env(safe-area-inset-top, 0px)) var(--space-lg) 0;
 }
-.announcement--clickable {
+.announcement {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 4px;
+  gap: var(--space-xs);
   width: 100%;
-  border: none;
+  min-height: 40px;
+  padding: var(--space-sm) var(--space-md);
+  border: 1px solid rgba(230, 162, 6, 0.28);
+  border-radius: var(--radius-input);
+  background: var(--color-gold-tint);
+  color: var(--color-gold-ink);
+  font-size: var(--font-label);
+  line-height: 1.4;
+  text-align: center;
+}
+.announcement--clickable {
   font: inherit;
   font-size: var(--font-label);
+  line-height: 1.4;
   cursor: pointer;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.14s ease;
+}
+.announcement--clickable:active {
+  transform: scale(0.99);
+  opacity: 0.88;
 }
 .announcement__text {
   min-width: 0;
@@ -217,8 +233,8 @@ async function openBanner() {
 .announcement__arrow {
   opacity: 0.72;
 }
-.announcement + :deep(.page) {
-  padding-top: var(--space-lg);
+.announcement-wrap + :deep(.page) {
+  padding-top: var(--space-md);
 }
 .toast {
   position: fixed;
