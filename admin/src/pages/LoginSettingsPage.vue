@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router';
 import { api, can } from '../api';
 import AdminSelect from '../components/AdminSelect.vue';
 import OtpWaitTable, { type RouteWait } from '../components/OtpWaitTable.vue';
+import SmsCostCard, { type SmsCostRange, type SmsCostResponse } from '../components/SmsCostCard.vue';
 import { ask, notify } from '../feedback';
 import { dateTime } from '../format';
 
@@ -19,6 +20,7 @@ type Provider = 'SMS253' | 'SPUG' | 'ACCESSYOU';
 type AccessYouMode = 'VERCODE' | 'OTP_TEMPLATE';
 type AccessYouVar = 'a' | 'b' | 'c' | 'd' | 'e' | 'f';
 type AccessYouOptionalVar = '' | AccessYouVar;
+type SmsPriceCurrency = 'HKD' | 'CNY' | 'USD';
 
 interface DevelopmentStatus {
   enabled: boolean;
@@ -42,6 +44,8 @@ interface Channel {
   passwordConfigured: boolean;
   template: string;
   testPhone: string;
+  unitPrice: number;
+  priceCurrency: SmsPriceCurrency;
   lastTestedAt: string | null;
   lastTestStatus: string | null;
   lastTestMessage: string | null;
@@ -53,6 +57,8 @@ interface Spug {
   endpoint: string;
   templateConfigured: boolean;
   testPhone: string;
+  unitPrice: number;
+  priceCurrency: SmsPriceCurrency;
   lastTestedAt: string | null;
   lastTestStatus: string | null;
   lastTestMessage: string | null;
@@ -72,6 +78,8 @@ interface AccessYou {
   codeVar: AccessYouVar;
   minutesVar: AccessYouOptionalVar;
   testPhone: string;
+  unitPrice: number;
+  priceCurrency: SmsPriceCurrency;
   lastTestedAt: string | null;
   lastTestStatus: string | null;
   lastTestMessage: string | null;
@@ -116,6 +124,11 @@ const PROVIDER_SHORT: Record<Provider, string> = {
 };
 const ACCESSYOU_CODE_VAR_OPTIONS = ['a', 'b', 'c', 'd', 'e', 'f'].map((value) => ({ value, label: `變數 ${value}` }));
 const ACCESSYOU_MINUTES_VAR_OPTIONS = [{ value: '', label: '不使用' }, ...ACCESSYOU_CODE_VAR_OPTIONS];
+const SMS_CURRENCY_OPTIONS: { value: SmsPriceCurrency; label: string }[] = [
+  { value: 'HKD', label: 'HKD 港幣' },
+  { value: 'CNY', label: 'CNY 人民幣' },
+  { value: 'USD', label: 'USD 美元' },
+];
 const MSG_STATUS_OPTIONS = [
   { value: '', label: '全部狀態' },
   { value: 'sent', label: '已送出' },
@@ -153,7 +166,19 @@ const spug = ref<Spug | null>(null);
 const accessYou = ref<AccessYou | null>(null);
 const messages = ref<Message[]>([]);
 const waits = ref<{ days: number; routes: RouteWait[] } | null>(null);
+const smsCosts = ref<SmsCostResponse | null>(null);
+const smsCostRange = ref<SmsCostRange>('month');
+const smsCostLoading = ref(false);
 const historyLoading = ref(false);
+
+function normalizeUnitPrice(raw: number | string): { ok: true; value: number } | { ok: false; message: string } {
+  if (raw === '' || raw === null || raw === undefined) return { ok: true, value: 0 };
+  const value = Number(raw);
+  if (!Number.isFinite(value) || value < 0 || value > 100) {
+    return { ok: false, message: '每條單價須為 0 至 100 之間的數字' };
+  }
+  return { ok: true, value };
+}
 
 // ------------------------------------------------------------ Tab 1: 狀態與合併紀錄
 const msgFilter = reactive({ q: '', provider: '', route: '', status: '' });
@@ -214,12 +239,25 @@ function routeHealth(key: SmsRoute) {
   };
 }
 
+async function loadCosts(range = smsCostRange.value) {
+  smsCostLoading.value = true;
+  try {
+    smsCosts.value = await api<SmsCostResponse>('GET', `/sms-costs?range=${range}`);
+    smsCostRange.value = range;
+  } catch (e) {
+    notify((e as Error).message, true);
+  } finally {
+    smsCostLoading.value = false;
+  }
+}
+
 async function loadHistory() {
   historyLoading.value = true;
   try {
-    [messages.value, waits.value] = await Promise.all([
+    [messages.value, waits.value, smsCosts.value] = await Promise.all([
       api<Message[]>('GET', '/sms-messages'),
       api<{ days: number; routes: RouteWait[] }>('GET', '/sms-waits').catch(() => waits.value),
+      api<SmsCostResponse>('GET', `/sms-costs?range=${smsCostRange.value}`).catch(() => smsCosts.value),
     ]);
   } catch (e) {
     notify((e as Error).message, true);
@@ -275,10 +313,19 @@ async function saveRouting() {
 }
 
 const configTarget = ref<'DOMESTIC' | 'INTERNATIONAL' | 'SPUG' | 'ACCESSYOU'>('DOMESTIC');
-type ChannelForm = { enabled: boolean; endpoint: string; account: string; password: string; template: string; testPhone: string };
+type ChannelForm = {
+  enabled: boolean;
+  endpoint: string;
+  account: string;
+  password: string;
+  template: string;
+  testPhone: string;
+  unitPrice: number | string;
+  priceCurrency: SmsPriceCurrency;
+};
 const smsForms = reactive<Record<SmsRoute, ChannelForm>>({
-  DOMESTIC: { enabled: false, endpoint: '', account: '', password: '', template: '', testPhone: '' },
-  INTERNATIONAL: { enabled: false, endpoint: '', account: '', password: '', template: '', testPhone: '' },
+  DOMESTIC: { enabled: false, endpoint: '', account: '', password: '', template: '', testPhone: '', unitPrice: 0, priceCurrency: 'CNY' },
+  INTERNATIONAL: { enabled: false, endpoint: '', account: '', password: '', template: '', testPhone: '', unitPrice: 0, priceCurrency: 'CNY' },
 });
 const smsDirty = reactive<Record<SmsRoute, boolean>>({ DOMESTIC: false, INTERNATIONAL: false });
 const smsSaving = ref(false);
@@ -295,6 +342,8 @@ function fillChannels(list: Channel[], only?: SmsRoute) {
       password: '',
       template: item.template,
       testPhone: item.testPhone,
+      unitPrice: item.unitPrice,
+      priceCurrency: item.priceCurrency,
     });
     smsDirty[item.route] = false;
   }
@@ -308,9 +357,15 @@ const currentSmsChannel = computed(() =>
 );
 
 async function saveSmsRoute(key: SmsRoute) {
+  const price = normalizeUnitPrice(smsForms[key].unitPrice);
+  if (!price.ok) {
+    notify(price.message, true);
+    return;
+  }
   smsSaving.value = true;
   try {
-    fillChannels(await api<Channel[]>('PUT', `/sms-channels/${key}`, { ...smsForms[key] }), key);
+    fillChannels(await api<Channel[]>('PUT', `/sms-channels/${key}`, { ...smsForms[key], unitPrice: price.value }), key);
+    await loadCosts();
     notify(`${ROUTE[key].tab}（253）設定已儲存`);
   } catch (e) {
     notify((e as Error).message, true);
@@ -356,21 +411,41 @@ async function sendTest253(key: SmsRoute) {
   }
 }
 
-const spugForm = reactive({ enabled: false, endpoint: '', templateCode: '', testPhone: '' });
+const spugForm = reactive({
+  enabled: false,
+  endpoint: '',
+  templateCode: '',
+  testPhone: '',
+  unitPrice: 0 as number | string,
+  priceCurrency: 'CNY' as SmsPriceCurrency,
+});
 const spugDirty = ref(false);
 const spugSaving = ref(false);
 const spugTesting = ref(false);
 
 function fillSpug(value: Spug) {
   spug.value = value;
-  Object.assign(spugForm, { enabled: value.enabled, endpoint: value.endpoint, templateCode: '', testPhone: value.testPhone });
+  Object.assign(spugForm, {
+    enabled: value.enabled,
+    endpoint: value.endpoint,
+    templateCode: '',
+    testPhone: value.testPhone,
+    unitPrice: value.unitPrice,
+    priceCurrency: value.priceCurrency,
+  });
   spugDirty.value = false;
 }
 
 async function saveSpug() {
+  const price = normalizeUnitPrice(spugForm.unitPrice);
+  if (!price.ok) {
+    notify(price.message, true);
+    return;
+  }
   spugSaving.value = true;
   try {
-    fillSpug(await api<Spug>('PUT', '/sms-spug', { ...spugForm }));
+    fillSpug(await api<Spug>('PUT', '/sms-spug', { ...spugForm, unitPrice: price.value }));
+    await loadCosts();
     notify('Spug 推送助手設定已儲存');
   } catch (e) {
     notify((e as Error).message, true);
@@ -417,6 +492,8 @@ const accessYouForm = reactive({
   codeVar: 'a' as AccessYouVar,
   minutesVar: '' as AccessYouOptionalVar,
   testPhone: '',
+  unitPrice: 0.3 as number | string,
+  priceCurrency: 'HKD' as SmsPriceCurrency,
 });
 const accessYouDirty = ref(false);
 const accessYouSaving = ref(false);
@@ -439,6 +516,8 @@ const accessYouValidationError = computed(() => {
   if (accessYouForm.mode === 'VERCODE' && accessYouForm.template.trim() !== '' && !accessYouForm.template.includes('{code}')) {
     return '簡訊範本必須包含 {code}';
   }
+  const price = normalizeUnitPrice(accessYouForm.unitPrice);
+  if (!price.ok) return price.message;
   return '';
 });
 
@@ -457,14 +536,22 @@ function fillAccessYou(value: AccessYou) {
     codeVar: value.codeVar,
     minutesVar: value.minutesVar,
     testPhone: value.testPhone,
+    unitPrice: value.unitPrice,
+    priceCurrency: value.priceCurrency,
   });
   accessYouDirty.value = false;
 }
 
 async function saveAccessYou() {
+  const price = normalizeUnitPrice(accessYouForm.unitPrice);
+  if (!price.ok) {
+    notify(price.message, true);
+    return;
+  }
   accessYouSaving.value = true;
   try {
-    fillAccessYou(await api<AccessYou>('PUT', '/sms-accessyou', { ...accessYouForm }));
+    fillAccessYou(await api<AccessYou>('PUT', '/sms-accessyou', { ...accessYouForm, unitPrice: price.value }));
+    await loadCosts();
     notify('AccessYou 易通訊設定已儲存');
   } catch (e) {
     notify((e as Error).message, true);
@@ -657,6 +744,15 @@ onMounted(loadAll);
         </article>
       </div>
 
+      <div v-if="smsCosts" class="mt-card">
+        <SmsCostCard
+          :data="smsCosts"
+          :loading="smsCostLoading"
+          @change-range="loadCosts"
+          @configure-pricing="tab = 'channels'"
+        />
+      </div>
+
       <div v-if="waits" class="mt-card">
         <OtpWaitTable :days="waits.days" :routes="waits.routes" />
       </div>
@@ -802,6 +898,32 @@ onMounted(loadAll);
               測試手機號碼（含國碼，純數字）
               <input v-model="smsForms[configTarget].testPhone" class="input" inputmode="numeric" placeholder="例如 8613800138000" @input="smsDirty[configTarget] = true" />
             </label>
+            <div class="mt-grid-2">
+              <label class="field">
+                每條單價（用於費用統計，0 表示未設定）
+                <input
+                  v-model="smsForms[configTarget].unitPrice"
+                  class="input"
+                  type="number"
+                  min="0"
+                  max="100"
+                  step="0.0001"
+                  inputmode="decimal"
+                  @input="smsDirty[configTarget] = true"
+                />
+              </label>
+              <label class="field">
+                計費幣別
+                <AdminSelect
+                  v-model="smsForms[configTarget].priceCurrency"
+                  :options="SMS_CURRENCY_OPTIONS"
+                  aria-label="253 計費幣別"
+                  block
+                  :disabled="!can.superAdmin() || smsSaving"
+                  @change="smsDirty[configTarget] = true"
+                />
+              </label>
+            </div>
           </fieldset>
           <div class="mt-save-bar">
             <span v-if="smsDirty[configTarget]" class="mt-save-bar__dirty">有未儲存的修改</span>
@@ -844,6 +966,32 @@ onMounted(loadAll);
               <label class="field">
                 測試手機號碼（含國碼，純數字）
                 <input v-model="spugForm.testPhone" class="input" inputmode="numeric" placeholder="例如 8613800138000" @input="spugDirty = true" />
+              </label>
+            </div>
+            <div class="mt-grid-2">
+              <label class="field">
+                每條單價（用於費用統計，0 表示未設定）
+                <input
+                  v-model="spugForm.unitPrice"
+                  class="input"
+                  type="number"
+                  min="0"
+                  max="100"
+                  step="0.0001"
+                  inputmode="decimal"
+                  @input="spugDirty = true"
+                />
+              </label>
+              <label class="field">
+                計費幣別
+                <AdminSelect
+                  v-model="spugForm.priceCurrency"
+                  :options="SMS_CURRENCY_OPTIONS"
+                  aria-label="Spug 計費幣別"
+                  block
+                  :disabled="!can.superAdmin() || spugSaving"
+                  @change="spugDirty = true"
+                />
               </label>
             </div>
           </fieldset>
@@ -972,6 +1120,32 @@ onMounted(loadAll);
               測試手機號碼（含區碼純數字，例如 85291234567 或 85361234567）
               <input v-model="accessYouForm.testPhone" class="input" inputmode="numeric" placeholder="例如 85291234567" @input="accessYouDirty = true" />
             </label>
+            <div class="mt-grid-2">
+              <label class="field">
+                每條單價（用於費用統計，0 表示未設定）
+                <input
+                  v-model="accessYouForm.unitPrice"
+                  class="input"
+                  type="number"
+                  min="0"
+                  max="100"
+                  step="0.0001"
+                  inputmode="decimal"
+                  @input="accessYouDirty = true"
+                />
+              </label>
+              <label class="field">
+                計費幣別
+                <AdminSelect
+                  v-model="accessYouForm.priceCurrency"
+                  :options="SMS_CURRENCY_OPTIONS"
+                  aria-label="AccessYou 計費幣別"
+                  block
+                  :disabled="!can.superAdmin() || accessYouSaving"
+                  @change="accessYouDirty = true"
+                />
+              </label>
+            </div>
           </fieldset>
           <div class="mt-save-bar">
             <span v-if="accessYouValidationError" class="mt-save-bar__dirty">{{ accessYouValidationError }}</span>

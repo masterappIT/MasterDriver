@@ -277,6 +277,18 @@ test('PAGE_BLOCKED filter, dashboard radar, audit filters, and global deals list
   await ctx.prisma.smsMessage.create({
     data: { route: 'DOMESTIC', provider: 'SMS253', countryCode: '+86', phone: '13800001111', purpose: 'OTP', status: 'failed' },
   });
+  await ctx.prisma.smsMessage.create({
+    data: {
+      route: 'INTERNATIONAL',
+      provider: 'ACCESSYOU',
+      countryCode: '+852',
+      phone: '91234567',
+      purpose: 'OTP',
+      status: 'sent',
+      costMicros: 300_000,
+      costCurrency: 'HKD',
+    },
+  });
   const dash = await ctx.adminData.dashboard();
   assert.equal(dash.radar.announcement.enabled, true);
   assert.equal(dash.radar.announcement.text, '系統維護');
@@ -284,6 +296,10 @@ test('PAGE_BLOCKED filter, dashboard radar, audit filters, and global deals list
   assert.equal(dash.radar.appReviewLogin.phone, '+86 13800009999');
   assert.equal(dash.radar.blockedPages, 1);
   assert.equal(dash.radar.smsFailedToday, 1);
+  assert.equal(dash.smsCost.today.sent, 1);
+  assert.equal(dash.smsCost.today.failed, 1);
+  assert.deepEqual(dash.smsCost.today.totals, [{ currency: 'HKD', amount: 0.3 }]);
+  assert.deepEqual(dash.smsCost.thisMonth.totals, [{ currency: 'HKD', amount: 0.3 }]);
 
   const deal = await ctx.deals.create(driver, {
     pickupAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),

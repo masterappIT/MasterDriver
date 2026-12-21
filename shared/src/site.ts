@@ -237,6 +237,17 @@ export type AccessYouCodeVar = (typeof ACCESSYOU_CODE_VARS)[number];
 export const ACCESSYOU_OPTIONAL_VARS = ['', 'a', 'b', 'c', 'd', 'e', 'f'] as const;
 export type AccessYouOptionalVar = (typeof ACCESSYOU_OPTIONAL_VARS)[number];
 
+export const SMS_PRICE_CURRENCIES = ['HKD', 'CNY', 'USD'] as const;
+export type SmsPriceCurrency = (typeof SMS_PRICE_CURRENCIES)[number];
+
+export const SMS_COST_RANGES = ['today', 'month', '30d', 'all'] as const;
+export type SmsCostRange = (typeof SMS_COST_RANGES)[number];
+
+const smsUnitPrice = z.number().finite().min(0).max(100);
+
+export const smsCostQuerySchema = z.object({ range: z.enum(SMS_COST_RANGES).default('month') });
+export type SmsCostQuery = z.infer<typeof smsCostQuerySchema>;
+
 const testPhone = z
   .string()
   .trim()
@@ -260,6 +271,8 @@ export const smsChannelUpdateSchema = z
       .max(300)
       .refine((value) => value === '' || value.includes('{code}'), { message: 'TEMPLATE_NEEDS_CODE' }),
     testPhone,
+    unitPrice: smsUnitPrice,
+    priceCurrency: z.enum(SMS_PRICE_CURRENCIES),
   })
   .partial();
 export type SmsChannelUpdate = z.infer<typeof smsChannelUpdateSchema>;
@@ -274,6 +287,8 @@ export const spugSettingUpdateSchema = z
     endpoint: httpsUrl,
     templateCode: z.string().trim().max(200),
     testPhone,
+    unitPrice: smsUnitPrice,
+    priceCurrency: z.enum(SMS_PRICE_CURRENCIES),
   })
   .partial();
 export type SpugSettingUpdate = z.infer<typeof spugSettingUpdateSchema>;
@@ -304,6 +319,8 @@ export const accessYouSettingUpdateSchema = z
     codeVar: z.enum(ACCESSYOU_CODE_VARS),
     minutesVar: z.enum(ACCESSYOU_OPTIONAL_VARS),
     testPhone,
+    unitPrice: smsUnitPrice,
+    priceCurrency: z.enum(SMS_PRICE_CURRENCIES),
   })
   .partial();
 export type AccessYouSettingUpdate = z.infer<typeof accessYouSettingUpdateSchema>;

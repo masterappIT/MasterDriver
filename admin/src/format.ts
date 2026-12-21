@@ -1,8 +1,20 @@
-const CURRENCY_PREFIX: Record<string, string> = { HKD: 'HK$', CNY: 'RMB¥', MOP: 'MOP$' };
+const CURRENCY_PREFIX: Record<string, string> = { HKD: 'HK$', CNY: 'RMB¥', MOP: 'MOP$', USD: 'US$' };
 
 export function money(value: { amount: number; currency: string } | null | undefined): string {
   if (!value) return '—';
   return `${CURRENCY_PREFIX[value.currency] ?? value.currency}${value.amount.toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
+}
+
+export function smsMoney(amount: number, currency: string): string {
+  return `${CURRENCY_PREFIX[currency] ?? currency}${amount.toLocaleString('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 4,
+  })}`;
+}
+
+export function formatCostTotals(totals: { currency: string; amount: number }[], emptyLabel = '—'): string {
+  if (!totals.length) return emptyLabel;
+  return totals.map((item) => smsMoney(item.amount, item.currency)).join(' + ');
 }
 
 export function hkd(amount: number | null | undefined): string {

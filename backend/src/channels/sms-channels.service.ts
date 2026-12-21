@@ -1,5 +1,5 @@
 import { HttpStatus, Inject, Injectable, Logger } from '@nestjs/common';
-import type { AccessYouSettingUpdate, SmsChannelUpdate, SpugSettingUpdate } from '@masterdriver/shared';
+import type { AccessYouSettingUpdate, SmsChannelUpdate, SmsCostRange, SpugSettingUpdate } from '@masterdriver/shared';
 import {
   Prisma,
   type AccessYouSetting,
@@ -17,6 +17,13 @@ import { telemetry } from '../observability/telemetry';
 import { PrismaService } from '../prisma.service';
 import { ACCESSYOU_CODE_MINUTES, ACCESSYOU_DEFAULT_TEMPLATE, accessYouPhone, callAccessYou } from './accessyou';
 import { summarizeWaits } from './otp-wait';
+import {
+  fromPriceMicros,
+  smsCostQuerySince,
+  summarizeSmsCosts,
+  toPriceMicros,
+  type SmsCostRate,
+} from './sms-cost';
 import { call253, destinationFor, routeFor, SMS253_DEFAULT_ENDPOINT, SMS253_DEFAULT_TEMPLATE, type Fetch } from './sms253';
 import { callSpug, isSpugTemplateCode, SPUG_CODE_MINUTES, SPUG_DEFAULT_ENDPOINT, spugTemplateCode } from './spug';
 
@@ -34,6 +41,8 @@ function view(row: SmsChannel) {
     passwordConfigured: Boolean(row.passwordEnc),
     template: row.template,
     testPhone: row.testPhone,
+    unitPrice: fromPriceMicros(row.unitPriceMicros),
+    priceCurrency: row.priceCurrency,
     lastTestedAt: row.lastTestedAt?.toISOString() ?? null,
     lastTestStatus: row.lastTestStatus,
     lastTestMessage: row.lastTestMessage,
@@ -48,6 +57,8 @@ function spugView(row: SpugSetting) {
     endpoint: row.endpoint,
     templateConfigured: Boolean(row.templateCodeEnc),
     testPhone: row.testPhone,
+    unitPrice: fromPriceMicros(row.unitPriceMicros),
+    priceCurrency: row.priceCurrency,
     lastTestedAt: row.lastTestedAt?.toISOString() ?? null,
     lastTestStatus: row.lastTestStatus,
     lastTestMessage: row.lastTestMessage,
@@ -70,6 +81,8 @@ function accessYouView(row: AccessYouSetting) {
     codeVar: row.codeVar,
     minutesVar: row.minutesVar,
     testPhone: row.testPhone,
+    unitPrice: fromPriceMicros(row.unitPriceMicros),
+    priceCurrency: row.priceCurrency,
     lastTestedAt: row.lastTestedAt?.toISOString() ?? null,
     lastTestStatus: row.lastTestStatus,
     lastTestMessage: row.lastTestMessage,
@@ -125,7 +138,7 @@ export class SmsChannelsService implements SmsProvider {
   /** The route's provider choice and its 253 account. Choosing a provider changes no settings. */
   async save(route: SmsRoute, input: SmsChannelUpdate, actor: string) {
     const current = await this.channel(route);
-    const { password, ...rest } = input;
+    const { password, unitPrice, ...rest } = input;
     const endpoint = input.endpoint ?? current.endpoint;
     const account = input.account ?? current.account;
     const enabled = input.enabled ?? current.enabled;
@@ -140,6 +153,7 @@ export class SmsChannelsService implements SmsProvider {
         account,
         enabled,
         updatedBy: actor,
+        ...(unitPrice !== undefined ? { unitPriceMicros: toPriceMicros(unitPrice) } : {}),
         ...(password ? { passwordEnc: this.box.seal(password), lastTestedAt: null, lastTestStatus: null, lastTestMessage: null } : {}),
       },
     });
@@ -158,7 +172,7 @@ export class SmsChannelsService implements SmsProvider {
 
   async saveSpug(input: SpugSettingUpdate, actor: string) {
     const current = await this.spugRow();
-    const { templateCode: typed, ...rest } = input;
+    const { templateCode: typed, unitPrice, ...rest } = input;
     // The console shows the URL with the middle of the code starred out; only its 复制 button gives the whole one.
     if (typed?.includes('*')) {
       throw apiError(HttpStatus.BAD_REQUEST, 'SPUG_TEMPLATE_CODE_MASKED', 'Use the copy button in the Spug console; the URL shown there is masked');
@@ -179,6 +193,7 @@ export class SmsChannelsService implements SmsProvider {
         endpoint,
         enabled,
         updatedBy: actor,
+        ...(unitPrice !== undefined ? { unitPriceMicros: toPriceMicros(unitPrice) } : {}),
         ...(templateCode
           ? { templateCodeEnc: this.box.seal(templateCode), lastTestedAt: null, lastTestStatus: null, lastTestMessage: null }
           : {}),
@@ -225,7 +240,7 @@ export class SmsChannelsService implements SmsProvider {
 
   async saveAccessYou(input: AccessYouSettingUpdate, actor: string) {
     const current = await this.accessYouRow();
-    const { apiPwd, ...rest } = input;
+    const { apiPwd, unitPrice, ...rest } = input;
     const endpoint = input.endpoint ?? current.endpoint;
     if (endpoint.includes('*')) {
       throw apiError(HttpStatus.BAD_REQUEST, 'ACCESSYOU_ENDPOINT_MASKED', 'Enter the full AccessYou endpoint URL without ****');
@@ -274,6 +289,7 @@ export class SmsChannelsService implements SmsProvider {
         codeVar,
         minutesVar,
         updatedBy: actor,
+        ...(unitPrice !== undefined ? { unitPriceMicros: toPriceMicros(unitPrice) } : {}),
         ...(apiPwd
           ? { apiPwdEnc: this.box.seal(apiPwd), lastTestedAt: null, lastTestStatus: null, lastTestMessage: null }
           : {}),
@@ -351,6 +367,41 @@ export class SmsChannelsService implements SmsProvider {
     return { days: WAIT_DAYS, routes: summarizeWaits(rows, routeFor, ROUTES) };
   }
 
+  /** Estimated SMS costs across all providers, grouped by period, provider, and country code. */
+  async costs(range: SmsCostRange = 'month', now = new Date()) {
+    const since = smsCostQuerySince(range, now);
+    const [domestic, international, spug, accessYou, rows] = await Promise.all([
+      this.channel('DOMESTIC'),
+      this.channel('INTERNATIONAL'),
+      this.spugRow(),
+      this.accessYouRow(),
+      this.prisma.smsMessage.findMany({
+        where: since ? { createdAt: { gte: since } } : undefined,
+        select: {
+          route: true,
+          provider: true,
+          countryCode: true,
+          purpose: true,
+          status: true,
+          costMicros: true,
+          costCurrency: true,
+          createdAt: true,
+        },
+      }),
+    ]);
+    return summarizeSmsCosts(
+      rows,
+      {
+        ACCESSYOU: { unitPriceMicros: accessYou.unitPriceMicros, priceCurrency: accessYou.priceCurrency },
+        SPUG: { unitPriceMicros: spug.unitPriceMicros, priceCurrency: spug.priceCurrency },
+        SMS253_DOMESTIC: { unitPriceMicros: domestic.unitPriceMicros, priceCurrency: domestic.priceCurrency },
+        SMS253_INTERNATIONAL: { unitPriceMicros: international.unitPriceMicros, priceCurrency: international.priceCurrency },
+      },
+      range,
+      now,
+    );
+  }
+
   private accessYouReady(row: AccessYouSetting) {
     if (!row.enabled || !row.endpoint || !row.accountNo || !row.apiUser || !row.apiPwdEnc) return false;
     return row.mode !== 'OTP_TEMPLATE' || Boolean(row.templateId);
@@ -417,14 +468,22 @@ export class SmsChannelsService implements SmsProvider {
     const credentials = this.credentials(row);
     if (!credentials) throw apiError(HttpStatus.CONFLICT, 'SMS_ACCOUNT_REQUIRED', 'Enter the account and password first');
     const message = (row.template || SMS253_DEFAULT_TEMPLATE).replace('{code}', code);
-    return this.attempt(row.route, 'SMS253', countryCode, phone, purpose, async () => {
-      const result = await call253(this.fetchImpl, row.endpoint, '/msg/send/json', credentials, {
-        phone: destinationFor(row.route, countryCode, phone),
-        msg: message,
-        report: 'false',
-      });
-      return { code: result.code, errorMsg: result.errorMsg, sent: result.code === '0' };
-    });
+    return this.attempt(
+      row.route,
+      'SMS253',
+      countryCode,
+      phone,
+      purpose,
+      { unitPriceMicros: row.unitPriceMicros, priceCurrency: row.priceCurrency },
+      async () => {
+        const result = await call253(this.fetchImpl, row.endpoint, '/msg/send/json', credentials, {
+          phone: destinationFor(row.route, countryCode, phone),
+          msg: message,
+          report: 'false',
+        });
+        return { code: result.code, errorMsg: result.errorMsg, sent: result.code === '0' };
+      },
+    );
   }
 
   private async sendSpug(row: SpugSetting, route: SmsRoute, countryCode: string, phone: string, code: string, purpose: 'OTP' | 'TEST') {
@@ -432,11 +491,19 @@ export class SmsChannelsService implements SmsProvider {
       throw apiError(HttpStatus.CONFLICT, 'SPUG_TEMPLATE_REQUIRED', 'Enter the endpoint and the SMS template first');
     }
     const templateCode = this.box.open(row.templateCodeEnc);
-    return this.attempt(route, 'SPUG', countryCode, phone, purpose, async () => {
-      // Spug's official template carries the text; we give the number, the code and how long it lasts.
-      const result = await callSpug(this.fetchImpl, row.endpoint, templateCode, { to: destinationFor(route, countryCode, phone), code, number: SPUG_CODE_MINUTES });
-      return { code: result.code, errorMsg: result.errorMsg, sent: result.code === '200' };
-    });
+    return this.attempt(
+      route,
+      'SPUG',
+      countryCode,
+      phone,
+      purpose,
+      { unitPriceMicros: row.unitPriceMicros, priceCurrency: row.priceCurrency },
+      async () => {
+        // Spug's official template carries the text; we give the number, the code and how long it lasts.
+        const result = await callSpug(this.fetchImpl, row.endpoint, templateCode, { to: destinationFor(route, countryCode, phone), code, number: SPUG_CODE_MINUTES });
+        return { code: result.code, errorMsg: result.errorMsg, sent: result.code === '200' };
+      },
+    );
   }
 
   private async sendAccessYou(
@@ -456,24 +523,32 @@ export class SmsChannelsService implements SmsProvider {
     const apiPwd = this.box.open(row.apiPwdEnc);
     const to = accessYouPhone(countryCode, phone);
     const message = (row.template || ACCESSYOU_DEFAULT_TEMPLATE).replace('{code}', code);
-    return this.attempt(route, 'ACCESSYOU', countryCode, phone, purpose, async () => {
-      const result = await callAccessYou(this.fetchImpl, {
-        endpoint: row.endpoint,
-        mode: row.mode,
-        accountNo: row.accountNo,
-        apiUser: row.apiUser,
-        apiPwd,
-        phone: to,
-        senderId: row.senderId || undefined,
-        msg: message,
-        templateId: row.templateId,
-        codeVar: row.codeVar || 'a',
-        code,
-        minutesVar: row.minutesVar || undefined,
-        minutes: ACCESSYOU_CODE_MINUTES,
-      });
-      return { code: result.code, errorMsg: result.errorMsg, sent: result.sent };
-    });
+    return this.attempt(
+      route,
+      'ACCESSYOU',
+      countryCode,
+      phone,
+      purpose,
+      { unitPriceMicros: row.unitPriceMicros, priceCurrency: row.priceCurrency },
+      async () => {
+        const result = await callAccessYou(this.fetchImpl, {
+          endpoint: row.endpoint,
+          mode: row.mode,
+          accountNo: row.accountNo,
+          apiUser: row.apiUser,
+          apiPwd,
+          phone: to,
+          senderId: row.senderId || undefined,
+          msg: message,
+          templateId: row.templateId,
+          codeVar: row.codeVar || 'a',
+          code,
+          minutesVar: row.minutesVar || undefined,
+          minutes: ACCESSYOU_CODE_MINUTES,
+        });
+        return { code: result.code, errorMsg: result.errorMsg, sent: result.sent };
+      },
+    );
   }
 
   /** One attempt, recorded by its outcome only: the message text contains the code. */
@@ -483,6 +558,7 @@ export class SmsChannelsService implements SmsProvider {
     countryCode: string,
     phone: string,
     purpose: 'OTP' | 'TEST',
+    pricing: SmsCostRate,
     call: () => Promise<{ code: string; errorMsg: string | null; sent: boolean }>,
   ) {
     let status = 'failed';
@@ -496,7 +572,21 @@ export class SmsChannelsService implements SmsProvider {
     } catch (error) {
       providerError = error instanceof Error ? error.message : String(error);
     }
-    await this.prisma.smsMessage.create({ data: { route, provider, countryCode, phone, purpose, status, providerCode, providerError } });
+    const billed = status === 'sent' && pricing.unitPriceMicros > 0;
+    await this.prisma.smsMessage.create({
+      data: {
+        route,
+        provider,
+        countryCode,
+        phone,
+        purpose,
+        status,
+        providerCode,
+        providerError,
+        costMicros: billed ? pricing.unitPriceMicros : null,
+        costCurrency: billed ? pricing.priceCurrency : null,
+      },
+    });
     telemetry.domain(`sms.${provider.toLowerCase()}`, status === 'sent' ? 'success' : 'error');
     return { status, providerCode, providerError };
   }

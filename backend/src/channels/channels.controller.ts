@@ -1,10 +1,12 @@
-import { Body, Controller, Get, HttpCode, HttpStatus, Inject, Param, Post, Put, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, HttpStatus, Inject, Param, Post, Put, Query, Req, UseGuards } from '@nestjs/common';
 import {
   accessYouSettingUpdateSchema,
   smsChannelUpdateSchema,
+  smsCostQuerySchema,
   spugSettingUpdateSchema,
   type AccessYouSettingUpdate,
   type SmsChannelUpdate,
+  type SmsCostQuery,
   type SpugSettingUpdate,
 } from '@masterdriver/shared';
 import type { Request } from 'express';
@@ -114,6 +116,12 @@ export class ChannelsController {
   @AdminRoles('SUPER_ADMIN', 'OPERATOR')
   smsWaits() {
     return this.sms.waits();
+  }
+
+  @Get('sms-costs')
+  @AdminRoles('SUPER_ADMIN', 'OPERATOR')
+  smsCosts(@Query(new ZodPipe(smsCostQuerySchema)) query: SmsCostQuery) {
+    return this.sms.costs(query.range);
   }
 
   @Put('sms-channels/:route')

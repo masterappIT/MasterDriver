@@ -300,3 +300,68 @@ test('AccessYou validates settings, encrypts apiPwd, supports Part E and Part D,
   await ctx.smsChannels.saveAccessYou({ enabled: false }, 'test');
   await rejectsWith(ctx.smsChannels.sendVerificationCode('+852', '91234567', '111222'), 'SMS_NOT_CONFIGURED');
 });
+
+test('SMS cost tracking records sent snapshots, excludes failures, and summarizes across providers and currencies', async () => {
+  await ctx.smsChannels.save('DOMESTIC', { enabled: true, account: 'cn-acct', password: 'cn-pass', unitPrice: 0.05, priceCurrency: 'CNY' }, 'test');
+  await ctx.smsChannels.saveSpug({ enabled: true, templateCode: 'tpl-spug-123456', unitPrice: 0.04, priceCurrency: 'CNY' }, 'test');
+  await ctx.smsChannels.saveAccessYou(
+    {
+      enabled: true,
+      mode: 'OTP_TEMPLATE',
+      endpoint: 'https://otp.example.com/sendsms-otp.php',
+      accountNo: '11037695',
+      apiUser: '11037695',
+      apiPwd: 'api-secret',
+      templateId: '1',
+      unitPrice: 0.3,
+      priceCurrency: 'HKD',
+    },
+    'test',
+  );
+  await ctx.smsChannels.save('INTERNATIONAL', { provider: 'ACCESSYOU' }, 'test');
+
+  // Send 1 via 253 DOMESTIC (0.05 CNY).
+  ctx.smsChannels.fetchImpl = stubFetch({ code: '0' }).impl;
+  await ctx.smsChannels.sendVerificationCode('+86', '13800138000', '111111');
+
+  // Send 1 via AccessYou (+852, 0.30 HKD) and 1 rejected (+853, not billed).
+  ctx.smsChannels.fetchImpl = stubTextFetch('<xml><msg><msg_status>100</msg_status><msg_id>1</msg_id></msg></xml>').impl;
+  await ctx.smsChannels.sendVerificationCode('+852', '91234567', '222222');
+  ctx.smsChannels.fetchImpl = stubTextFetch('<xml><msg><msg_status>108</msg_status><msg_status_desc>rejected</msg_status_desc></msg></xml>').impl;
+  await rejectsWith(ctx.smsChannels.sendVerificationCode('+853', '61234567', '333333'), 'SMS_SEND_FAILED');
+
+  // Change AccessYou rate afterwards: snapshot on previous sent SMS must remain 0.30 HKD.
+  const updatedAy = await ctx.smsChannels.saveAccessYou({ unitPrice: 0.5, priceCurrency: 'HKD' }, 'test');
+  assert.equal(updatedAy.unitPrice, 0.5);
+
+  const msgs = await ctx.prisma.smsMessage.findMany({ orderBy: { createdAt: 'asc' } });
+  assert.deepEqual(
+    msgs.map((m) => [m.provider, m.status, m.costMicros, m.costCurrency]),
+    [
+      ['SMS253', 'sent', 50_000, 'CNY'],
+      ['ACCESSYOU', 'sent', 300_000, 'HKD'],
+      ['ACCESSYOU', 'rejected', null, null],
+    ],
+  );
+
+  // Switch domestic to Spug and send one unpriced-turned-priced SMS.
+  await ctx.smsChannels.save('DOMESTIC', { provider: 'SPUG' }, 'test');
+  ctx.smsChannels.fetchImpl = stubFetch({ code: 200 }).impl;
+  await ctx.smsChannels.sendVerificationCode('+86', '13900139000', '444444');
+
+  const summary = await ctx.smsChannels.costs('month');
+  assert.equal(summary.summary.sent, 3);
+  assert.equal(summary.summary.failed, 1);
+  assert.equal(summary.summary.unpricedSent, 0);
+  assert.deepEqual(summary.summary.totals, [
+    { currency: 'HKD', amount: 0.3 },
+    { currency: 'CNY', amount: 0.09 },
+  ]);
+  assert.equal(summary.byProvider.find((p) => p.key === 'ACCESSYOU')!.currentUnitPrice, 0.5);
+  assert.deepEqual(summary.byProvider.find((p) => p.key === 'ACCESSYOU')!.totals, [{ currency: 'HKD', amount: 0.3 }]);
+  assert.deepEqual(summary.byProvider.find((p) => p.key === 'SPUG')!.totals, [{ currency: 'CNY', amount: 0.04 }]);
+  assert.deepEqual(summary.byProvider.find((p) => p.key === 'SMS253_DOMESTIC')!.totals, [{ currency: 'CNY', amount: 0.05 }]);
+  assert.equal(summary.byCountry.find((c) => c.countryCode === '+852')!.sent, 1);
+  assert.equal(summary.byCountry.find((c) => c.countryCode === '+853')!.failed, 1);
+  assert.equal(summary.byCountry.find((c) => c.countryCode === '+86')!.sent, 2);
+});

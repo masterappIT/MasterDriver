@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
 import { api, can } from '../api';
-import { dateTime, hkd, money, ORDER_STATUS } from '../format';
+import { dateTime, formatCostTotals, hkd, money, ORDER_STATUS } from '../format';
+import type { SmsCostPeriod } from '../components/SmsCostCard.vue';
 
 interface AppReleaseRadar {
   platform: string;
@@ -22,6 +23,7 @@ interface Dashboard {
   developmentLoginEnabled: boolean;
   money: { unpaidCompleted: number; unsettledCompleted: number };
   bookings: { thisWeek: number; pending: number };
+  smsCost?: { today: SmsCostPeriod; thisMonth: SmsCostPeriod };
   freePeriods: { name: string; endsAt: string | null }[];
   radar?: {
     appReviewLogin: { enabled: boolean; phone: string; expiresAt: string | null };
@@ -232,6 +234,25 @@ onMounted(load);
           </dl>
         </section>
       </div>
+
+      <section v-if="can.write() && data.smsCost" class="mt-card dashboard__marks dashboard__sms-cost">
+        <div>
+          <h2>本月簡訊成本</h2>
+          <p class="hint">
+            按各供應商設定單價估算：本月已送出 {{ data.smsCost.thisMonth.sent }} 則，失敗 {{ data.smsCost.thisMonth.failed }} 則<template v-if="data.smsCost.thisMonth.unpricedSent">（另有 {{ data.smsCost.thisMonth.unpricedSent }} 則未設單價）</template>。
+            <RouterLink to="/settings/login?tab=history">查看費用明細 →</RouterLink>
+          </p>
+        </div>
+        <RouterLink to="/settings/login?tab=history" class="dashboard__mark">
+          <span>本月預估費用</span>
+          <strong>{{ formatCostTotals(data.smsCost.thisMonth.totals, data.smsCost.thisMonth.sent ? '未設單價' : 'HK$0.00') }}</strong>
+        </RouterLink>
+        <RouterLink to="/settings/login?tab=history" class="dashboard__mark">
+          <span>今日發送／費用</span>
+          <strong>{{ data.smsCost.today.sent }} 則</strong>
+          <small class="dashboard__mark-sub">{{ formatCostTotals(data.smsCost.today.totals, data.smsCost.today.sent ? '未設單價' : 'HK$0.00') }}</small>
+        </RouterLink>
+      </section>
 
       <section class="mt-card dashboard__marks">
         <div>
@@ -461,6 +482,18 @@ onMounted(load);
 
 .dashboard__mark span {
   color: var(--color-text-secondary);
+}
+
+.dashboard__sms-cost .dashboard__mark strong {
+  font-size: 16px;
+  line-height: 1.3;
+  word-break: break-word;
+}
+
+.dashboard__mark-sub {
+  color: var(--color-text-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
 
 @media (max-width: 700px) {

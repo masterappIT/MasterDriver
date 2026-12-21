@@ -16,6 +16,7 @@ import type { Prisma } from '../../generated/prisma';
 import { AccountDeletionService } from '../auth/account-deletion.service';
 import { CommissionService, COMMISSION_EXEMPT_FEATURE } from '../billing/commission.service';
 import { CreditsService } from '../billing/credits.service';
+import { startOfHongKongMonth, summarizeSmsCosts } from '../channels/sms-cost';
 import { describeSessionDevice } from '../common/device-info';
 import { apiError } from '../common/errors';
 import { EntitlementsService, FEATURES } from '../entitlements/entitlements.service';
@@ -93,6 +94,10 @@ export class AdminDataService {
       unsettled,
       bookingsWeek,
       bookingsPending,
+      smsChannelRates,
+      spugRate,
+      accessYouRate,
+      monthSmsRows,
     ] = await Promise.all([
         this.prisma.user.count(),
         this.prisma.user.count({ where: { createdAt: { gte: weekAgo } } }),
@@ -122,7 +127,45 @@ export class AdminDataService {
         this.prisma.order.count({ where: this.unsettled() }),
         this.prisma.bookingRequest.count({ where: { createdAt: { gte: weekAgo } } }),
         this.prisma.bookingRequest.count({ where: { status: 'PENDING' } }),
+        this.prisma.smsChannel.findMany({ select: { route: true, unitPriceMicros: true, priceCurrency: true } }),
+        this.prisma.spugSetting.findUnique({ where: { id: 'default' }, select: { unitPriceMicros: true, priceCurrency: true } }),
+        this.prisma.accessYouSetting.findUnique({ where: { id: 'default' }, select: { unitPriceMicros: true, priceCurrency: true } }),
+        this.prisma.smsMessage.findMany({
+          where: { createdAt: { gte: startOfHongKongMonth(now) } },
+          select: {
+            route: true,
+            provider: true,
+            countryCode: true,
+            purpose: true,
+            status: true,
+            costMicros: true,
+            costCurrency: true,
+            createdAt: true,
+          },
+        }),
       ]);
+    const domesticRate = smsChannelRates.find((r) => r.route === 'DOMESTIC');
+    const internationalRate = smsChannelRates.find((r) => r.route === 'INTERNATIONAL');
+    const smsSummary = summarizeSmsCosts(
+      monthSmsRows,
+      {
+        ACCESSYOU: {
+          unitPriceMicros: accessYouRate?.unitPriceMicros ?? 300_000,
+          priceCurrency: accessYouRate?.priceCurrency ?? 'HKD',
+        },
+        SPUG: { unitPriceMicros: spugRate?.unitPriceMicros ?? 0, priceCurrency: spugRate?.priceCurrency ?? 'CNY' },
+        SMS253_DOMESTIC: {
+          unitPriceMicros: domesticRate?.unitPriceMicros ?? 0,
+          priceCurrency: domesticRate?.priceCurrency ?? 'CNY',
+        },
+        SMS253_INTERNATIONAL: {
+          unitPriceMicros: internationalRate?.unitPriceMicros ?? 0,
+          priceCurrency: internationalRate?.priceCurrency ?? 'CNY',
+        },
+      },
+      'month',
+      now,
+    );
     return {
       /** The first day of 近 7 天, for links to the order list. */
       weekFrom: new Date(weekAgo.getTime() + 8 * 60 * 60 * 1000).toISOString().slice(0, 10),
@@ -165,6 +208,7 @@ export class AdminDataService {
       money: { unpaidCompleted: unpaid, unsettledCompleted: unsettled },
       /** 名片頁 bookings: sent in the last 7 days, and still waiting for the driver's answer. */
       bookings: { thisWeek: bookingsWeek, pending: bookingsPending },
+      smsCost: { today: smsSummary.periods.today, thisMonth: smsSummary.periods.thisMonth },
       freePeriods: freePeriods.map((policy) => ({ name: policy.name, endsAt: policy.endsAt?.toISOString() ?? null })),
     };
   }

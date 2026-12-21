@@ -964,6 +964,9 @@ model SmsChannel {
   /// Must contain {code}.
   template        String          @default("")
   testPhone       String          @default("")
+  /// Estimated cost per sent SMS in micros (1/1,000,000 of priceCurrency); 0 means unpriced.
+  unitPriceMicros Int             @default(0)
+  priceCurrency   String          @default("CNY")
   lastTestedAt    DateTime?
   lastTestStatus  String?
   lastTestMessage String?
@@ -982,6 +985,9 @@ model SpugSetting {
   /// The template code: whoever has it can send, so it is kept like a password.
   templateCodeEnc String?
   testPhone       String    @default("")
+  /// Estimated cost per sent SMS in micros (1/1,000,000 of priceCurrency); 0 means unpriced.
+  unitPriceMicros Int       @default(0)
+  priceCurrency   String    @default("CNY")
   lastTestedAt    DateTime?
   lastTestStatus  String?
   lastTestMessage String?
@@ -1013,6 +1019,9 @@ model AccessYouSetting {
   /// Optional variable slot (a-f) carrying the validity in minutes ("10").
   minutesVar      String        @default("")
   testPhone       String        @default("")
+  /// Estimated cost per sent SMS in micros (default HK$0.30 = 300000).
+  unitPriceMicros Int           @default(300000)
+  priceCurrency   String        @default("HKD")
   lastTestedAt    DateTime?
   lastTestStatus  String?
   lastTestMessage String?
@@ -1031,9 +1040,13 @@ model SmsMessage {
   status        String
   providerCode  String?
   providerError String?
+  /// Snapshot of unit cost (in micros) when status === "sent"; null if failed or unpriced.
+  costMicros    Int?
+  costCurrency  String?
   createdAt     DateTime        @default(now())
 
   @@index([createdAt])
+  @@index([status, createdAt])
   @@index([countryCode, phone, createdAt])
 }
 
