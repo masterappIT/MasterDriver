@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, watch } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { openAnnouncementTarget } from './announcement-target';
 import AppIcon from './components/AppIcon.vue';
@@ -21,6 +21,18 @@ import { COPYRIGHT } from './copyright';
 import { reportLoad } from './load-report';
 import { APP_RESUME_EVENT, isNativeApp } from './native';
 import { refreshUnread } from './unread';
+
+const KEEP_ALIVE_TABS = ['HomePage', 'PoolPage', 'OrdersPage', 'MePage'];
+// Pin to the last signed-in user id while signing out so an active tab never remounts
+// before router.replace('/login'); switching keepAliveInclude to [] prunes all cached tabs.
+const tabOwnerKey = ref(session.user?.id ?? '');
+watch(
+  () => session.user?.id,
+  (id) => {
+    if (id) tabOwnerKey.value = id;
+  },
+);
+const keepAliveInclude = computed(() => (session.user ? KEEP_ALIVE_TABS : []));
 
 const route = useRoute();
 const router = useRouter();
@@ -105,10 +117,10 @@ async function openBanner() {
   </button>
   <div v-else-if="announcement && route.meta.app" class="announcement">{{ t(announcement) }}</div>
   <RouterView v-slot="{ Component, route: viewRoute }">
-    <KeepAlive :key="session.user?.id ?? 'guest'" :include="['HomePage', 'PoolPage', 'OrdersPage', 'MePage']">
+    <KeepAlive :include="keepAliveInclude" :max="4">
       <component
         :is="Component"
-        :key="viewRoute.meta.keepAlive ? viewRoute.path : viewRoute.fullPath"
+        :key="viewRoute.meta.keepAlive ? `${tabOwnerKey}:${viewRoute.path}` : viewRoute.fullPath"
         :class="{ 'with-copyright': Boolean(viewRoute.meta.copyright && !isNativeApp) }"
       />
     </KeepAlive>

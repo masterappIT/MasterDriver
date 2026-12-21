@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { RouterLink } from 'vue-router';
-import { api, errorText, loadSession, rememberToken } from '../api';
+import { api, errorText, loadSession, rememberToken, session } from '../api';
 import { t } from '../i18n';
 import AppIcon from './AppIcon.vue';
 import { isNativeApp } from '../native';
@@ -129,6 +129,11 @@ async function verify() {
     codeInput.value?.blur();
     rememberToken(result.token);
     await loadSession();
+    if (!session.user) await loadSession();
+    if (!session.user) {
+      error.value = t('驗證已通過，但暫時無法載入帳號資料，請重新整理頁面再試。');
+      return;
+    }
     emit('signedIn');
   } catch (e) {
     error.value = errorText(e);
