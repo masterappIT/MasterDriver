@@ -70,6 +70,7 @@ function toggle() {
   if (open.value) {
     close();
   } else {
+    positionMenu();
     open.value = true;
     activeIndex.value = Math.max(
       0,
@@ -85,7 +86,7 @@ function toggle() {
 function close(returnFocus = false) {
   open.value = false;
   activeIndex.value = -1;
-  if (returnFocus) triggerRef.value?.focus();
+  if (returnFocus) triggerRef.value?.focus({ preventScroll: true });
 }
 
 function pick(option: SelectOption) {
@@ -99,7 +100,14 @@ function scrollActiveIntoView() {
   const menu = menuRef.value;
   if (!menu || activeIndex.value < 0) return;
   const el = menu.children[activeIndex.value] as HTMLElement | undefined;
-  el?.scrollIntoView({ block: 'nearest' });
+  if (!el) return;
+  const menuRect = menu.getBoundingClientRect();
+  const elRect = el.getBoundingClientRect();
+  if (elRect.top < menuRect.top) {
+    menu.scrollTop -= menuRect.top - elRect.top;
+  } else if (elRect.bottom > menuRect.bottom) {
+    menu.scrollTop += elRect.bottom - menuRect.bottom;
+  }
 }
 
 function onTriggerKeydown(event: KeyboardEvent) {
@@ -301,6 +309,7 @@ onBeforeUnmount(() => {
 
 <style>
 .admin-select__menu {
+  position: fixed;
   z-index: 140;
   margin: 0;
   padding: 6px;

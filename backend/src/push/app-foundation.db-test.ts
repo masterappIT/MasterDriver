@@ -265,7 +265,44 @@ test('自助刪除帳號 (AccountDeletionService): blocks while active trip is u
   assert.equal(preview.blocking[0].role, 'CLAIMED');
   await rejectsWith(ctx.accountDeletion.deleteAccount(claimer, { now }), 'USER_HAS_ACTIVE_ORDERS');
 
-  // Once the trip is completed, self-service deletion succeeds, wipes push tokens, and keeps dispatcher's order history.
+  // Record a consumed SMS OTP, an unused live OTP, and a billed SMS before deletion.
+  await ctx.prisma.verificationCode.create({
+    data: {
+      countryCode: sessionClaimer.countryCode,
+      phone: sessionClaimer.phone,
+      mode: 'SMS',
+      codeHash: 'consumed-hash',
+      createdAt: new Date(now.getTime() - 15_000),
+      consumedAt: now,
+      expiresAt: new Date(now.getTime() + 10 * 60_000),
+    },
+  });
+  const liveUnusedOtp = await ctx.prisma.verificationCode.create({
+    data: {
+      countryCode: sessionClaimer.countryCode,
+      phone: sessionClaimer.phone,
+      mode: 'SMS',
+      codeHash: 'live-hash',
+      createdAt: now,
+      expiresAt: new Date(now.getTime() + 10 * 60_000),
+    },
+  });
+  await ctx.prisma.smsMessage.create({
+    data: {
+      route: 'INTERNATIONAL',
+      provider: 'ACCESSYOU',
+      countryCode: sessionClaimer.countryCode,
+      phone: sessionClaimer.phone,
+      purpose: 'OTP',
+      status: 'sent',
+      costMicros: 300_000,
+      costCurrency: 'HKD',
+      createdAt: now,
+    },
+  });
+
+  // Once the trip is completed, self-service deletion succeeds, wipes push tokens, expires live unused OTPs,
+  // preserves SMS/verification history for statistics, and keeps dispatcher's order history.
   await ctx.orders.complete(claimer, order.id, now);
   const deleted = await ctx.accountDeletion.deleteAccount(claimer, { now });
   assert.equal(deleted.deleted, true);
@@ -274,4 +311,24 @@ test('自助刪除帳號 (AccountDeletionService): blocks while active trip is u
   assert.equal(await ctx.prisma.devicePushToken.count({ where: { token: 'tok_claimer_delete_001' } }), 0);
   const keptOrder = await ctx.prisma.order.findUniqueOrThrow({ where: { id: order.id } });
   assert.equal(keptOrder.claimedById, null);
+
+  assert.equal(
+    await ctx.prisma.smsMessage.count({ where: { countryCode: sessionClaimer.countryCode, phone: sessionClaimer.phone } }),
+    1,
+  );
+  const costs = await ctx.smsChannels.costs('today', now);
+  assert.equal(costs.periods.today.sent, 1);
+  assert.equal(costs.periods.today.otpSent, 1);
+  assert.deepEqual(costs.periods.today.totals, [{ currency: 'HKD', amount: 0.3 }]);
+
+  assert.equal(
+    await ctx.prisma.verificationCode.count({ where: { countryCode: sessionClaimer.countryCode, phone: sessionClaimer.phone } }),
+    2,
+  );
+  const waits = await ctx.smsChannels.waits(now);
+  const intlWait = waits.routes.find((route) => route.route === 'INTERNATIONAL');
+  assert.ok(intlWait && intlWait.signedIn >= 1, 'wait-time metrics still count the deleted user’s sign-in');
+  const expiredUnused = await ctx.prisma.verificationCode.findUniqueOrThrow({ where: { id: liveUnusedOtp.id } });
+  assert.equal(expiredUnused.expiresAt.getTime(), now.getTime());
+  assert.equal(expiredUnused.consumedAt, null);
 });

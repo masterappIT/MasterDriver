@@ -607,7 +607,8 @@ export class AdminDataService {
    * 刪除用戶 (超級管理員 only), for good. Everything of the user goes: the orders they put out,
    * with every leg, claim and 行程群 and the notifications others got about them; their 名片頁
    * and its bookings and photos, 客服 conversation and its files, credits, 收款方式, 派單群,
-   * other dispatchers' notes on them, sessions, sign-in codes and SMS records. Another
+   * other dispatchers' notes on them, and sessions. Live unused sign-in codes are expired right
+   * away while VerificationCode and SmsMessage history stay for stats and rate limits. Another
    * dispatcher's order they took stays with that dispatcher, without them: the order keeps when
    * it was taken, so it reads 司機已刪除. Refused while a trip with someone else is under way.
    * The files go first, as with 刪除對話; the audit trail keeps who deleted which number and how

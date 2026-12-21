@@ -375,7 +375,32 @@ test('刪除用戶: refused while a trip with someone else is under way, then ev
     data: { id: 'media1', conversationId: conversation.id, kind: 'IMAGE', mimeType: 'image/jpeg', sizeBytes: 5, storageKey: `support/${conversation.id}/media1.jpg`, checksum: 'x', expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000) },
   });
   const user = await ctx.prisma.user.findUniqueOrThrow({ where: { id: gone } });
-  await ctx.prisma.verificationCode.create({ data: { countryCode: user.countryCode, phone: user.phone, codeHash: 'x', expiresAt: new Date() } });
+  const beforeDelete = Date.now();
+  const liveCode = await ctx.prisma.verificationCode.create({
+    data: { countryCode: user.countryCode, phone: user.phone, codeHash: 'x', expiresAt: new Date(beforeDelete + 10 * 60_000) },
+  });
+  await ctx.prisma.verificationCode.create({
+    data: {
+      countryCode: user.countryCode,
+      phone: user.phone,
+      mode: 'SMS',
+      codeHash: 'y',
+      consumedAt: new Date(beforeDelete),
+      expiresAt: new Date(beforeDelete + 10 * 60_000),
+    },
+  });
+  await ctx.prisma.smsMessage.create({
+    data: {
+      route: 'INTERNATIONAL',
+      provider: 'ACCESSYOU',
+      countryCode: user.countryCode,
+      phone: user.phone,
+      purpose: 'OTP',
+      status: 'sent',
+      costMicros: 300_000,
+      costCurrency: 'HKD',
+    },
+  });
   await ctx.prisma.driverNote.create({ data: { ownerId: other, driverId: gone, favorite: true, note: '準時' } });
   assert.ok(await ctx.prisma.notification.findFirst({ where: { userId: driver, orderId: taken.id } }), 'the driver was told about the user’s order');
 
@@ -385,6 +410,7 @@ test('刪除用戶: refused while a trip with someone else is under way, then ev
     claimedOrdersKept: 1,
     masterbox: 'skipped',
   });
+  const afterDelete = Date.now();
 
   assert.equal(await ctx.prisma.user.findUnique({ where: { id: gone } }), null);
   assert.equal(await ctx.prisma.order.count({ where: { id: { in: [taken.id, own.id, open.id] } } }), 0, 'the user’s orders are gone');
@@ -394,7 +420,11 @@ test('刪除用戶: refused while a trip with someone else is under way, then ev
   assert.equal(await ctx.prisma.supportConversation.count({ where: { userId: gone } }), 0);
   assert.equal(await ctx.mediaStorage.read(`profile/${page.id}/photo1.jpg`), null, 'photo file removed');
   assert.equal(await ctx.mediaStorage.read(`support/${conversation.id}/media1.jpg`), null, '客服 file removed');
-  assert.equal(await ctx.prisma.verificationCode.count({ where: { countryCode: user.countryCode, phone: user.phone } }), 0);
+  assert.equal(await ctx.prisma.smsMessage.count({ where: { countryCode: user.countryCode, phone: user.phone } }), 1, 'SMS record stays for cost and delivery stats');
+  assert.equal(await ctx.prisma.verificationCode.count({ where: { countryCode: user.countryCode, phone: user.phone } }), 2, 'verification code history stays');
+  const expiredCode = await ctx.prisma.verificationCode.findUniqueOrThrow({ where: { id: liveCode.id } });
+  assert.equal(expiredCode.consumedAt, null);
+  assert.ok(expiredCode.expiresAt.getTime() <= afterDelete, 'unused live code is expired immediately');
   assert.equal(await ctx.prisma.driverNote.count({ where: { driverId: gone } }), 0);
 
   // The other dispatcher's order stays theirs, finished, with no trace of the user but when it was taken.

@@ -90,8 +90,12 @@ export class AccountDeletionService {
           where: { id: { in: dispatched }, OR: [{ status: { not: 'ASSIGNED' } }, { claimedById: userId }] },
         });
         if (removed.count !== dispatched.length) throw this.activeOrders((await this.deletionOf(tx, userId, now)).blocking);
-        await tx.verificationCode.deleteMany({ where: { countryCode: user.countryCode, phone: user.phone } });
-        await tx.smsMessage.deleteMany({ where: { countryCode: user.countryCode, phone: user.phone } });
+        // Expire live unused codes so pre-deletion OTPs cannot sign back in, while preserving
+        // VerificationCode and SmsMessage rows for SMS cost/delivery stats, wait-time metrics, and rate limits.
+        await tx.verificationCode.updateMany({
+          where: { countryCode: user.countryCode, phone: user.phone, consumedAt: null, expiresAt: { gt: now } },
+          data: { expiresAt: now },
+        });
         await tx.user.delete({ where: { id: userId } });
         const summary: DeletedAccountSummary = {
           phone: `${user.countryCode} ${user.phone}`,
