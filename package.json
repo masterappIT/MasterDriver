@@ -34,6 +34,8 @@
     "sync:app": "npm run build:web:app && npm --prefix app run sync",
     "open:ios": "npm --prefix app run open:ios",
     "open:android": "npm --prefix app run open:android",
+    "upload:ios": "npm --prefix app run upload:ios --",
+    "check:asc": "npm --prefix app run check:asc",
     "verify:web": "npm --workspace web run test && npm run build:web"
   },
   "allowScripts": {

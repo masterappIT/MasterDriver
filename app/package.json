@@ -10,7 +10,9 @@
     "copy": "cap copy",
     "open:ios": "cap open ios",
     "open:android": "cap open android",
-    "assets": "node scripts/generate-native-assets.mjs"
+    "assets": "node scripts/generate-native-assets.mjs",
+    "upload:ios": "node scripts/upload-ios.mjs",
+    "check:asc": "node scripts/upload-ios.mjs --check"
   },
   "dependencies": {
     "@capacitor-community/media": "^8.0.1",

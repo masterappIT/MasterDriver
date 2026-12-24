@@ -284,15 +284,32 @@ npm run billing -- --top-up --phone=+852:91234567 --amount=100 --note="轉數快
    ```
 3. **打包正式環境 iOS TestFlight 內部測試**
    - 確認階段 1 與階段 2 的後端變更（含 `capacitor://localhost` CORS、`20261212120000_app_foundation` migration、`/api/me/push-tokens`、`DELETE /api/me`）已部署至正式伺服器 `https://masterdriverapp.masterappinc.com`。
-   - 在專案根目錄執行正式環境同步（不帶本機 `VITE_API_ORIGIN`，預設指向 `https://masterdriverapp.masterappinc.com`）：
-     ```bash
-     npm run sync:app
-     npm run open:ios
-     ```
-   - 在 Xcode 選取左側 `App` target → **Signing & Capabilities**：
-     - 勾選 `Automatically manage signing`，選取公司的 **Apple Developer Team**（Bundle Identifier 已設為 `com.masterappinc.masterdriver`）；
-     - 若需一併測試推播與 Universal Links，在 `+ Capability` 加入 `Push Notifications` 與 `Associated Domains`（`applinks:masterdriverapp.masterappinc.com`，或直接選用 `App/App.entitlements`）。
-   - 將上方執行目標選為 **Any iOS Device (arm64)** → 選單 **Product → Archive** → 完成後點 **Distribute App → TestFlight Internal Only**（或 **App Store Connect**）；`Info.plist` 已預設 `ITSAppUsesNonExemptEncryption = false`，上傳處理完成後內部測試員即可直接在 TestFlight 安裝，無須等待 Apple 人工審核。
+   - **方式 A：本機命令列一鍵打包並上傳（建議，免開 Xcode）**
+     - 將專供 MasterDriver 使用的 App Store Connect Team API Key（`.p8`）放至 `app/keys/AuthKey_<KEY_ID>.p8`（`chmod 600`），並建立 `app/keys/asc.env`（`chmod 600`，已列入 `.gitignore`，絕不提交 Git）：
+       ```properties
+       ASC_KEY_ID=你的KeyID
+       ASC_ISSUER_ID=你的IssuerID
+       ASC_KEY_PATH=AuthKey_你的KeyID.p8
+       ```
+     - 確認金鑰與權限正常：
+       ```bash
+       npm run check:asc
+       ```
+     - 同步正式前端資源、封存並直傳 App Store Connect（使用 `app/ios/ExportOptions.plist`，`manageAppVersionAndBuildNumber = false` 保留 `project.pbxproj` 已提交的 build 號，`Info.plist` 已預設 `ITSAppUsesNonExemptEncryption = false`）：
+       ```bash
+       npm run upload:ios
+       ```
+     - 常用參數：`-- --archive-only`（只執行 `xcodebuild archive` 產出 `app/ios/build/MasterDriver.xcarchive`，不上傳）、`-- --skip-sync`（略過 `npm run sync:app`）。
+   - **方式 B：Xcode 手動封存上傳（備選）**
+     - 在專案根目錄執行正式環境同步（不帶本機 `VITE_API_ORIGIN`，預設指向 `https://masterdriverapp.masterappinc.com`）：
+       ```bash
+       npm run sync:app
+       npm run open:ios
+       ```
+     - 在 Xcode 選取左側 `App` target → **Signing & Capabilities**：
+       - 勾選 `Automatically manage signing`，選取公司的 **Apple Developer Team**（Bundle Identifier 已設為 `com.masterappinc.masterdriver`）；
+       - 若需一併測試推播與 Universal Links，在 `+ Capability` 加入 `Push Notifications` 與 `Associated Domains`（`applinks:masterdriverapp.masterappinc.com`，或直接選用 `App/App.entitlements`）。
+     - 將上方執行目標選為 **Any iOS Device (arm64)** → 選單 **Product → Archive** → 完成後點 **Distribute App → TestFlight Internal Only**（或 **App Store Connect**）；`Info.plist` 已預設 `ITSAppUsesNonExemptEncryption = false`，上傳處理完成後內部測試員即可直接在 TestFlight 安裝，無須等待 Apple 人工審核。
 4. **打包正式簽章 Android Release APK / AAB（Google Play 與官網 `/download/masterdriver.apk`）**
    - 建立本機簽章設定 `app/android/keystore.properties`（已列入 `.gitignore`，絕不提交 Git；亦可用環境變數 `ANDROID_KEYSTORE_PATH`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`）：
      ```properties
