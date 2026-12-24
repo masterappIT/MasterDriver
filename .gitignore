@@ -50,3 +50,11 @@ GoogleService-Info.plist
 
 # DB-IP database for 數據流監控 (downloaded into the API image at build time)
 backend/geoip
+
+# Marketing content, promo videos, and helper scripts (never commit)
+/marketing/
+__pycache__/
+*.py[cod]
+video_spec.json
+qa_contact_sheet.jpg
+qa_spotcheck.mp3
