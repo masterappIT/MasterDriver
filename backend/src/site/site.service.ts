@@ -18,6 +18,7 @@ import type {
   UpdateNoticeSetting,
 } from '@masterdriver/shared';
 import { APP_INTEREST_CHOICES } from '@masterdriver/shared';
+import { announcementVisible, type AnnouncementViewer } from './announcement-audience';
 import type { Prisma } from '../../generated/prisma';
 import { apiError } from '../common/errors';
 import { retryFirstWrite } from '../common/first-write';
@@ -338,17 +339,22 @@ export class SiteService {
     return { upgradeUrl: trips > UPGRADE_MIN_TRIPS ? setting.upgradeUrl : null };
   }
 
-  async publicSettings() {
+  /**
+   * `viewer` is who is asking (see announcementVisible); left out, the announcement is not narrowed
+   * to any end or language.
+   */
+  async publicSettings(viewer?: AnnouncementViewer) {
     const [setting, logoUrl, releases] = await Promise.all([this.appSetting(), this.logoUrl(), this.appReleases()]);
+    const announcementOn =
+      setting.announcementEnabled && Boolean(setting.announcementText) && (!viewer || announcementVisible(setting, viewer));
     return {
       logoUrl,
       upgradeUrl: setting.upgradeUrl || null,
       support: { wechatId: setting.supportWechatId || null, whatsapp: setting.supportWhatsapp || null },
-      announcement: setting.announcementEnabled && setting.announcementText ? setting.announcementText : null,
-      announcementTarget:
-        setting.announcementEnabled && setting.announcementText && setting.announcementTarget
-          ? setting.announcementTarget
-          : null,
+      announcement: announcementOn ? setting.announcementText : null,
+      /** The Simplified wording; empty means Simplified readers get `announcement` converted. */
+      announcementHans: announcementOn && setting.announcementTextHans ? setting.announcementTextHans : null,
+      announcementTarget: announcementOn && setting.announcementTarget ? setting.announcementTarget : null,
       appReleases: {
         android: this.publicRelease(releases.android),
         ios: this.publicRelease(releases.ios),

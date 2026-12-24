@@ -14,6 +14,8 @@ interface PublicSettings {
   upgradeUrl: string | null;
   support: { wechatId: string | null; whatsapp: string | null };
   announcement: string | null;
+  /** Simplified wording, when the admin wrote one; otherwise `announcement` is converted. */
+  announcementHans?: string | null;
   announcementTarget?: string | null;
   appReleases?: {
     android: AppReleaseInfo | null;

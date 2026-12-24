@@ -316,3 +316,30 @@ test('public settings expose appReleases per platform only when enabled', async 
   assert.equal((await ctx.site.publicSettings()).appReleases.android, null);
   assert.equal((await ctx.site.publicSettings()).appReleases.ios?.latestVersionCode, 7);
 });
+
+test('the announcement narrows to the ends and the languages ticked, and carries the Simplified wording', async () => {
+  await ctx.site.updateAppSetting(
+    { announcementEnabled: true, announcementText: '系統維護', announcementTextHans: '系统维护', announcementTarget: '/guide/faq' },
+    'test',
+  );
+  const web = { client: 'WECHAT' as const, countryCode: '+86' };
+  const ios = { client: 'IOS_APP' as const, countryCode: '+852' };
+  const everyone = await ctx.site.publicSettings(web);
+  assert.equal(everyone.announcement, '系統維護');
+  assert.equal(everyone.announcementHans, '系统维护');
+  assert.equal((await ctx.site.publicSettings(ios)).announcement, '系統維護');
+
+  await ctx.site.updateAppSetting({ announcementOnIos: false }, 'test');
+  assert.equal((await ctx.site.publicSettings(ios)).announcement, null);
+  assert.equal((await ctx.site.publicSettings(ios)).announcementTarget, null);
+  assert.equal((await ctx.site.publicSettings(ios)).announcementHans, null);
+  assert.equal((await ctx.site.publicSettings(web)).announcement, '系統維護');
+
+  await ctx.site.updateAppSetting({ announcementOnHant: false }, 'test');
+  assert.equal((await ctx.site.publicSettings(web)).announcement, '系統維護');
+  assert.equal((await ctx.site.publicSettings({ client: 'BROWSER', countryCode: '+853' })).announcement, null);
+  assert.equal((await ctx.site.publicSettings({ client: 'BROWSER', countryCode: null })).announcement, null);
+
+  await ctx.site.updateAppSetting({ announcementTextHans: '' }, 'test');
+  assert.equal((await ctx.site.publicSettings(web)).announcementHans, null);
+});

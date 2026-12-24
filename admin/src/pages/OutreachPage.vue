@@ -79,22 +79,37 @@ function validateExternalTarget(mode: TargetMode, external: string): string | nu
   return null;
 }
 
+const AUDIENCE_KEYS = ['onWeb', 'onIos', 'onAndroid', 'onHant', 'onHans'] as const;
+type AudienceKey = (typeof AUDIENCE_KEYS)[number];
+
 interface GeneralSetting {
   announcementText: string;
+  announcementTextHans: string;
   announcementEnabled: boolean;
   announcementTarget: string;
+  announcementOnWeb: boolean;
+  announcementOnIos: boolean;
+  announcementOnAndroid: boolean;
+  announcementOnHant: boolean;
+  announcementOnHans: boolean;
   updatedAt: string;
   updatedBy: string | null;
 }
 
 const announcement = reactive({
   text: '',
+  textHans: '',
   enabled: false,
+  onWeb: true,
+  onIos: true,
+  onAndroid: true,
+  onHant: true,
+  onHans: true,
   targetMode: 'none' as TargetMode,
   targetInternal: DEFAULT_INTERNAL_TARGET,
   targetExternal: '',
 });
-const announcementSaved = reactive({ text: '', enabled: false, targetUrl: '' });
+const announcementSaved = reactive({ text: '', textHans: '', enabled: false, targetUrl: '', onWeb: true, onIos: true, onAndroid: true, onHant: true, onHans: true });
 const announcementMeta = ref<{ updatedAt: string; updatedBy: string | null } | null>(null);
 const announcementSaving = ref(false);
 const announcementTarget = computed(() =>
@@ -103,6 +118,8 @@ const announcementTarget = computed(() =>
 const announcementDirty = computed(
   () =>
     announcement.text !== announcementSaved.text ||
+    announcement.textHans !== announcementSaved.textHans ||
+    AUDIENCE_KEYS.some((key) => announcement[key] !== announcementSaved[key]) ||
     announcement.enabled !== announcementSaved.enabled ||
     announcementTarget.value !== announcementSaved.targetUrl,
 );
@@ -111,11 +128,19 @@ function fillAnnouncement(setting: GeneralSetting) {
   const savedTarget = setting.announcementTarget ?? '';
   const parsed = parseTarget(savedTarget);
   announcement.text = setting.announcementText;
+  announcement.textHans = setting.announcementTextHans ?? '';
   announcement.enabled = setting.announcementEnabled;
   announcement.targetMode = parsed.mode;
   announcement.targetInternal = parsed.internal;
   announcement.targetExternal = parsed.external;
+  announcement.onWeb = setting.announcementOnWeb ?? true;
+  announcement.onIos = setting.announcementOnIos ?? true;
+  announcement.onAndroid = setting.announcementOnAndroid ?? true;
+  announcement.onHant = setting.announcementOnHant ?? true;
+  announcement.onHans = setting.announcementOnHans ?? true;
   announcementSaved.text = setting.announcementText;
+  announcementSaved.textHans = setting.announcementTextHans ?? '';
+  for (const key of AUDIENCE_KEYS) announcementSaved[key] = announcement[key];
   announcementSaved.enabled = setting.announcementEnabled;
   announcementSaved.targetUrl = savedTarget;
   announcementMeta.value = { updatedAt: setting.updatedAt, updatedBy: setting.updatedBy };
@@ -124,6 +149,8 @@ function fillAnnouncement(setting: GeneralSetting) {
 function resetAnnouncement() {
   const parsed = parseTarget(announcementSaved.targetUrl);
   announcement.text = announcementSaved.text;
+  announcement.textHans = announcementSaved.textHans;
+  for (const key of AUDIENCE_KEYS) announcement[key] = announcementSaved[key];
   announcement.enabled = announcementSaved.enabled;
   announcement.targetMode = parsed.mode;
   announcement.targetInternal = parsed.internal;
@@ -140,12 +167,26 @@ async function saveAnnouncement() {
     notify(targetError, true);
     return;
   }
+  if (!announcement.onWeb && !announcement.onIos && !announcement.onAndroid) {
+    notify('顯示端至少要勾選一個', true);
+    return;
+  }
+  if (!announcement.onHant && !announcement.onHans) {
+    notify('顯示語言至少要勾選一個', true);
+    return;
+  }
   announcementSaving.value = true;
   try {
     const updated = await api<GeneralSetting>('PUT', '/settings/general', {
       announcementText: announcement.text,
+      announcementTextHans: announcement.textHans,
       announcementEnabled: announcement.enabled,
       announcementTarget: announcementTarget.value,
+      announcementOnWeb: announcement.onWeb,
+      announcementOnIos: announcement.onIos,
+      announcementOnAndroid: announcement.onAndroid,
+      announcementOnHant: announcement.onHant,
+      announcementOnHans: announcement.onHans,
     });
     fillAnnouncement(updated);
     notify('頂部公告已儲存');
@@ -484,9 +525,28 @@ onMounted(loadAll);
           </span>
         </div>
         <label class="field">
-          公告文字
+          公告文字（繁體）
           <input v-model="announcement.text" class="input" maxlength="300" placeholder="例如：系統將於今晚 02:00 進行 10 分鐘維護" />
         </label>
+        <label class="field">
+          簡體文字（選填，留空則由繁體自動轉換）
+          <input v-model="announcement.textHans" class="input" maxlength="300" placeholder="例如：系统将于今晚 02:00 进行 10 分钟维护" />
+        </label>
+        <div class="field">
+          顯示端
+          <div class="row">
+            <label class="row"><input v-model="announcement.onWeb" type="checkbox" /><span>網頁（含微信、WhatsApp 內建瀏覽器）</span></label>
+            <label class="row"><input v-model="announcement.onIos" type="checkbox" /><span>iOS App</span></label>
+            <label class="row"><input v-model="announcement.onAndroid" type="checkbox" /><span>Android App</span></label>
+          </div>
+        </div>
+        <div class="field">
+          顯示給（按司機登入的手機號碼地區：+86 為簡體，+852／+853 為繁體）
+          <div class="row">
+            <label class="row"><input v-model="announcement.onHant" type="checkbox" /><span>繁體用戶（港澳）</span></label>
+            <label class="row"><input v-model="announcement.onHans" type="checkbox" /><span>簡體用戶（內地）</span></label>
+          </div>
+        </div>
         <div class="outreach__target">
           <div class="field">
             點擊指向（選填）

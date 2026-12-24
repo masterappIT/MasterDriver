@@ -36,8 +36,20 @@ export const appSettingUpdateSchema = z
     announcementText: text(300),
     announcementEnabled: z.boolean(),
     announcementTarget: announcementTargetSchema,
+    announcementTextHans: text(300),
+    announcementOnWeb: z.boolean(),
+    announcementOnIos: z.boolean(),
+    announcementOnAndroid: z.boolean(),
+    announcementOnHant: z.boolean(),
+    announcementOnHans: z.boolean(),
   })
-  .partial();
+  .partial()
+  .refine((value) => !(value.announcementOnWeb === false && value.announcementOnIos === false && value.announcementOnAndroid === false), {
+    message: 'ANNOUNCEMENT_CLIENT_REQUIRED',
+  })
+  .refine((value) => !(value.announcementOnHant === false && value.announcementOnHans === false), {
+    message: 'ANNOUNCEMENT_LANGUAGE_REQUIRED',
+  });
 export type AppSettingUpdate = z.infer<typeof appSettingUpdateSchema>;
 
 /** The platform logo as a data URL (PNG, JPEG or WebP, at most 400 KB). */

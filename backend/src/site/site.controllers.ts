@@ -44,9 +44,10 @@ import { z } from 'zod';
 import type { AdminUser } from '../admin/admin-auth.service';
 import { AdminGuard, AdminRoles, CurrentAdmin } from '../admin/admin.guard';
 import { AuditService } from '../admin/audit.service';
-import { AuthGuard, CurrentUser } from '../auth/auth.guard';
+import { AuthGuard, CurrentUser, OptionalAuthGuard } from '../auth/auth.guard';
 import type { SessionUser } from '../auth/auth.service';
 import { apiError } from '../common/errors';
+import { clientOf } from '../observability/telemetry';
 import { ZodPipe } from '../common/zod-pipe';
 import { SiteService } from './site.service';
 
@@ -63,9 +64,14 @@ function seoPage(value: string): SeoPageKey {
 export class PublicSiteController {
   constructor(@Inject(SiteService) private readonly site: SiteService) {}
 
+  /** Signing in is optional: who is asking (and from which end) decides whether the 頂部公告 shows. */
   @Get('settings')
-  settings() {
-    return this.site.publicSettings();
+  @UseGuards(OptionalAuthGuard)
+  settings(@Req() request: Request, @CurrentUser() user?: SessionUser) {
+    return this.site.publicSettings({
+      client: clientOf(request.headers['user-agent'], request.headers['x-md-client']),
+      countryCode: user?.countryCode ?? null,
+    });
   }
 
   @Get('terms')

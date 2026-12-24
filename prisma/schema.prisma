@@ -661,6 +661,14 @@ model AppSetting {
   announcementText    String   @default("")
   announcementEnabled Boolean  @default(false)
   announcementTarget  String   @default("")
+  /// 頂部公告的簡體文案；留空時簡體用戶看到繁體文案自動轉換的結果。
+  announcementTextHans  String  @default("")
+  /// 頂部公告的顯示端（網頁含微信、WhatsApp 內建瀏覽器；App 以 x-md-client 區分）與顯示語言（按手機號碼地區：+86 簡體，其餘繁體）。預設全部顯示。
+  announcementOnWeb     Boolean @default(true)
+  announcementOnIos     Boolean @default(true)
+  announcementOnAndroid Boolean @default(true)
+  announcementOnHant    Boolean @default(true)
+  announcementOnHans    Boolean @default(true)
   updatedAt           DateTime @updatedAt
   updatedBy           String?
 }

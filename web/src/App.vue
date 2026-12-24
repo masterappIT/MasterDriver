@@ -12,9 +12,9 @@ import { network, session } from './api';
 import { unlockOnFirstTouch } from './alert-sound';
 import { onDeferredBoot } from './boot-tier';
 import { launchSplash } from './boot-warmup';
-import { t } from './i18n';
+import { language, t } from './i18n';
 import { closeBanner, describe, inbox, markRead, startNotifications, stopNotifications } from './notifications';
-import { loadSite, site } from './site';
+import { loadSite, refreshSite, site } from './site';
 import { prefetchDriverTabs } from './tab-routes';
 import { toastState } from './toast';
 import { COPYRIGHT } from './copyright';
@@ -36,7 +36,11 @@ const keepAliveInclude = computed(() => (session.user ? KEEP_ALIVE_TABS : []));
 
 const route = useRoute();
 const router = useRouter();
-const announcement = computed(() => site.settings?.announcement ?? null);
+const announcement = computed(() => {
+  const settings = site.settings;
+  if (!settings?.announcement) return null;
+  return language.value === 'zh-Hans' && settings.announcementHans ? settings.announcementHans : settings.announcement;
+});
 const announcementTarget = computed(() => site.settings?.announcementTarget ?? null);
 
 onMounted(() => {
@@ -51,11 +55,13 @@ function openAnnouncement() {
 }
 
 // Notifications arrive on every page while someone is signed in, and stop for whoever signs out.
+// The 頂部公告 can be narrowed to a language by phone region, so the settings are read again for whoever signs in.
 watch(
   () => session.user?.id ?? null,
   (id, previous) => {
     if (previous) stopNotifications();
     if (id) onDeferredBoot(() => startNotifications());
+    if (previous !== undefined && id !== previous) void refreshSite();
   },
   { immediate: true },
 );
