@@ -11,6 +11,10 @@ const httpsUrl = z
   .max(500)
   .refine((value) => value === '' || /^https:\/\/[^\s]+$/i.test(value), { message: 'HTTPS_URL_REQUIRED' });
 
+/** 頂部公告的級別：一般（藍，可關閉）、重要（金）、緊急（紅）。 */
+export const ANNOUNCEMENT_LEVELS = ['INFO', 'IMPORTANT', 'URGENT'] as const;
+export type AnnouncementLevel = (typeof ANNOUNCEMENT_LEVELS)[number];
+
 export const announcementTargetSchema = z
   .string()
   .trim()
@@ -37,6 +41,7 @@ export const appSettingUpdateSchema = z
     announcementEnabled: z.boolean(),
     announcementTarget: announcementTargetSchema,
     announcementTextHans: text(300),
+    announcementLevel: z.enum(ANNOUNCEMENT_LEVELS),
     announcementOnWeb: z.boolean(),
     announcementOnIos: z.boolean(),
     announcementOnAndroid: z.boolean(),

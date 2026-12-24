@@ -79,12 +79,19 @@ function validateExternalTarget(mode: TargetMode, external: string): string | nu
   return null;
 }
 
+type AnnouncementLevel = 'INFO' | 'IMPORTANT' | 'URGENT';
+const LEVEL_OPTIONS: { value: AnnouncementLevel; label: string }[] = [
+  { value: 'INFO', label: '一般（藍色，司機可關閉）' },
+  { value: 'IMPORTANT', label: '重要（金色，不可關閉）' },
+  { value: 'URGENT', label: '緊急（紅色，不可關閉）' },
+];
 const AUDIENCE_KEYS = ['onWeb', 'onIos', 'onAndroid', 'onHant', 'onHans'] as const;
 type AudienceKey = (typeof AUDIENCE_KEYS)[number];
 
 interface GeneralSetting {
   announcementText: string;
   announcementTextHans: string;
+  announcementLevel: AnnouncementLevel;
   announcementEnabled: boolean;
   announcementTarget: string;
   announcementOnWeb: boolean;
@@ -99,6 +106,7 @@ interface GeneralSetting {
 const announcement = reactive({
   text: '',
   textHans: '',
+  level: 'IMPORTANT' as AnnouncementLevel,
   enabled: false,
   onWeb: true,
   onIos: true,
@@ -109,7 +117,7 @@ const announcement = reactive({
   targetInternal: DEFAULT_INTERNAL_TARGET,
   targetExternal: '',
 });
-const announcementSaved = reactive({ text: '', textHans: '', enabled: false, targetUrl: '', onWeb: true, onIos: true, onAndroid: true, onHant: true, onHans: true });
+const announcementSaved = reactive({ text: '', textHans: '', level: 'IMPORTANT' as AnnouncementLevel, enabled: false, targetUrl: '', onWeb: true, onIos: true, onAndroid: true, onHant: true, onHans: true });
 const announcementMeta = ref<{ updatedAt: string; updatedBy: string | null } | null>(null);
 const announcementSaving = ref(false);
 const announcementTarget = computed(() =>
@@ -119,6 +127,7 @@ const announcementDirty = computed(
   () =>
     announcement.text !== announcementSaved.text ||
     announcement.textHans !== announcementSaved.textHans ||
+    announcement.level !== announcementSaved.level ||
     AUDIENCE_KEYS.some((key) => announcement[key] !== announcementSaved[key]) ||
     announcement.enabled !== announcementSaved.enabled ||
     announcementTarget.value !== announcementSaved.targetUrl,
@@ -129,6 +138,7 @@ function fillAnnouncement(setting: GeneralSetting) {
   const parsed = parseTarget(savedTarget);
   announcement.text = setting.announcementText;
   announcement.textHans = setting.announcementTextHans ?? '';
+  announcement.level = setting.announcementLevel ?? 'IMPORTANT';
   announcement.enabled = setting.announcementEnabled;
   announcement.targetMode = parsed.mode;
   announcement.targetInternal = parsed.internal;
@@ -140,6 +150,7 @@ function fillAnnouncement(setting: GeneralSetting) {
   announcement.onHans = setting.announcementOnHans ?? true;
   announcementSaved.text = setting.announcementText;
   announcementSaved.textHans = setting.announcementTextHans ?? '';
+  announcementSaved.level = announcement.level;
   for (const key of AUDIENCE_KEYS) announcementSaved[key] = announcement[key];
   announcementSaved.enabled = setting.announcementEnabled;
   announcementSaved.targetUrl = savedTarget;
@@ -150,6 +161,7 @@ function resetAnnouncement() {
   const parsed = parseTarget(announcementSaved.targetUrl);
   announcement.text = announcementSaved.text;
   announcement.textHans = announcementSaved.textHans;
+  announcement.level = announcementSaved.level;
   for (const key of AUDIENCE_KEYS) announcement[key] = announcementSaved[key];
   announcement.enabled = announcementSaved.enabled;
   announcement.targetMode = parsed.mode;
@@ -180,6 +192,7 @@ async function saveAnnouncement() {
     const updated = await api<GeneralSetting>('PUT', '/settings/general', {
       announcementText: announcement.text,
       announcementTextHans: announcement.textHans,
+      announcementLevel: announcement.level,
       announcementEnabled: announcement.enabled,
       announcementTarget: announcementTarget.value,
       announcementOnWeb: announcement.onWeb,
@@ -532,6 +545,10 @@ onMounted(loadAll);
           簡體文字（選填，留空則由繁體自動轉換）
           <input v-model="announcement.textHans" class="input" maxlength="300" placeholder="例如：系统将于今晚 02:00 进行 10 分钟维护" />
         </label>
+        <div class="field">
+          級別
+          <AdminSelect v-model="announcement.level" :options="LEVEL_OPTIONS" block aria-label="頂部公告級別" />
+        </div>
         <div class="field">
           顯示端
           <div class="row">

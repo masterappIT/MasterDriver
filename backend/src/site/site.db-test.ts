@@ -327,12 +327,17 @@ test('the announcement narrows to the ends and the languages ticked, and carries
   const everyone = await ctx.site.publicSettings(web);
   assert.equal(everyone.announcement, '系統維護');
   assert.equal(everyone.announcementHans, '系统维护');
+  assert.equal(everyone.announcementLevel, 'IMPORTANT');
+  await ctx.site.updateAppSetting({ announcementLevel: 'URGENT' }, 'test');
+  assert.equal((await ctx.site.publicSettings(web)).announcementLevel, 'URGENT');
+  await ctx.site.updateAppSetting({ announcementLevel: 'IMPORTANT' }, 'test');
   assert.equal((await ctx.site.publicSettings(ios)).announcement, '系統維護');
 
   await ctx.site.updateAppSetting({ announcementOnIos: false }, 'test');
   assert.equal((await ctx.site.publicSettings(ios)).announcement, null);
   assert.equal((await ctx.site.publicSettings(ios)).announcementTarget, null);
   assert.equal((await ctx.site.publicSettings(ios)).announcementHans, null);
+  assert.equal((await ctx.site.publicSettings(ios)).announcementLevel, null);
   assert.equal((await ctx.site.publicSettings(web)).announcement, '系統維護');
 
   await ctx.site.updateAppSetting({ announcementOnHant: false }, 'test');

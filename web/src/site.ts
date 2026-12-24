@@ -16,6 +16,7 @@ interface PublicSettings {
   announcement: string | null;
   /** Simplified wording, when the admin wrote one; otherwise `announcement` is converted. */
   announcementHans?: string | null;
+  announcementLevel?: 'INFO' | 'IMPORTANT' | 'URGENT' | null;
   announcementTarget?: string | null;
   appReleases?: {
     android: AppReleaseInfo | null;

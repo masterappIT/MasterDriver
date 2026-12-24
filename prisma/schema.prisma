@@ -649,6 +649,13 @@ model AdminAuditLog {
 // Site settings, SEO, ad slots and sales leads — all edited in the platform admin.
 // ---------------------------------------------------------------------------
 
+/// 頂部公告的級別：一般（藍，可關閉）、重要（金）、緊急（紅）。
+enum AnnouncementLevel {
+  INFO
+  IMPORTANT
+  URGENT
+}
+
 /// General settings shown in the driver app and on public pages.
 model AppSetting {
   id                  String   @id @default("default")
@@ -669,6 +676,8 @@ model AppSetting {
   announcementOnAndroid Boolean @default(true)
   announcementOnHant    Boolean @default(true)
   announcementOnHans    Boolean @default(true)
+  /// 現有公告原本是金色，所以預設為 IMPORTANT。
+  announcementLevel     AnnouncementLevel @default(IMPORTANT)
   updatedAt           DateTime @updatedAt
   updatedBy           String?
 }

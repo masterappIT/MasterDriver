@@ -51,9 +51,10 @@ function close() {
   gap: var(--space-xs);
   margin-bottom: var(--space-md);
   padding: var(--space-xs) var(--space-xs) var(--space-xs) var(--space-md);
-  border: 1px solid rgba(31, 95, 214, 0.22);
+  border: 1px solid var(--color-card-border);
   border-radius: 14px;
-  background: var(--color-tint);
+  background: var(--color-card);
+  box-shadow: var(--shadow-card);
 }
 .app-download__main {
   display: flex;
@@ -84,11 +85,9 @@ function close() {
 }
 .app-download__go {
   flex: none;
-  padding: 6px 14px;
-  border-radius: var(--radius-pill);
-  background: var(--color-primary);
-  color: var(--color-on-primary);
-  font-size: var(--font-caption);
+  padding: 6px var(--space-sm);
+  color: var(--color-primary);
+  font-size: var(--font-label);
   font-weight: 700;
 }
 .app-download__close {

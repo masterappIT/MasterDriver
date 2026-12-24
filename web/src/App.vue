@@ -12,6 +12,14 @@ import { network, session } from './api';
 import { unlockOnFirstTouch } from './alert-sound';
 import { onDeferredBoot } from './boot-tier';
 import { launchSplash } from './boot-warmup';
+import {
+  announcementDismissKey,
+  announcementDismissible,
+  announcementStorage,
+  dismissAnnouncement,
+  readDismissedAnnouncement,
+  type AnnouncementLevel,
+} from './announcement-dismiss';
 import { language, t } from './i18n';
 import { closeBanner, describe, inbox, markRead, startNotifications, stopNotifications } from './notifications';
 import { loadSite, refreshSite, site } from './site';
@@ -42,6 +50,20 @@ const announcement = computed(() => {
   return language.value === 'zh-Hans' && settings.announcementHans ? settings.announcementHans : settings.announcement;
 });
 const announcementTarget = computed(() => site.settings?.announcementTarget ?? null);
+const announcementLevel = computed<AnnouncementLevel>(() => site.settings?.announcementLevel ?? 'IMPORTANT');
+const announcementDismissable = computed(() => announcementDismissible(announcementLevel.value));
+const announcementKey = computed(() =>
+  announcementDismissKey(announcementLevel.value, site.settings?.announcement ?? '', site.settings?.announcementHans),
+);
+const dismissedAnnouncement = ref(readDismissedAnnouncement(announcementStorage()));
+const announcementShown = computed(
+  () => Boolean(announcement.value) && !(announcementDismissable.value && dismissedAnnouncement.value === announcementKey.value),
+);
+
+function closeAnnouncement() {
+  dismissAnnouncement(announcementKey.value, announcementStorage());
+  dismissedAnnouncement.value = announcementKey.value;
+}
 
 onMounted(() => {
   unlockOnFirstTouch();
@@ -117,13 +139,22 @@ async function openBanner() {
 
 <template>
   <AppLaunchSplash v-if="launchSplash.active" />
-  <div v-if="announcement && route.meta.app" class="announcement-wrap">
-    <button v-if="announcementTarget" type="button" class="announcement announcement--clickable" @click="openAnnouncement">
-      <span class="announcement__text">{{ t(announcement) }}</span>
-      <AppIcon name="chevron" :size="16" class="announcement__arrow" />
-    </button>
-    <div v-else class="announcement">
-      <span class="announcement__text">{{ t(announcement) }}</span>
+  <div v-if="announcementShown && route.meta.app" class="announcement-wrap">
+    <div class="announcement" :class="`announcement--${announcementLevel.toLowerCase()}`" :role="announcementLevel === 'URGENT' ? 'alert' : 'status'">
+      <component
+        :is="announcementTarget ? 'button' : 'div'"
+        class="announcement__main"
+        :class="{ 'announcement--clickable': announcementTarget }"
+        :type="announcementTarget ? 'button' : undefined"
+        @click="announcementTarget ? openAnnouncement() : undefined"
+      >
+        <AppIcon :name="announcementLevel === 'INFO' ? 'info' : 'error'" :size="20" class="announcement__icon" />
+        <span class="announcement__text">{{ t(announcement ?? '') }}</span>
+        <AppIcon v-if="announcementTarget" name="chevron" :size="16" class="announcement__arrow" />
+      </component>
+      <button v-if="announcementDismissable" type="button" class="announcement__close" :aria-label="t('關閉')" @click="closeAnnouncement">
+        <AppIcon name="close" :size="18" />
+      </button>
     </div>
   </div>
   <RouterView v-slot="{ Component, route: viewRoute }">
@@ -209,23 +240,49 @@ async function openBanner() {
 .announcement {
   display: flex;
   align-items: center;
-  justify-content: center;
-  gap: var(--space-xs);
   width: 100%;
   min-height: 40px;
-  padding: var(--space-sm) var(--space-md);
-  border: 1px solid rgba(230, 162, 6, 0.28);
+  padding: 2px var(--space-xs) 2px 0;
+  border: 1px solid rgba(230, 162, 6, 0.35);
   border-radius: var(--radius-input);
   background: var(--color-gold-tint);
   color: var(--color-gold-ink);
   font-size: var(--font-label);
-  line-height: 1.4;
-  text-align: center;
+  line-height: 1.45;
+}
+.announcement--info {
+  border-color: rgba(31, 95, 214, 0.25);
+  background: var(--color-tint);
+  color: var(--color-primary-dark);
+}
+.announcement--info .announcement__icon {
+  color: var(--color-primary);
+}
+.announcement--important .announcement__icon {
+  color: var(--color-gold);
+}
+.announcement--urgent {
+  border-color: rgba(192, 58, 58, 0.3);
+  background: var(--color-error-tint);
+  color: #9b2c2c;
+}
+.announcement--urgent .announcement__icon {
+  color: var(--color-error);
+}
+.announcement__main {
+  display: flex;
+  flex: 1;
+  align-items: flex-start;
+  gap: var(--space-sm);
+  min-width: 0;
+  padding: var(--space-sm) var(--space-sm) var(--space-sm) var(--space-md);
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
 }
 .announcement--clickable {
-  font: inherit;
-  font-size: var(--font-label);
-  line-height: 1.4;
   cursor: pointer;
   transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.14s ease;
 }
@@ -233,11 +290,37 @@ async function openBanner() {
   transform: scale(0.99);
   opacity: 0.88;
 }
+.announcement__icon {
+  flex: none;
+  margin-top: 1px;
+}
+/* A long announcement takes two lines at most, so the page below is not pushed away. */
 .announcement__text {
+  flex: 1;
   min-width: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
 }
 .announcement__arrow {
+  flex: none;
+  align-self: center;
   opacity: 0.72;
+}
+.announcement__close {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  opacity: 0.55;
 }
 .announcement-wrap + :deep(.page) {
   padding-top: var(--space-md);

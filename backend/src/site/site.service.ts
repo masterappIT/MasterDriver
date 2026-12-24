@@ -353,6 +353,7 @@ export class SiteService {
       support: { wechatId: setting.supportWechatId || null, whatsapp: setting.supportWhatsapp || null },
       announcement: announcementOn ? setting.announcementText : null,
       /** The Simplified wording; empty means Simplified readers get `announcement` converted. */
+      announcementLevel: announcementOn ? setting.announcementLevel : null,
       announcementHans: announcementOn && setting.announcementTextHans ? setting.announcementTextHans : null,
       announcementTarget: announcementOn && setting.announcementTarget ? setting.announcementTarget : null,
       appReleases: {
