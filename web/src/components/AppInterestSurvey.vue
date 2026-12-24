@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue';
+import { onBeforeUnmount, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import {
   APP_INTEREST_CHOICES,
@@ -25,6 +25,10 @@ const choices = ref<AppInterestChoice[]>([]);
 const note = ref('');
 const sending = ref(false);
 let askedFor: string | null = null;
+
+// Tell the 下載 App 橫幅 to wait while this question is up.
+watch(asking, (value) => (popups.appInterestAsking = value), { immediate: true });
+onBeforeUnmount(() => (popups.appInterestAsking = false));
 
 // Asked once for each signed-in driver, once the 更新說明彈窗 is out of the way (none, or closed).
 watch(

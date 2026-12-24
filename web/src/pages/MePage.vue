@@ -266,6 +266,7 @@ onActivated(() => {
         </span>
         <AppIcon name="chevron" class="me__row-arrow" />
       </button>
+      <MenuRow v-if="!isNativeApp" href="/download/" icon="download" :title="t('下載 App')" :detail="t('新單通知更即時，登入更方便')" />
       <MenuRow to="/support" icon="chat" :title="t('聯絡客服')" :detail="supportContacts || undefined" :count="unread.support" />
       <div class="me__line">
         <span class="me__line-lead"><AppIcon name="language" class="me__row-icon" />{{ t('介面語言') }}</span>

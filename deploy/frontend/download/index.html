@@ -25,6 +25,7 @@
 <meta property="og:image:alt" content="MasterDriver 司機幫 App 圖示：iPhone、Android 手機 App">
 <meta name="twitter:card" content="summary">
 <meta name="color-scheme" content="only light">
+<!-- 手機瀏覽器頂部安全區（狀態列）取這個顏色，必須等於 --paper；頁面背景是同一個純色，兩者無接縫（做法同 dualplate）。 -->
 <meta name="theme-color" content="#EDF2F7">
 <!-- App Store 正式上架取得 App ID 後取消註解，在 iPhone Safari 頂部顯示「在 App Store 打開」橫額：
 <meta name="apple-itunes-app" content="app-id=YOUR_APP_ID, app-argument=https://masterdriverapp.masterappinc.com/">
@@ -58,10 +59,8 @@
   html, body { margin: 0; }
   body {
     min-height: 100vh; min-height: 100svh; display: flex; flex-direction: column;
-    background:
-      radial-gradient(640px 420px at 16% 12%, rgba(31, 95, 214, .11), transparent 70%),
-      radial-gradient(560px 420px at 86% 84%, rgba(14, 159, 154, .10), transparent 72%),
-      var(--paper);
+    /* 純色底，與 theme-color 相同：手機頂部安全區（狀態列）與頁面無接縫（做法同 dualplate） */
+    background: var(--paper);
     color: var(--ink);
     font-family: -apple-system, "PingFang TC", "Microsoft JhengHei", "Noto Sans TC", sans-serif;
     -webkit-font-smoothing: antialiased; -webkit-tap-highlight-color: transparent;

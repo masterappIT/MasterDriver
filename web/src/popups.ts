@@ -9,4 +9,6 @@ export const popups = reactive({
   updateNotice: 'none' as 'pending' | 'none' | 'shown',
   closeUpdateNotice: null as (() => void) | null,
   appUpdateRequired: false,
+  /** The App 意向問卷 is asking right now; the 下載 App 橫幅 waits until it is answered or skipped. */
+  appInterestAsking: false,
 });

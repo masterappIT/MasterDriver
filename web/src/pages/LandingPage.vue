@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { api } from '../api';
+import AppDownloadBanner from '../components/AppDownloadBanner.vue';
 import AppIcon from '../components/AppIcon.vue';
 import BrandPanel from '../components/BrandPanel.vue';
 import PlateTag from '../components/PlateTag.vue';
@@ -166,6 +167,7 @@ onMounted(async () => {
     <main class="landing__body">
       <!-- The one thing to do on this page: the only button. -->
       <section class="landing__hero">
+        <AppDownloadBanner />
         <!-- The brand mark above already names us; this line says who it is for. -->
         <p class="landing__name">{{ t('跨境司機的派單工具') }}</p>
         <h1>{{ t('有單就派，') }}<br />{{ t('有空就接') }}</h1>

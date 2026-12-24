@@ -2,6 +2,7 @@
 import { onBeforeUnmount, onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import mark from '../assets/brand/masterdriver-mark-light.svg';
+import AppDownloadBanner from '../components/AppDownloadBanner.vue';
 import AppIcon from '../components/AppIcon.vue';
 import SignInForm from '../components/SignInForm.vue';
 import { language, setLanguage, t } from '../i18n';
@@ -147,6 +148,7 @@ function done() {
         </header>
 
         <SignInForm @step="sent = $event" @signed-in="done" />
+        <AppDownloadBanner class="login__download" />
       </div>
 
       <footer class="login__foot">
@@ -176,6 +178,9 @@ html.login-viewport body {
 </style>
 
 <style scoped>
+.login__sheet-body .login__download {
+  margin: var(--space-lg) 0 0;
+}
 .login-status,
 .login {
   --login-stage-top: #3b7de6;

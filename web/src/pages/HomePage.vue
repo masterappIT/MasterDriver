@@ -4,6 +4,7 @@ import { api, ApiError, errorText, session } from '../api';
 import { onDeferredBoot } from '../boot-tier';
 import { dataVersion } from '../cache-events';
 import AdBanner from '../components/AdBanner.vue';
+import AppDownloadBanner from '../components/AppDownloadBanner.vue';
 import AppIcon from '../components/AppIcon.vue';
 import HomeFlightCard, { type TripFlightShortcut } from '../components/HomeFlightCard.vue';
 import NotificationBell from '../components/NotificationBell.vue';
@@ -260,6 +261,8 @@ onBeforeUnmount(() => {
     <div v-else-if="offlineAt" class="notice" role="status">
       {{ t(`離線顯示（上次更新於 ${shortTime(offlineAt)}），連線後自動更新`) }}
     </div>
+
+    <AppDownloadBanner />
 
     <!-- Only when something is waiting; compact strip so the next trip stays above the fold. -->
     <section v-if="waiting" class="home__waiting" role="status">
