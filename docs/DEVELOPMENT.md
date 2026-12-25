@@ -42,7 +42,7 @@ npm run dev:web
 ```
 
 - 網頁在 `http://localhost:5180`（與 `.env` 的 `PUBLIC_BASE_URL` 一致，派單連結和乘客確認連結會打開這裡）。
-- 頁面：`/` 平台首頁（未登入時顯示；登入後轉到 `/app`）、`/legal/terms` 與 `/legal/privacy`（後台「一般設定」的條款內容）、`/p/:code` 名片頁（公開，可預約）、`/b/:code` 乘客的預約連結、`/app/profile-page` 編輯名片頁、`/app/bookings` 與 `/app/bookings/:id` 司機的預約、`/o/:code` 搶單頁、`/c/:confirmCode` 乘客確認頁（不用登入、不放廣告、不顯示出單價）、`/login`、`/app` 首頁、`/app/pool` 接單池（要先有司機資料）、`/app/new` 發單、`/app/orders` 我的單、`/app/orders/:id` 單詳情與分享文字、`/app/me` 我的。
+- 頁面：`/` 平台首頁（未登入時顯示；登入後轉到 `/app`）、`/legal/terms` 與 `/legal/privacy`（後台「一般設定」的條款內容）、`/p/:code` 名片頁（公開，可預約）、`/b/:code` 乘客的預約連結、`/app/profile-page` 編輯名片頁、`/app/bookings` 與 `/app/bookings/:id` 司機的預約、`/o/:code` 搶單頁、`/c/:confirmCode` 乘客確認頁（不用登入、不放廣告、不顯示出單價）、`/login`、`/app` 首頁、`/app/flights` 香港機場航班全表、`/app/pool` 接單池（要先有司機資料）、`/app/new` 發單、`/app/orders` 我的單、`/app/orders/:id` 單詳情與分享文字、`/app/me` 我的。
 - 發單頁最上方的「一句話發單」用 `shared/src/quick-order.ts` 解析（時間、起終點、座位、人數、行李、價格、備註；繁簡皆可），只負責填入下方表格，不會直接發出。測試案例取自實際的微信群訊息。
 - 平台首頁與名片頁的標題、描述與分享圖套用後台「SEO」設定。nginx 依 User-Agent 分流：聊天軟體的連結預覽爬蟲送到 `/api/public/link-preview`，搜尋引擎爬蟲（Googlebot、Baiduspider、bingbot 等）送到 `/api/public/search-page` 直接輸出含內容與 index／noindex 規則的 HTML，後台開放收錄時並提供 `/sitemap.xml`（見 `docs/DECISIONS.md` 2026-10-22）；搶單頁（`/o/`）、乘客確認頁（`/c/`）、拼車（`/r/`、`/s/`）、特價車（`/d/`）、司機端與後台固定 `noindex`。
 - Logo 在後台「一般設定」上傳，存在資料庫（`SiteLogo`），由 `BrandMark` 元件顯示在首頁、登入頁、搶單頁；網址帶版本，換了 Logo 會立即更新。
@@ -234,6 +234,7 @@ npm run billing -- --top-up --phone=+852:91234567 --amount=100 --note="轉數快
 | `GET /api/c/:confirmCode/trip-group/qr`、`GET /api/c/:confirmCode/driver-photos/:id` | — | 乘客看的行程群二維碼（未取消、未過期）與接送司機的車輛照片（只限現在接這張單或其接駁段的司機） |
 | `GET /api/c/:confirmCode/payment-methods/:id/qr` | — | 乘客看的收款碼圖片：只限該單顯示收款方式、未取消，且收款方式屬於出單者 |
 | `POST /api/c/:confirmCode/confirm` | — | 乘客按確認；接駁行程一次確認全部未取消的段 |
+| `GET /api/flights/hkg` | 要 | 香港國際機場（HKG）即時航班查詢（參數 `date`、`direction=all\|arrival\|departure`、`q`、`lang`、`limit`；支援繁簡城市名、共享航班與去前導零精準比對、按有效時間排跨午夜航班；90 秒快取加 30 分鐘上游異常過期快取降級 `stale: true`） |
 
 ### 公開資料（司機端與公開頁面用，不用登入）
 
@@ -300,6 +301,10 @@ npm run billing -- --top-up --phone=+852:91234567 --amount=100 --note="轉數快
        npm run upload:ios
        ```
      - 常用參數：`-- --archive-only`（只執行 `xcodebuild archive` 產出 `app/ios/build/MasterDriver.xcarchive`，不上傳）、`-- --skip-sync`（略過 `npm run sync:app`）。
+     - 若 `exportArchive` 階段因 ASC API Key 尚未開通 **Cloud Managed Distribution Certificates** 而失敗（但 `archive` 已成功），可直接改用本機 Xcode 已登入的 Apple Developer 帳號上傳已封存的 `MasterDriver.xcarchive`（不帶 `-authenticationKey*`）：
+       ```bash
+       rm -rf app/ios/build/export && xcodebuild -exportArchive -archivePath app/ios/build/MasterDriver.xcarchive -exportOptionsPlist app/ios/ExportOptions.plist -exportPath app/ios/build/export -allowProvisioningUpdates
+       ```
    - **方式 B：Xcode 手動封存上傳（備選）**
      - 在專案根目錄執行正式環境同步（不帶本機 `VITE_API_ORIGIN`，預設指向 `https://masterdriverapp.masterappinc.com`）：
        ```bash
@@ -319,12 +324,17 @@ npm run billing -- --top-up --phone=+852:91234567 --amount=100 --note="轉數快
      keyPassword=你的Key密碼
      ```
    - 如啟用 FCM 背景推播，將 Firebase 下載的 `google-services.json` 放至 `app/android/app/google-services.json`（已列入 `.gitignore`）。
-   - 同步並編譯正式簽章包：
+   - 同步並編譯正式簽章包（`:capacitor-filesystem` 需要 **JDK 21 toolchain**，請明確指定 `JAVA_HOME`）：
      ```bash
      npm run build:web:app && npm --prefix app run sync:android
-     cd app/android && ./gradlew assembleRelease bundleRelease
+     JAVA_HOME="$HOME/.gradle/jdks/jdk-21/Contents/Home" bash -lc 'cd app/android && ./gradlew assembleRelease bundleRelease'
      ```
-     - 官網下載頁 APK：`app/android/app/build/outputs/apk/release/app-release.apk`（上傳至主機 `/srv/apps/masterdriver/download/masterdriver.apk`）
+     - 官網下載頁 APK：`app/android/app/build/outputs/apk/release/app-release.apk`（經 `masterapp-prod` 原子覆蓋至 `/srv/apps/masterdriver/download/masterdriver.apk`，完成後以 `curl -I` 核對 `content-length`）：
+       ```bash
+       scp app/android/app/build/outputs/apk/release/app-release.apk masterapp-prod:/tmp/masterdriver.apk.tmp && \
+       ssh masterapp-prod 'sudo mv -f /tmp/masterdriver.apk.tmp /srv/apps/masterdriver/download/masterdriver.apk && sudo chown root:root /srv/apps/masterdriver/download/masterdriver.apk && sudo chmod 644 /srv/apps/masterdriver/download/masterdriver.apk' && \
+       curl --fail --silent --show-error -I https://masterdriverapp.masterappinc.com/download/masterdriver.apk
+       ```
      - Google Play AAB：`app/android/app/build/outputs/bundle/release/app-release.aab`
    - 讀取簽章憑證 SHA-256 指紋並填入 `web/public/.well-known/assetlinks.json` 以啟用 Android App Links 自動喚醒：
      ```bash
