@@ -43,7 +43,14 @@ async function copyStatus() {
       <div class="flight-row__identity">
         <strong class="flight-row__no">{{ item.flightNo }}</strong>
         <span v-if="props.showDirection" class="flight-row__dir" :class="`flight-row__dir--${item.direction}`">
-          {{ t(item.direction === 'arrival' ? '抵港' : '離港') }}
+          {{ t(item.airport === 'MFM' ? (item.direction === 'arrival' ? '抵澳' : '離澳') : item.direction === 'arrival' ? '抵港' : '離港') }}
+        </span>
+        <span
+          v-else
+          class="flight-row__airport"
+          :class="item.airport === 'MFM' ? 'flight-row__airport--mfm' : 'flight-row__airport--hkg'"
+        >
+          {{ t(item.airport === 'MFM' ? '澳門' : '香港') }}
         </span>
       </div>
       <span class="flight-row__status" :class="`flight-row__status--${statusTone}`">
@@ -144,6 +151,22 @@ async function copyStatus() {
 .flight-row__dir--departure {
   background: var(--color-tint);
   color: var(--color-primary-dark);
+}
+.flight-row__airport {
+  flex: none;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.flight-row__airport--hkg {
+  background: var(--color-tint);
+  color: var(--color-primary-dark);
+}
+.flight-row__airport--mfm {
+  background: var(--color-gold-tint);
+  color: var(--color-gold-ink);
 }
 .flight-row__status {
   display: inline-flex;

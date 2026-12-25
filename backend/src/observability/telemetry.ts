@@ -149,6 +149,8 @@ export function sceneOf(method: string | undefined, path: string): string | null
   if (path.startsWith('/api/public/profiles')) return '乘客名片頁';
   if (path.startsWith('/api/public/bookings')) return '乘客預約頁';
 
+  if (path === '/api/flights') return '查機場航班';
+  if (path.startsWith('/api/flights/mfm')) return '查澳門航班';
   if (path.startsWith('/api/flights')) return '查香港航班';
   if (path === '/api/me/profile') return '司機資料';
   if (path.startsWith('/api/me/group-invites')) return '派單群設定';

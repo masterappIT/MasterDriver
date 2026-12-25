@@ -73,10 +73,18 @@ function fallbackScheduledStatus(lang: FlightLang): string {
 export function classifyFlightStatusTone(status: string): FlightStatusTone {
   if (/取消|Cancelled/i.test(status)) return 'cancelled';
   if (/延誤|延误|Delayed|轉飛|转飞|改道|Diverted/i.test(status)) return 'delayed';
-  if (/到閘口|到闸口|著陸|着陆|已降落|已抵港|At gate|Landed|啟航|启航|已起飛|已起飞|已離港|已离港|^Dep\b/i.test(status)) {
+  if (
+    /到閘口|到闸口|著陸|着陆|已降落|已抵港|已離澳|已抵澳|離澳|抵澳|At gate|Landed|Departed|啟航|启航|已起飛|已起飞|已離港|已离港|^Dep\b/i.test(
+      status,
+    )
+  ) {
     return 'arrived';
   }
-  if (/預計|预计|Est|預備登機|预备登机|登機|登机|Boarding|閘口|闸口|Gate|最後召集|最后召集|計劃|计划|Scheduled/i.test(status)) {
+  if (
+    /預計|预计|Est|預備登機|预备登机|登機|登机|Boarding|閘口|闸口|Gate|最後召集|最后召集|計劃|计划|Scheduled|更改時間|更改时间|Reschedule|櫃[檯台]|柜[台檯]|Check-?in|Counter|開放|开放|預定|预定|準時|准时|On time/i.test(
+      status,
+    )
+  ) {
     return 'scheduled';
   }
   return 'neutral';

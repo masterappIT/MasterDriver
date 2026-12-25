@@ -57,7 +57,9 @@ test('sceneOf classifies routes into scenarios and marks passive polling paths',
   assert.equal(sceneOf('PATCH', '/api/orders/:id/settlement'), '標記收款／結清');
   assert.equal(sceneOf('POST', '/api/o/:code/claim'), '搶單');
   assert.equal(sceneOf('POST', '/api/c/:confirmCode/confirm'), '乘客確認行程');
+  assert.equal(sceneOf('GET', '/api/flights'), '查機場航班');
   assert.equal(sceneOf('GET', '/api/flights/hkg'), '查香港航班');
+  assert.equal(sceneOf('GET', '/api/flights/mfm'), '查澳門航班');
   assert.equal(sceneOf('GET', '/api/public/profiles/:code'), '乘客名片頁');
   assert.equal(sceneOf('GET', '/api/public/deals/:code'), '乘客特價車頁');
   assert.equal(sceneOf('GET', '/api/admin/users'), '後台管理');

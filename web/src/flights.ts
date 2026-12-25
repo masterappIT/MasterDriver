@@ -1,6 +1,8 @@
 import { api } from './api';
 import { language } from './i18n';
 
+export type FlightAirport = 'HKG' | 'MFM';
+export type FlightProviderName = 'HKIA' | 'AACM';
 export type FlightDirection = 'arrival' | 'departure';
 export type FlightQueryDirection = 'all' | FlightDirection;
 export type FlightStatusTone = 'arrived' | 'scheduled' | 'delayed' | 'cancelled' | 'neutral';
@@ -11,8 +13,8 @@ export interface FlightAirportRef {
 }
 
 export interface FlightItem {
-  provider: 'HKIA';
-  airport: 'HKG';
+  provider: FlightProviderName;
+  airport: FlightAirport;
   date: string;
   direction: FlightDirection;
   time: string;
@@ -32,7 +34,9 @@ export interface FlightItem {
 }
 
 export interface FlightQueryResult {
-  airport: 'HKG';
+  airport: FlightAirport | 'ALL';
+  airports?: FlightAirport[];
+  unavailableAirports?: FlightAirport[];
   date: string;
   direction: FlightQueryDirection;
   query: string;
@@ -77,8 +81,9 @@ function parseHkLocalMs(dateStr: string, timeStr: string): number | null {
   return dayMs + (hour * 60 + minute) * MINUTE_MS - HK_OFFSET_MS;
 }
 
-/** Parses the HKIA status time (with optional "(DD/MM/YYYY)") as a UTC epoch ms timestamp. */
+/** Parses the status time (with optional "(DD/MM/YYYY)") as a UTC epoch ms timestamp. */
 export function parseFlightStatusTimestampMs(item: FlightItem): number | null {
+  if (/櫃[檯台]|柜[台檯]|Check-?in|Counter/i.test(item.status)) return null;
   const match = /(\d{2}):(\d{2})(?:\s*\((\d{2})\/(\d{2})\/(\d{4})\))?/.exec(item.status);
   if (!match) return null;
   const timeStr = `${match[1]}:${match[2]}`;
@@ -226,7 +231,13 @@ export function adjacentFlightDates(
 export function mergeFlightBoards(
   boards: FlightQueryResult[],
   requestedDate: string,
-): { flights: FlightItem[]; lastUpdatedAt: string | null; stale: boolean } {
+): {
+  flights: FlightItem[];
+  lastUpdatedAt: string | null;
+  stale: boolean;
+  airports: FlightAirport[];
+  unavailableAirports: FlightAirport[];
+} {
   const flights = boards.flatMap((board) => board.flights);
   flights.sort((a, b) => {
     const aTs = parseFlightStatusTimestampMs(a) ?? parseHkLocalMs(a.date || requestedDate, a.time) ?? Number.MAX_SAFE_INTEGER;
@@ -238,17 +249,37 @@ export function mergeFlightBoards(
     return a.flightNo.localeCompare(b.flightNo);
   });
 
-  const lastUpdatedAt =
-    boards
-      .map((board) => board.lastUpdatedAt)
-      .filter((value): value is string => value !== null)
-      .sort()
-      .pop() ?? null;
+  let lastUpdatedAt: string | null = null;
+  let lastUpdatedMs = Number.NEGATIVE_INFINITY;
+  for (const board of boards) {
+    if (!board.lastUpdatedAt) continue;
+    const ms = Date.parse(board.lastUpdatedAt);
+    if (Number.isNaN(ms)) continue;
+    if (ms > lastUpdatedMs) {
+      lastUpdatedMs = ms;
+      lastUpdatedAt = board.lastUpdatedAt;
+    }
+  }
+
+  const airportSet = new Set<FlightAirport>();
+  const unavailableSet = new Set<FlightAirport>();
+  for (const board of boards) {
+    if (board.airports) {
+      for (const code of board.airports) airportSet.add(code);
+    } else if (board.airport !== 'ALL') {
+      airportSet.add(board.airport);
+    }
+    if (board.unavailableAirports) {
+      for (const code of board.unavailableAirports) unavailableSet.add(code);
+    }
+  }
 
   return {
     flights,
     lastUpdatedAt,
     stale: boards.some((board) => Boolean(board.stale)),
+    airports: [...airportSet],
+    unavailableAirports: [...unavailableSet],
   };
 }
 
@@ -294,7 +325,7 @@ export function matchesFlightFilter(
     }
   }
   for (const airport of [...item.origin, ...item.destination]) {
-    if (airport.code.includes(qNorm) || airport.name.toLowerCase().includes(qLower)) {
+    if ((Boolean(airport.code) && airport.code.includes(qNorm)) || airport.name.toLowerCase().includes(qLower)) {
       return true;
     }
     if (normalizeText && normalizeText(airport.name).toLowerCase().includes(qNormText)) {
@@ -305,19 +336,21 @@ export function matchesFlightFilter(
 }
 
 function formatAirportShort(airport: FlightAirportRef): string {
-  if (!airport.name || airport.name === airport.code) return airport.code;
+  if (!airport.code || airport.name === airport.code) return airport.name || airport.code || '—';
+  if (!airport.name) return airport.code;
   return `${airport.name} (${airport.code})`;
 }
 
 export function flightRouteParts(item: FlightItem): { from: string; to: string } {
+  const home = item.airport === 'MFM' ? '澳門' : '香港';
   if (item.direction === 'arrival') {
     return {
       from: item.origin.map(formatAirportShort).join(' / ') || '—',
-      to: '香港',
+      to: home,
     };
   }
   return {
-    from: '香港',
+    from: home,
     to: item.destination.map(formatAirportShort).join(' / ') || '—',
   };
 }
@@ -337,7 +370,13 @@ export function flightDetailChips(item: FlightItem): FlightDetailChip[] {
       chips.push({ label: '客運大樓', value: item.terminal, tone: 'neutral' });
     }
   } else {
-    if (item.aisle) chips.push({ label: '值機段', value: item.aisle, tone: 'gold' });
+    if (item.aisle) {
+      chips.push({
+        label: item.airport === 'MFM' ? '值機櫃檯' : '值機段',
+        value: item.aisle,
+        tone: 'gold',
+      });
+    }
     if (item.gate) chips.push({ label: '閘口', value: item.gate, tone: 'blue' });
     if (item.terminal) chips.push({ label: '客運大樓', value: item.terminal, tone: 'neutral' });
   }
@@ -353,7 +392,9 @@ export function formatFlightDetails(item: FlightItem): string {
     if (item.terminal && parts.length === 0) parts.push(`${item.terminal} 客運大樓`);
   } else {
     if (item.terminal) parts.push(`${item.terminal} 客運大樓`);
-    if (item.aisle) parts.push(`值機 ${item.aisle} 段`);
+    if (item.aisle) {
+      parts.push(item.airport === 'MFM' ? `值機櫃檯 ${item.aisle}` : `值機 ${item.aisle} 段`);
+    }
     if (item.gate) parts.push(`閘口 ${item.gate}`);
   }
   return parts.join(' · ');
@@ -369,20 +410,26 @@ export function formatFlightUpdated(iso: string | null): string {
 /** Formats a single flight status line ready to paste into WeChat or WhatsApp groups. */
 export function formatFlightShareText(item: FlightItem, queryDate?: string): string {
   const nameOf = (airport: FlightAirportRef) => (airport.name && airport.name !== airport.code ? airport.name : airport.code);
+  const home = item.airport === 'MFM' ? '澳門' : '香港';
   const route =
     item.direction === 'arrival'
-      ? `${item.origin.map(nameOf).join(' / ') || '—'}→香港`
-      : `香港→${item.destination.map(nameOf).join(' / ') || '—'}`;
+      ? `${item.origin.map(nameOf).join(' / ') || '—'}→${home}`
+      : `${home}→${item.destination.map(nameOf).join(' / ') || '—'}`;
   const timePart = queryDate && item.date !== queryDate ? `${formatMonthDay(item.date)} ${item.time}` : item.time;
   const delta = flightScheduleDelta(item);
   const statusPart = delta ? `${item.status}（${delta.label}）` : item.status;
-  const details = formatFlightDetails(item);
+  const skipAisle =
+    item.direction === 'departure' &&
+    Boolean(item.aisle) &&
+    item.status.toLowerCase().includes(item.aisle!.toLowerCase());
+  const details = formatFlightDetails(skipAisle ? { ...item, aisle: null } : item);
   const parts = [`${item.flightNo}（${route}）${timePart}`, statusPart];
   if (details) parts.push(details);
   return parts.join('｜');
 }
 
-export async function queryHkgFlights(params: {
+export async function queryFlights(params: {
+  airport?: FlightAirport;
   date: string;
   direction?: FlightQueryDirection;
   q?: string;
@@ -394,5 +441,15 @@ export async function queryHkgFlights(params: {
   query.set('lang', language.value === 'zh-Hans' ? 'zh_CN' : 'zh_HK');
   if (params.q && params.q.trim()) query.set('q', params.q.trim());
   if (params.limit) query.set('limit', String(params.limit));
-  return api<FlightQueryResult>('GET', `/flights/hkg?${query}`);
+  const path = params.airport ? `/flights/${params.airport.toLowerCase()}?${query}` : `/flights?${query}`;
+  return api<FlightQueryResult>('GET', path);
+}
+
+export async function queryHkgFlights(params: {
+  date: string;
+  direction?: FlightQueryDirection;
+  q?: string;
+  limit?: number;
+}): Promise<FlightQueryResult> {
+  return queryFlights({ ...params, airport: 'HKG' });
 }

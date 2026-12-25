@@ -42,7 +42,7 @@ npm run dev:web
 ```
 
 - 網頁在 `http://localhost:5180`（與 `.env` 的 `PUBLIC_BASE_URL` 一致，派單連結和乘客確認連結會打開這裡）。
-- 頁面：`/` 平台首頁（未登入時顯示；登入後轉到 `/app`）、`/legal/terms` 與 `/legal/privacy`（後台「一般設定」的條款內容）、`/p/:code` 名片頁（公開，可預約）、`/b/:code` 乘客的預約連結、`/app/profile-page` 編輯名片頁、`/app/bookings` 與 `/app/bookings/:id` 司機的預約、`/o/:code` 搶單頁、`/c/:confirmCode` 乘客確認頁（不用登入、不放廣告、不顯示出單價）、`/login`、`/app` 首頁、`/app/flights` 香港機場航班全表、`/app/pool` 接單池（要先有司機資料）、`/app/new` 發單、`/app/orders` 我的單、`/app/orders/:id` 單詳情與分享文字、`/app/me` 我的。
+- 頁面：`/` 平台首頁（未登入時顯示；登入後轉到 `/app`）、`/legal/terms` 與 `/legal/privacy`（後台「一般設定」的條款內容）、`/p/:code` 名片頁（公開，可預約）、`/b/:code` 乘客的預約連結、`/app/profile-page` 編輯名片頁、`/app/bookings` 與 `/app/bookings/:id` 司機的預約、`/o/:code` 搶單頁、`/c/:confirmCode` 乘客確認頁（不用登入、不放廣告、不顯示出單價）、`/login`、`/app` 首頁、`/app/flights` 港澳機場航班全表（香港 HKG 及澳門 MFM 今日實時）、`/app/pool` 接單池（要先有司機資料）、`/app/new` 發單、`/app/orders` 我的單、`/app/orders/:id` 單詳情與分享文字、`/app/me` 我的。
 - 發單頁最上方的「一句話發單」用 `shared/src/quick-order.ts` 解析（時間、起終點、座位、人數、行李、價格、備註；繁簡皆可），只負責填入下方表格，不會直接發出。測試案例取自實際的微信群訊息。
 - 平台首頁與名片頁的標題、描述與分享圖套用後台「SEO」設定。nginx 依 User-Agent 分流：聊天軟體的連結預覽爬蟲送到 `/api/public/link-preview`，搜尋引擎爬蟲（Googlebot、Baiduspider、bingbot 等）送到 `/api/public/search-page` 直接輸出含內容與 index／noindex 規則的 HTML，後台開放收錄時並提供 `/sitemap.xml`（見 `docs/DECISIONS.md` 2026-10-22）；搶單頁（`/o/`）、乘客確認頁（`/c/`）、拼車（`/r/`、`/s/`）、特價車（`/d/`）、司機端與後台固定 `noindex`。
 - Logo 在後台「一般設定」上傳，存在資料庫（`SiteLogo`），由 `BrandMark` 元件顯示在首頁、登入頁、搶單頁；網址帶版本，換了 Logo 會立即更新。
@@ -234,7 +234,9 @@ npm run billing -- --top-up --phone=+852:91234567 --amount=100 --note="轉數快
 | `GET /api/c/:confirmCode/trip-group/qr`、`GET /api/c/:confirmCode/driver-photos/:id` | — | 乘客看的行程群二維碼（未取消、未過期）與接送司機的車輛照片（只限現在接這張單或其接駁段的司機） |
 | `GET /api/c/:confirmCode/payment-methods/:id/qr` | — | 乘客看的收款碼圖片：只限該單顯示收款方式、未取消，且收款方式屬於出單者 |
 | `POST /api/c/:confirmCode/confirm` | — | 乘客按確認；接駁行程一次確認全部未取消的段 |
-| `GET /api/flights/hkg` | 要 | 香港國際機場（HKG）即時航班查詢（參數 `date`、`direction=all\|arrival\|departure`、`q`、`lang`、`limit`；支援繁簡城市名、共享航班與去前導零精準比對、按有效時間排跨午夜航班；90 秒快取加 30 分鐘上游異常過期快取降級 `stale: true`） |
+| `GET /api/flights` | 要 | 統一港澳即時航班查詢（當日並行合併 HKG＋MFM，單邊上游異常時自動降級並回傳 `unavailableAirports`；非當日僅查 HKG 不報錯；`lastUpdatedAt` 跨時區按時間戳取最新；支援 `date`、`direction=all\|arrival\|departure`、`q`、`lang`、`limit`） |
+| `GET /api/flights/hkg` | 要 | 香港國際機場（HKG）即時航班查詢（保留相容舊版 App；參數同上；支援繁簡城市名、共享航班與去前導零精準比對、按有效時間排跨午夜航班；90 秒快取加 30 分鐘上游異常過期快取降級 `stale: true`） |
+| `GET /api/flights/mfm` | 要 | 澳門國際機場（MFM）今日實時航班查詢（來源：澳門民航局 AACM `data.gov.mo` 開放數據，選填 `MACAU_FLIGHT_APPCODE` 覆寫公開金鑰；只限當日，非當日回 `400 FLIGHT_DATE_OUT_OF_RANGE`；2 分鐘快取加 30 分鐘過期快取降級 `stale: true`） |
 
 ### 公開資料（司機端與公開頁面用，不用登入）
 

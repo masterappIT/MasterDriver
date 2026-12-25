@@ -6,7 +6,7 @@ import {
   formatFlightDateLabel,
   formatFlightUpdated,
   hkDateOffset,
-  queryHkgFlights,
+  queryFlights,
   type FlightQueryResult,
 } from '../flights';
 import { t } from '../i18n';
@@ -43,6 +43,30 @@ const emptyAdjacentDates = computed(() =>
 );
 const emptyDateLabel = computed(() => (result.value ? formatFlightDateLabel(result.value.date, today.value) : ''));
 
+const unavailableNotice = computed(() => {
+  const missing = result.value?.unavailableAirports ?? [];
+  if (!missing.length) return '';
+  if (missing.includes('MFM') && !missing.includes('HKG')) {
+    return t('澳門機場接口暫時繁忙，目前僅顯示香港機場航班');
+  }
+  if (missing.includes('HKG') && !missing.includes('MFM')) {
+    return t('香港機場接口暫時繁忙，目前僅顯示澳門機場航班');
+  }
+  return '';
+});
+
+const sourceLabel = computed(() => {
+  const current = result.value;
+  if (!current) return '';
+  const covered = current.airports ?? (current.airport === 'ALL' ? ['HKG', 'MFM'] : [current.airport]);
+  const hasHkg = covered.includes('HKG');
+  const hasMfm = covered.includes('MFM');
+  if (hasHkg && hasMfm) return t('香港及澳門機場實時資料');
+  if (hasMfm) return t('澳門民航局開放數據');
+  if (current.date !== today.value) return t('香港機場實時資料（澳門僅今日實時）');
+  return t('香港國際機場實時資料');
+});
+
 const fullBoardLink = computed(() => {
   const q = lastSearched.value?.q ?? query.value.trim();
   const d = lastSearched.value?.date ?? date.value;
@@ -77,7 +101,7 @@ async function runQuery(override?: { q?: string; date?: string }) {
   loading.value = true;
   error.value = '';
   try {
-    const res = await queryHkgFlights({ date: d, direction: 'all', q, limit: 5 });
+    const res = await queryFlights({ date: d, direction: 'all', q, limit: 5 });
     if (seq !== requestSeq) return;
     result.value = res;
     lastSearched.value = { q, date: d };
@@ -132,7 +156,7 @@ onBeforeUnmount(() => {
     <div class="home-flight__head">
       <div class="home-flight__title">
         <AppIcon name="flight" :size="18" class="home-flight__icon" />
-        <h2>{{ t('香港機場航班查詢') }}</h2>
+        <h2>{{ t('機場航班查詢') }}</h2>
       </div>
       <RouterLink :to="fullBoardLink" class="home-flight__all">{{ t('當日全部') }}</RouterLink>
     </div>
@@ -161,7 +185,7 @@ onBeforeUnmount(() => {
           autocapitalize="characters"
           autocomplete="off"
           enterkeyhint="search"
-          :placeholder="t('輸入航班號，例 CX123')"
+          :placeholder="t('輸入航班號，例 CX123、NX632')"
           :aria-label="t('航班號')"
         />
         <button
@@ -222,13 +246,16 @@ onBeforeUnmount(() => {
     </div>
 
     <div v-else-if="result" class="home-flight__results" :class="{ 'home-flight__results--dim': loading }">
+      <p v-if="unavailableNotice" class="home-flight__stale" role="status">
+        {{ unavailableNotice }}
+      </p>
       <p v-if="result.stale" class="home-flight__stale" role="status">
         {{ updatedText ? t(`機場接口暫時繁忙，以下為 ${updatedText} 快取資料`) : t('機場接口暫時繁忙，以下為稍早快取資料') }}
       </p>
       <template v-if="result.flights.length">
         <FlightResultRow
           v-for="(item, idx) in result.flights"
-          :key="`${item.direction}-${item.date}-${item.flightNo}-${idx}`"
+          :key="`${item.airport}-${item.direction}-${item.date}-${item.flightNo}-${idx}`"
           :item="item"
           :query-date="result.date"
         />
@@ -238,7 +265,11 @@ onBeforeUnmount(() => {
       </template>
       <div v-else class="home-flight__empty">
         <p class="home-flight__empty-text">
-          {{ t(`${emptyDateLabel}找不到「${result.query}」的香港機場（HKG）航班，可試查相鄰日子。`) }}
+          {{
+            result.date === today
+              ? t(`${emptyDateLabel}找不到「${result.query}」的港澳機場航班，可試查相鄰日子。`)
+              : t(`${emptyDateLabel}找不到「${result.query}」的香港機場航班（澳門僅提供今日實時），可試查相鄰日子。`)
+          }}
         </p>
         <div v-if="emptyAdjacentDates.length" class="home-flight__empty-actions">
           <button
@@ -255,7 +286,7 @@ onBeforeUnmount(() => {
 
       <div class="home-flight__meta">
         <span>
-          {{ t('香港國際機場實時資料') }}<template v-if="updatedText"> · {{ t(`更新於 ${updatedText}`) }}</template>
+          {{ sourceLabel }}<template v-if="updatedText"> · {{ t(`更新於 ${updatedText}`) }}</template>
         </span>
         <button type="button" class="home-flight__refresh" :disabled="loading" @click="runQuery()">
           {{ t('重新整理') }}

@@ -1,3 +1,5 @@
+export type FlightAirport = 'HKG' | 'MFM';
+export type FlightProviderName = 'HKIA' | 'AACM';
 export type FlightDirection = 'arrival' | 'departure';
 export type FlightQueryDirection = 'all' | FlightDirection;
 export type FlightLang = 'zh_HK' | 'zh_CN' | 'en';
@@ -9,9 +11,9 @@ export interface FlightAirportRef {
 }
 
 export interface FlightItem {
-  provider: 'HKIA';
-  airport: 'HKG';
-  /** Scheduled date (YYYY-MM-DD) reported by HKIA; may differ from requested date on cross-midnight flights. */
+  provider: FlightProviderName;
+  airport: FlightAirport;
+  /** Scheduled date (YYYY-MM-DD) reported by the airport feed; may differ from requested date on cross-midnight flights. */
   date: string;
   direction: FlightDirection;
   /** Scheduled local time (HH:mm). */
@@ -47,7 +49,11 @@ export interface FlightBoardResult {
 }
 
 export interface FlightQueryResult {
-  airport: 'HKG';
+  airport: FlightAirport | 'ALL';
+  /** Airports included in this response (e.g. ['HKG', 'MFM'] for today, ['HKG'] for other dates). */
+  airports?: FlightAirport[];
+  /** Airports that failed upstream during a unified query and were omitted from results. */
+  unavailableAirports?: FlightAirport[];
   date: string;
   direction: FlightQueryDirection;
   query: string;

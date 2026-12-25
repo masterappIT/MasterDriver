@@ -13,7 +13,8 @@ import {
   hkDateOffset,
   matchesFlightFilter,
   mergeFlightBoards,
-  queryHkgFlights,
+  queryFlights,
+  type FlightAirport,
   type FlightItem,
   type FlightQueryDirection,
 } from '../flights';
@@ -54,6 +55,7 @@ const error = ref('');
 const items = ref<FlightItem[]>([]);
 const lastUpdatedAt = ref<string | null>(null);
 const stale = ref(false);
+const unavailableAirports = ref<FlightAirport[]>([]);
 const loaded = ref(false);
 const visibleCount = ref(PAGE_SIZE);
 /** Non-empty when the currently loaded items were narrowed on the server by `q`. */
@@ -64,10 +66,23 @@ const simplifyText = ref<((text: string) => string) | undefined>(undefined);
 let requestSeq = 0;
 let searchDebounceTimer: ReturnType<typeof setTimeout> | undefined;
 
+const isToday = computed(() => date.value === today.value);
 const customDateSelected = computed(() => date.value !== today.value && date.value !== tomorrow.value);
 const updatedText = computed(() => formatFlightUpdated(lastUpdatedAt.value));
 const dateLabel = computed(() => formatFlightDateLabel(date.value, today.value));
 const adjacentDates = computed(() => adjacentFlightDates(date.value, today.value, minDate.value, maxDate.value));
+
+const unavailableNotice = computed(() => {
+  const missing = unavailableAirports.value;
+  if (!missing.length) return '';
+  if (missing.includes('MFM') && !missing.includes('HKG')) {
+    return t('澳門機場接口暫時繁忙，目前僅顯示香港機場航班');
+  }
+  if (missing.includes('HKG') && !missing.includes('MFM')) {
+    return t('香港機場接口暫時繁忙，目前僅顯示澳門機場航班');
+  }
+  return '';
+});
 
 const filteredFlights = computed(() => {
   const q = filterText.value.trim();
@@ -104,18 +119,19 @@ const metaCountLabel = computed(() => {
     return t(`目前時段 · ${displayedFlights.value.length} 筆`);
   }
   if (mode.value === 'all') return t(`全部 · ${displayedFlights.value.length} 筆`);
-  return t(`${mode.value === 'arrival' ? '抵港' : '離港'} · ${displayedFlights.value.length} 筆`);
+  return t(`${mode.value === 'arrival' ? '抵達' : '出發'} · ${displayedFlights.value.length} 筆`);
 });
 
 const emptyMessage = computed(() => {
   const q = filterText.value.trim();
+  const scopeName = isToday.value ? '香港及澳門機場' : '香港機場';
   if (!q) {
-    return t(`${dateLabel.value}暫無香港國際機場（HKG）航班資料。`);
+    return t(`${dateLabel.value}暫無${scopeName}航班資料。`);
   }
   if (mode.value === 'all') {
-    return t(`${dateLabel.value}的香港機場航班中找不到「${q}」`);
+    return t(`${dateLabel.value}的${scopeName}航班中找不到「${q}」`);
   }
-  const dirLabel = mode.value === 'arrival' ? '抵港' : '離港';
+  const dirLabel = mode.value === 'arrival' ? '抵達' : '出發';
   return t(`${dateLabel.value}的${dirLabel}航班中找不到「${q}」`);
 });
 
@@ -135,17 +151,23 @@ function syncUrl() {
   };
   if (q) nextQuery.q = q;
 
+  const curAirport = typeof route.query.airport === 'string' ? route.query.airport : '';
   const curDate = typeof route.query.date === 'string' ? route.query.date : '';
   const curDir = typeof route.query.direction === 'string' ? route.query.direction : '';
   const curQ = typeof route.query.q === 'string' ? route.query.q : '';
-  if (curDate === nextQuery.date && curDir === nextQuery.direction && curQ === (nextQuery.q ?? '')) {
+  if (!curAirport && curDate === nextQuery.date && curDir === nextQuery.direction && curQ === (nextQuery.q ?? '')) {
     return;
   }
   void router.replace({ path: '/app/flights', query: nextQuery });
 }
 
 function refreshClock() {
+  const prevToday = today.value;
   nowMs.value = Date.now();
+  if (date.value === prevToday && date.value !== today.value && !filterText.value.trim()) {
+    date.value = today.value;
+    syncUrl();
+  }
 }
 
 async function loadFlights(options?: { searchServer?: boolean }) {
@@ -161,17 +183,18 @@ async function loadFlights(options?: { searchServer?: boolean }) {
   try {
     if (targetMode === 'all' && !useServerFilter) {
       const [arrRes, depRes] = await Promise.all([
-        queryHkgFlights({ date: targetDate, direction: 'arrival' }),
-        queryHkgFlights({ date: targetDate, direction: 'departure' }),
+        queryFlights({ date: targetDate, direction: 'arrival' }),
+        queryFlights({ date: targetDate, direction: 'departure' }),
       ]);
       if (seq !== requestSeq) return;
       const merged = mergeFlightBoards([arrRes, depRes], targetDate);
       items.value = merged.flights;
       lastUpdatedAt.value = merged.lastUpdatedAt;
       stale.value = merged.stale;
+      unavailableAirports.value = merged.unavailableAirports;
       serverFilteredQuery.value = '';
     } else {
-      const res = await queryHkgFlights({
+      const res = await queryFlights({
         date: targetDate,
         direction: targetMode,
         q: useServerFilter ? q : undefined,
@@ -180,6 +203,7 @@ async function loadFlights(options?: { searchServer?: boolean }) {
       items.value = res.flights;
       lastUpdatedAt.value = res.lastUpdatedAt;
       stale.value = Boolean(res.stale);
+      unavailableAirports.value = res.unavailableAirports ?? [];
       serverFilteredQuery.value = useServerFilter ? q : '';
     }
     visibleCount.value = PAGE_SIZE;
@@ -302,7 +326,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="page flights-page">
-    <PageBack :title="t('香港機場航班')" history>
+    <PageBack :title="t('機場航班動態')" history>
       <button class="chip" type="button" :disabled="loading" @click="loadFlights({ searchServer: Boolean(serverFilteredQuery) })">
         {{ t('重新整理') }}
       </button>
@@ -334,20 +358,24 @@ onBeforeUnmount(() => {
         </label>
       </div>
 
+      <p v-if="!isToday" class="hint flights-page__date-note">
+        {{ t('非當日僅提供香港機場（HKG）航班，澳門機場（MFM）僅提供今日實時。') }}
+      </p>
+
       <div class="segment segment--block flights-page__dir" role="group" :aria-label="t('航班方向')">
         <button
           type="button"
           :aria-pressed="mode === 'arrival'"
           @click="selectDirection('arrival')"
         >
-          {{ t('抵港') }}
+          {{ t('抵達') }}
         </button>
         <button
           type="button"
           :aria-pressed="mode === 'departure'"
           @click="selectDirection('departure')"
         >
-          {{ t('離港') }}
+          {{ t('出發') }}
         </button>
         <button
           type="button"
@@ -368,7 +396,7 @@ onBeforeUnmount(() => {
           autocapitalize="characters"
           autocomplete="off"
           enterkeyhint="search"
-          :placeholder="t('搜尋航班號、機場代碼或城市')"
+          :placeholder="t('搜尋航班號、機場或城市（港澳）')"
           :aria-label="t('搜尋航班')"
           @input="onFilterInput"
         />
@@ -402,11 +430,15 @@ onBeforeUnmount(() => {
         </button>
       </div>
 
+      <p v-if="unavailableNotice && loaded" class="flights-page__stale" role="status">
+        {{ unavailableNotice }}
+      </p>
+
       <p v-if="stale && loaded" class="flights-page__stale" role="status">
         {{ updatedText ? t(`機場接口暫時繁忙，以下為 ${updatedText} 快取資料`) : t('機場接口暫時繁忙，以下為稍早快取資料') }}
       </p>
 
-      <div v-if="loading && !items.length" class="flights-page__skeletons" role="status" :aria-label="t('正在載入香港國際機場航班資料')">
+      <div v-if="loading && !items.length" class="flights-page__skeletons" role="status" :aria-label="t('正在載入港澳機場航班資料')">
         <div v-for="n in 3" :key="n" class="flights-page__skel-row">
           <div class="flights-page__skel-top">
             <span class="skeleton" style="width: 34%; height: 22px" />
@@ -431,7 +463,13 @@ onBeforeUnmount(() => {
 
       <div v-else-if="loaded && !isBusy && displayedFlights.length === 0" class="flights-page__empty">
         <p class="flights-page__empty-text">{{ emptyMessage }}</p>
-        <p class="hint flights-page__empty-hint">{{ t('目前僅支援香港國際機場（HKG）起降航班，可試查其他方向或相鄰日子。') }}</p>
+        <p class="hint flights-page__empty-hint">
+          {{
+            isToday
+              ? t('目前顯示香港及澳門機場今日實時航班，可試查其他方向或相鄰日子。')
+              : t('目前顯示香港機場航班（澳門機場僅提供今日實時），可試查其他方向或相鄰日子。')
+          }}
+        </p>
         <div class="flights-page__empty-actions">
           <button
             v-if="filterText.trim() && mode !== 'all'"
@@ -439,7 +477,7 @@ onBeforeUnmount(() => {
             class="chip chip--on"
             @click="selectDirection(oppositeDirection)"
           >
-            {{ t(`改查${oppositeDirection === 'arrival' ? '抵港' : '離港'}`) }}
+            {{ t(`改查${oppositeDirection === 'arrival' ? '抵達' : '出發'}`) }}
           </button>
           <button
             v-if="filterText.trim() && mode !== 'all'"
@@ -447,7 +485,7 @@ onBeforeUnmount(() => {
             class="chip"
             @click="searchBothDirections"
           >
-            {{ t('抵港＋離港一起查') }}
+            {{ t('抵達＋出發一起查') }}
           </button>
           <button
             v-for="adj in adjacentDates"
@@ -456,7 +494,15 @@ onBeforeUnmount(() => {
             class="chip"
             @click="selectDay(adj.date)"
           >
-            {{ t(adj.label) }}
+            {{ adj.date === today ? t(`${adj.label}（含澳門）`) : t(adj.label) }}
+          </button>
+          <button
+            v-if="!isToday && !adjacentDates.some((adj) => adj.date === today)"
+            type="button"
+            class="chip"
+            @click="selectDay(today)"
+          >
+            {{ t('查今天（含澳門）') }}
           </button>
           <button
             v-if="filterText.trim()"
@@ -472,7 +518,7 @@ onBeforeUnmount(() => {
       <div v-else class="flights-page__rows" :class="{ 'flights-page__rows--dim': showDimmedRows }">
         <FlightResultRow
           v-for="(item, idx) in visibleFlights"
-          :key="`${item.direction}-${item.date}-${item.flightNo}-${idx}`"
+          :key="`${item.airport}-${item.direction}-${item.date}-${item.flightNo}-${idx}`"
           :item="item"
           :query-date="date"
           :show-direction="mode === 'all'"
@@ -488,7 +534,9 @@ onBeforeUnmount(() => {
       </div>
     </section>
 
-    <p class="hint flights-page__footnote">{{ t('資料來源：香港國際機場實時航班資訊（HKG），僅供參考。') }}</p>
+    <p class="hint flights-page__footnote">
+      {{ t('資料來源：香港國際機場（HKG）及澳門民航局（MFM，僅今日實時）開放數據，僅供參考。') }}
+    </p>
   </div>
 </template>
 
@@ -500,6 +548,11 @@ onBeforeUnmount(() => {
 }
 .flights-page__days {
   gap: var(--space-xs);
+}
+.flights-page__date-note {
+  margin: -4px 0 0;
+  font-size: 12px;
+  color: var(--color-text-muted);
 }
 .flights-page__date-chip {
   position: relative;

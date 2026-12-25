@@ -5,7 +5,7 @@ import type { SessionUser } from '../auth/auth.service';
 import { ZodPipe } from '../common/zod-pipe';
 import { FlightsService, MAX_FLIGHT_LIMIT } from './flights.service';
 
-const hkgFlightQuerySchema = z.object({
+const flightQuerySchema = z.object({
   date: z
     .string()
     .regex(/^\d{4}-\d{2}-\d{2}$/)
@@ -16,15 +16,25 @@ const hkgFlightQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(MAX_FLIGHT_LIMIT).optional(),
 });
 
-type HkgFlightQuery = z.infer<typeof hkgFlightQuerySchema>;
+type FlightQuery = z.infer<typeof flightQuerySchema>;
 
 @Controller('flights')
 @UseGuards(AuthGuard)
 export class FlightsController {
   constructor(@Inject(FlightsService) private readonly flights: FlightsService) {}
 
+  @Get()
+  all(@CurrentUser() user: SessionUser, @Query(new ZodPipe(flightQuerySchema)) query: FlightQuery) {
+    return this.flights.queryAll(user.id, query);
+  }
+
   @Get('hkg')
-  hkg(@CurrentUser() user: SessionUser, @Query(new ZodPipe(hkgFlightQuerySchema)) query: HkgFlightQuery) {
+  hkg(@CurrentUser() user: SessionUser, @Query(new ZodPipe(flightQuerySchema)) query: FlightQuery) {
     return this.flights.queryHkg(user.id, query);
+  }
+
+  @Get('mfm')
+  mfm(@CurrentUser() user: SessionUser, @Query(new ZodPipe(flightQuerySchema)) query: FlightQuery) {
+    return this.flights.queryMfm(user.id, query);
   }
 }

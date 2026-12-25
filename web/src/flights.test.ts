@@ -387,3 +387,173 @@ test('filterCurrentWindowFlights keeps [now-2h, now+4h] flights including cross-
     ['HX 613', 'CX 100'],
   );
 });
+
+test('Macau (MFM) check-in counter notices do not create bogus schedule deltas while rescheduled/landed times do', () => {
+  const mfmDep: FlightItem = {
+    provider: 'AACM',
+    airport: 'MFM',
+    date: '2026-12-26',
+    direction: 'departure',
+    time: '08:00',
+    flightNo: 'NX 632',
+    codeshares: [],
+    allFlightNos: ['NX 632'],
+    status: '櫃檯 C1-D5 開放時間為 05:45',
+    statusTone: 'scheduled',
+    origin: [{ code: 'MFM', name: '澳門國際機場' }],
+    destination: [{ code: 'TPE', name: '台北' }],
+    terminal: null,
+    baggage: null,
+    hall: null,
+    stand: null,
+    aisle: 'C1-D5',
+    gate: '15',
+  };
+  assert.equal(parseFlightStatusTimestampMs(mfmDep), null);
+  assert.equal(flightScheduleDelta(mfmDep), null);
+  assert.equal(effectiveFlightStatusTone(mfmDep), 'scheduled');
+
+  const rescheduled: FlightItem = {
+    ...mfmDep,
+    direction: 'arrival',
+    time: '23:30',
+    status: '航班更改時間 23:20',
+    origin: [{ code: '', name: '不明地點' }],
+    destination: [{ code: 'MFM', name: '澳門國際機場' }],
+    aisle: null,
+    gate: null,
+  };
+  assert.deepEqual(flightScheduleDelta(rescheduled), {
+    minutes: -10,
+    label: '早 10 分',
+    kind: 'early',
+  });
+
+  const landed: FlightItem = {
+    ...rescheduled,
+    time: '10:00',
+    status: '航班著陸 09:49',
+    statusTone: 'arrived',
+  };
+  assert.deepEqual(flightScheduleDelta(landed), {
+    minutes: -11,
+    label: '早 11 分',
+    kind: 'early',
+  });
+});
+
+test('Macau (MFM) route, detail chips, share text, and empty IATA code formatting', () => {
+  const mfmDep: FlightItem = {
+    provider: 'AACM',
+    airport: 'MFM',
+    date: '2026-12-26',
+    direction: 'departure',
+    time: '08:00',
+    flightNo: 'NX 632',
+    codeshares: [],
+    allFlightNos: ['NX 632'],
+    status: '櫃檯 C1-D5 開放時間為 05:45',
+    statusTone: 'scheduled',
+    origin: [{ code: 'MFM', name: '澳門國際機場' }],
+    destination: [{ code: 'TPE', name: '台北' }],
+    terminal: null,
+    baggage: null,
+    hall: null,
+    stand: null,
+    aisle: 'C1-D5',
+    gate: '15',
+  };
+  assert.deepEqual(flightRouteParts(mfmDep), { from: '澳門', to: '台北 (TPE)' });
+  assert.deepEqual(flightDetailChips(mfmDep), [
+    { label: '值機櫃檯', value: 'C1-D5', tone: 'gold' },
+    { label: '閘口', value: '15', tone: 'blue' },
+  ]);
+  assert.equal(formatFlightDetails(mfmDep), '值機櫃檯 C1-D5 · 閘口 15');
+  assert.equal(
+    formatFlightShareText(mfmDep, '2026-12-26'),
+    'NX 632（澳門→台北）08:00｜櫃檯 C1-D5 開放時間為 05:45｜閘口 15',
+  );
+
+  // Unknown airport with empty code must not render empty parentheses "()"
+  const unknownOrigin: FlightItem = {
+    ...mfmDep,
+    direction: 'arrival',
+    origin: [{ code: '', name: '未收錄城市' }],
+    destination: [{ code: 'MFM', name: '澳門國際機場' }],
+    aisle: null,
+    gate: null,
+  };
+  assert.deepEqual(flightRouteParts(unknownOrigin), { from: '未收錄城市', to: '澳門' });
+  assert.equal(matchesFlightFilter(unknownOrigin, '未收錄'), true);
+});
+
+test('mergeFlightBoards combines HKG and MFM flights, aggregates airports and unavailableAirports, and matches airport keywords', () => {
+  const mfmDep: FlightItem = {
+    provider: 'AACM',
+    airport: 'MFM',
+    date: '2026-12-26',
+    direction: 'departure',
+    time: '08:00',
+    flightNo: 'NX 632',
+    codeshares: [],
+    allFlightNos: ['NX 632'],
+    status: '櫃檯 C1-D5 開放時間為 05:45',
+    statusTone: 'scheduled',
+    origin: [{ code: 'MFM', name: '澳門國際機場' }],
+    destination: [{ code: 'TPE', name: '台北' }],
+    terminal: null,
+    baggage: null,
+    hall: null,
+    stand: null,
+    aisle: 'C1-D5',
+    gate: '15',
+  };
+  const hkgArr: FlightItem = {
+    ...ARRIVAL,
+    date: '2026-12-26',
+    time: '09:00',
+    status: '預計 09:00',
+  };
+
+  const merged = mergeFlightBoards(
+    [
+      {
+        airport: 'ALL',
+        airports: ['HKG', 'MFM'],
+        date: '2026-12-26',
+        direction: 'arrival',
+        query: '',
+        flights: [hkgArr],
+        total: 1,
+        lastUpdatedAt: '2026-12-26T04:27:00+08:00',
+      },
+      {
+        airport: 'ALL',
+        airports: ['HKG'],
+        unavailableAirports: ['MFM'],
+        date: '2026-12-26',
+        direction: 'departure',
+        query: '',
+        flights: [mfmDep],
+        total: 1,
+        lastUpdatedAt: '2026-12-25T21:28:00.000Z',
+      },
+    ],
+    '2026-12-26',
+  );
+
+  assert.deepEqual(
+    merged.flights.map((item) => item.flightNo),
+    ['NX 632', 'HX 613'],
+  );
+  assert.deepEqual(merged.airports, ['HKG', 'MFM']);
+  assert.deepEqual(merged.unavailableAirports, ['MFM']);
+  assert.equal(merged.lastUpdatedAt, '2026-12-25T21:28:00.000Z');
+
+  assert.equal(matchesFlightFilter(mfmDep, '澳門', toSimplified), true);
+  assert.equal(matchesFlightFilter(mfmDep, '澳门', toSimplified), true);
+  assert.equal(matchesFlightFilter(mfmDep, 'MFM', toSimplified), true);
+  assert.equal(matchesFlightFilter(mfmDep, '香港', toSimplified), false);
+  assert.equal(matchesFlightFilter(hkgArr, '香港', toSimplified), true);
+  assert.equal(matchesFlightFilter(hkgArr, 'MFM', toSimplified), false);
+});
