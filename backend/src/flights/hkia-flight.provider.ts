@@ -1,4 +1,4 @@
-import { Injectable, Inject, Optional } from '@nestjs/common';
+import { Injectable, Inject, Logger, Optional } from '@nestjs/common';
 import { resolveAirport } from './airports';
 import type {
   FlightBoardResult,
@@ -11,6 +11,7 @@ import type {
 
 const HKIA_ENDPOINT = 'https://www.hongkongairport.com/flightinfo-rest/rest/flights/past';
 const CACHE_TTL_MS = 90_000;
+const STALE_CACHE_TTL_MS = 30 * 60_000;
 const CACHE_MAX_ENTRIES = 24;
 const REQUEST_TIMEOUT_MS = 8_000;
 
@@ -42,6 +43,7 @@ interface HkiaDayBlock {
 
 interface CacheEntry {
   expiresAt: number;
+  staleExpiresAt: number;
   value: FlightBoardResult;
 }
 
@@ -51,6 +53,7 @@ export interface HkiaProviderOptions {
   fetchFn?: typeof fetch;
   nowFn?: () => number;
   cacheTtlMs?: number;
+  staleTtlMs?: number;
   maxCacheEntries?: number;
   timeoutMs?: number;
 }
@@ -152,9 +155,11 @@ export function parseHkiaPayload(
 @Injectable()
 export class HkiaFlightProvider implements FlightProvider {
   readonly airport = 'HKG';
+  private readonly logger = new Logger(HkiaFlightProvider.name);
   private readonly fetchFn: typeof fetch;
   private readonly nowFn: () => number;
   private readonly cacheTtlMs: number;
+  private readonly staleTtlMs: number;
   private readonly maxCacheEntries: number;
   private readonly timeoutMs: number;
   private readonly cache = new Map<string, CacheEntry>();
@@ -164,6 +169,7 @@ export class HkiaFlightProvider implements FlightProvider {
     this.fetchFn = options?.fetchFn ?? fetch;
     this.nowFn = options?.nowFn ?? Date.now;
     this.cacheTtlMs = options?.cacheTtlMs ?? CACHE_TTL_MS;
+    this.staleTtlMs = options?.staleTtlMs ?? STALE_CACHE_TTL_MS;
     this.maxCacheEntries = options?.maxCacheEntries ?? CACHE_MAX_ENTRIES;
     this.timeoutMs = options?.timeoutMs ?? REQUEST_TIMEOUT_MS;
   }
@@ -173,10 +179,7 @@ export class HkiaFlightProvider implements FlightProvider {
     const now = this.nowFn();
     const cached = this.cache.get(key);
     if (cached && cached.expiresAt > now) {
-      return cached.value;
-    }
-    if (cached) {
-      this.cache.delete(key);
+      return { ...cached.value, stale: false };
     }
 
     const pending = this.inflight.get(key);
@@ -185,7 +188,17 @@ export class HkiaFlightProvider implements FlightProvider {
     const task = this.loadFromUpstream(date, direction, lang)
       .then((value) => {
         this.setCache(key, value);
-        return value;
+        return { ...value, stale: false };
+      })
+      .catch((error) => {
+        const failureNow = this.nowFn();
+        if (cached && cached.staleExpiresAt > failureNow) {
+          const message = error instanceof Error ? error.message : String(error);
+          this.logger.warn(`HKIA upstream failed (key=${key}), serving stale cache: ${message}`);
+          return { ...cached.value, stale: true };
+        }
+        if (cached) this.cache.delete(key);
+        throw error;
       })
       .finally(() => {
         this.inflight.delete(key);
@@ -196,8 +209,13 @@ export class HkiaFlightProvider implements FlightProvider {
   }
 
   private setCache(key: string, value: FlightBoardResult) {
+    const now = this.nowFn();
     if (this.cache.has(key)) this.cache.delete(key);
-    this.cache.set(key, { expiresAt: this.nowFn() + this.cacheTtlMs, value });
+    this.cache.set(key, {
+      expiresAt: now + this.cacheTtlMs,
+      staleExpiresAt: now + Math.max(this.staleTtlMs, this.cacheTtlMs),
+      value,
+    });
     while (this.cache.size > this.maxCacheEntries) {
       const oldestKey = this.cache.keys().next().value;
       if (oldestKey === undefined) break;

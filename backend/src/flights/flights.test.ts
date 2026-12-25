@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { HttpException, HttpStatus } from '@nestjs/common';
+import { resolveAirport } from './airports';
 import {
   FlightsService,
   hkTodayString,
@@ -146,8 +147,20 @@ test('matchesFlightQuery handles whitespace, case, leading zeros, codeshares, IA
   assert.equal(matchesFlightQuery(arr[0], 'CX6898'), true);
   assert.equal(matchesFlightQuery(arr[1], 'kix'), true);
   assert.equal(matchesFlightQuery(arr[1], '大阪'), true);
+  assert.equal(matchesFlightQuery(arr[1], '大阪关西'), true);
   assert.equal(matchesFlightQuery(arr[1], 'EY 6812'), true);
   assert.equal(matchesFlightQuery(arr[1], 'CX999'), false);
+
+  const dep = parseHkiaPayload(SAMPLE_DEPARTURES, '2026-12-19', 'departure', 'zh_HK').flights;
+  assert.equal(matchesFlightQuery(dep[0], '东京'), true);
+
+  // Leading-zero normalization must not falsely match longer flight numbers (e.g. HX017 -> HX170 / HX1705)
+  const hx017 = { ...dep[0], flightNo: 'HX 017', codeshares: [], allFlightNos: ['HX 017'] };
+  const hx170 = { ...dep[0], flightNo: 'HX 170', codeshares: [], allFlightNos: ['HX 170'] };
+  const hx1705 = { ...dep[0], flightNo: 'HX 1705', codeshares: [], allFlightNos: ['HX 1705'] };
+  assert.equal(matchesFlightQuery(hx017, 'HX017'), true);
+  assert.equal(matchesFlightQuery(hx170, 'HX017'), false);
+  assert.equal(matchesFlightQuery(hx1705, 'HX017'), false);
 });
 
 test('HkiaFlightProvider caches within TTL and deduplicates concurrent in-flight requests', async () => {
@@ -207,13 +220,15 @@ test('FlightsService searches both directions when q is provided, sorts exact da
     { nowFn: () => fixedNow, rateLimitPerMinute: 4 },
   );
 
-  // Dual-direction search for CX finds both departure CX 123 (exact date), arrival CX636 (exact date), and carryover CX 6898 (2026-12-18)
+  // Dual-direction search for CX sorts by effective time: cross-midnight PX 008/CX 6898 (00:23) comes first,
+  // then departure CX 123 (09:15), then arrival CX636 (14:00).
   const result = await service.queryHkg('user-1', { q: 'cx', date: '2026-12-19', direction: 'all', lang: 'zh_HK' });
   assert.equal(result.total, 3);
-  assert.equal(result.flights[0].flightNo, 'CX 123');
-  assert.equal(result.flights[0].direction, 'departure');
-  assert.equal(result.flights[1].flightNo, 'CX636');
-  assert.equal(result.flights[2].date, '2026-12-18');
+  assert.equal(result.flights[0].date, '2026-12-18');
+  assert.equal(result.flights[0].flightNo, 'PX 008');
+  assert.equal(result.flights[1].flightNo, 'CX 123');
+  assert.equal(result.flights[1].direction, 'departure');
+  assert.equal(result.flights[2].flightNo, 'CX636');
   assert.equal(result.lastUpdatedAt, '2026-12-19T06:12:00+08:00');
 
   // Empty query with direction=all defaults to arrival board
@@ -258,4 +273,44 @@ test('FlightsService searches both directions when q is provided, sorts exact da
       err.getStatus() === HttpStatus.BAD_GATEWAY &&
       (err.getResponse() as { code?: string }).code === 'FLIGHT_UPSTREAM_UNAVAILABLE',
   );
+});
+
+test('HkiaFlightProvider serves stale cache on upstream failure within staleTtlMs and throws once expired', async () => {
+  let now = 2_000_000;
+  let shouldFail = false;
+  const provider = new HkiaFlightProvider({
+    nowFn: () => now,
+    cacheTtlMs: 90_000,
+    staleTtlMs: 1_800_000,
+    fetchFn: async () => {
+      if (shouldFail) throw new Error('upstream timeout');
+      return new Response(JSON.stringify(SAMPLE_ARRIVALS), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    },
+  });
+
+  const fresh = await provider.fetchBoard('2026-12-19', 'arrival', 'zh_HK');
+  assert.equal(fresh.stale, false);
+  assert.equal(fresh.flights.length, 3);
+
+  // Past fresh TTL, within 30-min stale TTL: upstream failure falls back to stale cache
+  now += 120_000;
+  shouldFail = true;
+  const stale = await provider.fetchBoard('2026-12-19', 'arrival', 'zh_HK');
+  assert.equal(stale.stale, true);
+  assert.equal(stale.flights.length, 3);
+
+  // Past 30-min stale TTL: upstream failure throws
+  now += 1_800_000;
+  await assert.rejects(() => provider.fetchBoard('2026-12-19', 'arrival', 'zh_HK'));
+});
+
+test('resolveAirport covers newly added HKG direct destinations', () => {
+  assert.equal(resolveAirport('TNA').name, '濟南遙牆');
+  assert.equal(resolveAirport('PQC').name, '富國島');
+  assert.equal(resolveAirport('KTI').name, '金邊德崇');
+  assert.equal(resolveAirport('KWL').name, '桂林兩江');
+  assert.equal(resolveAirport('ADL').name, '阿德萊德');
 });

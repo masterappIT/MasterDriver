@@ -42,6 +42,8 @@ export interface FlightItem {
 export interface FlightBoardResult {
   flights: FlightItem[];
   lastUpdatedAt: string | null;
+  /** True when serving cached data after an upstream failure. */
+  stale?: boolean;
 }
 
 export interface FlightQueryResult {
@@ -52,6 +54,8 @@ export interface FlightQueryResult {
   flights: FlightItem[];
   total: number;
   lastUpdatedAt: string | null;
+  /** True when one or more upstream boards fell back to stale cache. */
+  stale?: boolean;
 }
 
 export interface FlightProvider {

@@ -1,15 +1,19 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
-import { useRoute } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 import { errorText } from '../api';
+import AppIcon from '../components/AppIcon.vue';
 import FlightResultRow from '../components/FlightResultRow.vue';
 import PageBack from '../components/PageBack.vue';
 import {
+  adjacentFlightDates,
+  filterCurrentWindowFlights,
+  formatFlightDateLabel,
   formatFlightUpdated,
   hkDateOffset,
   matchesFlightFilter,
+  mergeFlightBoards,
   queryHkgFlights,
-  type FlightDirection,
   type FlightItem,
   type FlightQueryDirection,
 } from '../flights';
@@ -17,21 +21,24 @@ import { t } from '../i18n';
 import { APP_RESUME_EVENT } from '../native';
 
 const PAGE_SIZE = 40;
+const SEARCH_DEBOUNCE_MS = 350;
 const route = useRoute();
+const router = useRouter();
 
-const today = hkDateOffset(0);
-const tomorrow = hkDateOffset(1);
-const minDate = hkDateOffset(-30);
-const maxDate = hkDateOffset(14);
+const nowMs = ref(Date.now());
+const today = computed(() => hkDateOffset(0, nowMs.value));
+const tomorrow = computed(() => hkDateOffset(1, nowMs.value));
+const minDate = computed(() => hkDateOffset(-30, nowMs.value));
+const maxDate = computed(() => hkDateOffset(14, nowMs.value));
 
 const initialDate =
   typeof route.query.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(route.query.date)
     ? route.query.date
-    : today;
+    : today.value;
 const initialQ = typeof route.query.q === 'string' ? route.query.q.trim() : '';
 const initialDirParam = typeof route.query.direction === 'string' ? route.query.direction : '';
 const initialMode: FlightQueryDirection =
-  initialDirParam === 'arrival' || initialDirParam === 'departure'
+  initialDirParam === 'arrival' || initialDirParam === 'departure' || initialDirParam === 'all'
     ? initialDirParam
     : initialQ
       ? 'all'
@@ -40,70 +47,185 @@ const initialMode: FlightQueryDirection =
 const date = ref(initialDate);
 const filterText = ref(initialQ);
 const mode = ref<FlightQueryDirection>(initialMode);
+const windowMode = ref<'window' | 'all'>('window');
 const loading = ref(false);
+const searchPending = ref(false);
 const error = ref('');
 const items = ref<FlightItem[]>([]);
 const lastUpdatedAt = ref<string | null>(null);
+const stale = ref(false);
 const loaded = ref(false);
 const visibleCount = ref(PAGE_SIZE);
-/** Whether the currently loaded dataset came from a server-filtered `q` query instead of a full board. */
+/** Non-empty when the currently loaded items were narrowed on the server by `q`. */
 const serverFilteredQuery = ref('');
+/** Lazily loaded Simplified converter so mainland city names match Traditional airport labels. */
+const simplifyText = ref<((text: string) => string) | undefined>(undefined);
 
-const customDateSelected = computed(() => date.value !== today && date.value !== tomorrow);
+let requestSeq = 0;
+let searchDebounceTimer: ReturnType<typeof setTimeout> | undefined;
+
+const customDateSelected = computed(() => date.value !== today.value && date.value !== tomorrow.value);
 const updatedText = computed(() => formatFlightUpdated(lastUpdatedAt.value));
+const dateLabel = computed(() => formatFlightDateLabel(date.value, today.value));
+const adjacentDates = computed(() => adjacentFlightDates(date.value, today.value, minDate.value, maxDate.value));
 
 const filteredFlights = computed(() => {
   const q = filterText.value.trim();
   if (!q) return items.value;
-  return items.value.filter((item) => matchesFlightFilter(item, q));
+  return items.value.filter((item) => matchesFlightFilter(item, q, simplifyText.value));
 });
 
-const visibleFlights = computed(() => filteredFlights.value.slice(0, visibleCount.value));
-const remainingCount = computed(() => Math.max(0, filteredFlights.value.length - visibleFlights.value.length));
+const isWindowActive = computed(() => date.value === today.value && !filterText.value.trim());
+const windowedFlights = computed(() =>
+  isWindowActive.value ? filterCurrentWindowFlights(filteredFlights.value, date.value, nowMs.value) : filteredFlights.value,
+);
+const displayedFlights = computed(() =>
+  isWindowActive.value && windowMode.value === 'window' ? windowedFlights.value : filteredFlights.value,
+);
+
+const visibleFlights = computed(() => displayedFlights.value.slice(0, visibleCount.value));
+const remainingCount = computed(() => Math.max(0, displayedFlights.value.length - visibleFlights.value.length));
+const oppositeDirection = computed<'arrival' | 'departure'>(() => (mode.value === 'arrival' ? 'departure' : 'arrival'));
+const isBusy = computed(() => loading.value || searchPending.value);
+const showDimmedRows = computed(() => isBusy.value && items.value.length > 0);
+const showWindowEmpty = computed(
+  () =>
+    loaded.value &&
+    !isBusy.value &&
+    isWindowActive.value &&
+    windowMode.value === 'window' &&
+    displayedFlights.value.length === 0 &&
+    filteredFlights.value.length > 0,
+);
+
+const metaCountLabel = computed(() => {
+  if (searchPending.value) return t('搜尋中');
+  if (isWindowActive.value && windowMode.value === 'window') {
+    return t(`目前時段 · ${displayedFlights.value.length} 筆`);
+  }
+  if (mode.value === 'all') return t(`全部 · ${displayedFlights.value.length} 筆`);
+  return t(`${mode.value === 'arrival' ? '抵港' : '離港'} · ${displayedFlights.value.length} 筆`);
+});
+
+const emptyMessage = computed(() => {
+  const q = filterText.value.trim();
+  if (!q) {
+    return t(`${dateLabel.value}暫無香港國際機場（HKG）航班資料。`);
+  }
+  if (mode.value === 'all') {
+    return t(`${dateLabel.value}的香港機場航班中找不到「${q}」`);
+  }
+  const dirLabel = mode.value === 'arrival' ? '抵港' : '離港';
+  return t(`${dateLabel.value}的${dirLabel}航班中找不到「${q}」`);
+});
+
+function clearDebounce() {
+  if (searchDebounceTimer !== undefined) {
+    clearTimeout(searchDebounceTimer);
+    searchDebounceTimer = undefined;
+  }
+  searchPending.value = false;
+}
+
+function syncUrl() {
+  const q = filterText.value.trim();
+  const nextQuery: Record<string, string> = {
+    date: date.value,
+    direction: mode.value,
+  };
+  if (q) nextQuery.q = q;
+
+  const curDate = typeof route.query.date === 'string' ? route.query.date : '';
+  const curDir = typeof route.query.direction === 'string' ? route.query.direction : '';
+  const curQ = typeof route.query.q === 'string' ? route.query.q : '';
+  if (curDate === nextQuery.date && curDir === nextQuery.direction && curQ === (nextQuery.q ?? '')) {
+    return;
+  }
+  void router.replace({ path: '/app/flights', query: nextQuery });
+}
+
+function refreshClock() {
+  nowMs.value = Date.now();
+}
 
 async function loadFlights(options?: { searchServer?: boolean }) {
+  clearDebounce();
   const q = filterText.value.trim();
-  const useServerFilter = Boolean(options?.searchServer && q) || (mode.value === 'all' && Boolean(q));
+  const targetMode = mode.value;
+  const targetDate = date.value;
+  const useServerFilter = targetMode === 'all' && Boolean(q) && options?.searchServer !== false;
+  const seq = ++requestSeq;
+
   loading.value = true;
   error.value = '';
   try {
-    const res = await queryHkgFlights({
-      date: date.value,
-      direction: useServerFilter ? 'all' : mode.value === 'all' ? 'arrival' : mode.value,
-      q: useServerFilter ? q : undefined,
-    });
-    items.value = res.flights;
-    lastUpdatedAt.value = res.lastUpdatedAt;
-    serverFilteredQuery.value = useServerFilter ? q : '';
+    if (targetMode === 'all' && !useServerFilter) {
+      const [arrRes, depRes] = await Promise.all([
+        queryHkgFlights({ date: targetDate, direction: 'arrival' }),
+        queryHkgFlights({ date: targetDate, direction: 'departure' }),
+      ]);
+      if (seq !== requestSeq) return;
+      const merged = mergeFlightBoards([arrRes, depRes], targetDate);
+      items.value = merged.flights;
+      lastUpdatedAt.value = merged.lastUpdatedAt;
+      stale.value = merged.stale;
+      serverFilteredQuery.value = '';
+    } else {
+      const res = await queryHkgFlights({
+        date: targetDate,
+        direction: targetMode,
+        q: useServerFilter ? q : undefined,
+      });
+      if (seq !== requestSeq) return;
+      items.value = res.flights;
+      lastUpdatedAt.value = res.lastUpdatedAt;
+      stale.value = Boolean(res.stale);
+      serverFilteredQuery.value = useServerFilter ? q : '';
+    }
     visibleCount.value = PAGE_SIZE;
     loaded.value = true;
   } catch (e) {
+    if (seq !== requestSeq) return;
     error.value = errorText(e);
   } finally {
-    loading.value = false;
+    if (seq === requestSeq) {
+      loading.value = false;
+    }
   }
 }
 
-function selectDirection(dir: FlightDirection) {
-  if (mode.value === dir && !serverFilteredQuery.value && loaded.value) return;
+function selectDirection(dir: FlightQueryDirection) {
+  const q = filterText.value.trim();
+  if (mode.value === dir && loaded.value && !(dir === 'all' && q !== serverFilteredQuery.value)) {
+    syncUrl();
+    return;
+  }
   mode.value = dir;
-  void loadFlights({ searchServer: false });
+  syncUrl();
+  // When switching to "全部" with an empty search box, load both full boards for instant client filtering.
+  void loadFlights({ searchServer: dir === 'all' && Boolean(q) });
 }
 
 function selectDay(day: string) {
+  if (!day) return;
   date.value = day;
-  void loadFlights({ searchServer: mode.value === 'all' && Boolean(filterText.value.trim()) });
+  if (day !== today.value) windowMode.value = 'all';
+  else windowMode.value = 'window';
+  syncUrl();
+  void loadFlights({ searchServer: mode.value === 'all' && Boolean(filterText.value.trim()) && Boolean(serverFilteredQuery.value) });
+}
+
+function toggleWindowMode() {
+  windowMode.value = windowMode.value === 'window' ? 'all' : 'window';
+  visibleCount.value = PAGE_SIZE;
 }
 
 function onSearchSubmit() {
   const q = filterText.value.trim();
-  if (mode.value === 'all' || serverFilteredQuery.value) {
-    if (!q) {
-      mode.value = 'arrival';
-      void loadFlights({ searchServer: false });
-    } else {
-      void loadFlights({ searchServer: true });
-    }
+  clearDebounce();
+  syncUrl();
+  if (mode.value === 'all' && serverFilteredQuery.value) {
+    void loadFlights({ searchServer: Boolean(q) });
   } else {
     visibleCount.value = PAGE_SIZE;
   }
@@ -111,30 +233,70 @@ function onSearchSubmit() {
 
 function onFilterInput() {
   visibleCount.value = PAGE_SIZE;
-  // If previously narrowed by a server-side dual-direction search and user clears the input, load the full board.
-  if (!filterText.value.trim() && serverFilteredQuery.value) {
-    mode.value = 'arrival';
+  const q = filterText.value.trim();
+
+  if (serverFilteredQuery.value) {
+    if (!q) {
+      // Keep the user's selected direction (e.g. stay on "全部" instead of jumping back to "抵港").
+      clearDebounce();
+      syncUrl();
+      void loadFlights({ searchServer: false });
+      return;
+    }
+    if (q !== serverFilteredQuery.value && mode.value === 'all') {
+      clearDebounce();
+      searchPending.value = true;
+      searchDebounceTimer = setTimeout(() => {
+        searchPending.value = false;
+        syncUrl();
+        void loadFlights({ searchServer: true });
+      }, SEARCH_DEBOUNCE_MS);
+      return;
+    }
+  }
+
+  clearDebounce();
+  syncUrl();
+}
+
+function clearSearch() {
+  clearDebounce();
+  filterText.value = '';
+  visibleCount.value = PAGE_SIZE;
+  syncUrl();
+  if (serverFilteredQuery.value) {
+    // Preserve current direction; when in "全部", load merged full boards for fast local filtering.
     void loadFlights({ searchServer: false });
   }
 }
 
 function searchBothDirections() {
-  const q = filterText.value.trim();
-  if (!q) return;
   mode.value = 'all';
-  void loadFlights({ searchServer: true });
+  syncUrl();
+  void loadFlights({ searchServer: Boolean(filterText.value.trim()) });
 }
 
 function onResume() {
+  refreshClock();
   if (loaded.value) void loadFlights({ searchServer: Boolean(serverFilteredQuery.value) });
 }
 
+function onVisibilityChange() {
+  if (document.visibilityState === 'visible') refreshClock();
+}
+
 onMounted(() => {
+  void import('../i18n/convert').then((module) => {
+    simplifyText.value = module.toSimplified;
+  });
   void loadFlights({ searchServer: mode.value === 'all' && Boolean(initialQ) });
   window.addEventListener(APP_RESUME_EVENT, onResume);
+  document.addEventListener('visibilitychange', onVisibilityChange);
 });
 onBeforeUnmount(() => {
+  clearDebounce();
   window.removeEventListener(APP_RESUME_EVENT, onResume);
+  document.removeEventListener('visibilitychange', onVisibilityChange);
 });
 </script>
 
@@ -187,12 +349,20 @@ onBeforeUnmount(() => {
         >
           {{ t('離港') }}
         </button>
+        <button
+          type="button"
+          :aria-pressed="mode === 'all'"
+          @click="selectDirection('all')"
+        >
+          {{ t('全部') }}
+        </button>
       </div>
 
       <form class="flights-page__search" @submit.prevent="onSearchSubmit">
         <input
           v-model="filterText"
           class="flights-page__input"
+          :class="{ 'flights-page__input--has-clear': filterText.length > 0 }"
           type="text"
           maxlength="32"
           autocapitalize="characters"
@@ -203,13 +373,13 @@ onBeforeUnmount(() => {
           @input="onFilterInput"
         />
         <button
-          v-if="filterText.trim() && mode !== 'all'"
+          v-if="filterText.length > 0"
           type="button"
-          class="chip flights-page__both"
-          :disabled="loading"
-          @click="searchBothDirections"
+          class="flights-page__clear"
+          :aria-label="t('清除搜尋')"
+          @click="clearSearch"
         >
-          {{ t('雙向') }}
+          <AppIcon name="close" :size="16" />
         </button>
       </form>
     </section>
@@ -218,23 +388,94 @@ onBeforeUnmount(() => {
 
     <section v-if="loaded || loading" class="card flights-page__list">
       <div class="flights-page__meta">
-        <span>
-          <template v-if="mode === 'all'">{{ t(`抵港／離港搜尋 · ${filteredFlights.length} 筆`) }}</template>
-          <template v-else>{{ t(`${mode === 'arrival' ? '抵港' : '離港'} · ${filteredFlights.length} 筆`) }}</template>
+        <span class="flights-page__meta-text">
+          <span>{{ metaCountLabel }}</span>
+          <span v-if="updatedText" class="flights-page__meta-updated">{{ t(`更新於 ${updatedText}`) }}</span>
         </span>
-        <span v-if="updatedText">{{ t(`更新於 ${updatedText}`) }}</span>
+        <button
+          v-if="isWindowActive"
+          type="button"
+          class="flights-page__window-toggle"
+          @click="toggleWindowMode"
+        >
+          {{ windowMode === 'window' ? t(`看全日 ${filteredFlights.length}`) : t('目前時段') }}
+        </button>
       </div>
 
-      <p v-if="loading && !items.length" class="flights-page__empty">{{ t('正在載入香港國際機場航班資料') }}</p>
-      <p v-else-if="loaded && filteredFlights.length === 0" class="flights-page__empty">
-        {{ t('找不到符合的航班。目前僅支援香港國際機場（HKG）起降航班，請確認日期與航班號。') }}
+      <p v-if="stale && loaded" class="flights-page__stale" role="status">
+        {{ updatedText ? t(`機場接口暫時繁忙，以下為 ${updatedText} 快取資料`) : t('機場接口暫時繁忙，以下為稍早快取資料') }}
       </p>
-      <template v-else>
+
+      <div v-if="loading && !items.length" class="flights-page__skeletons" role="status" :aria-label="t('正在載入香港國際機場航班資料')">
+        <div v-for="n in 3" :key="n" class="flights-page__skel-row">
+          <div class="flights-page__skel-top">
+            <span class="skeleton" style="width: 34%; height: 22px" />
+            <span class="skeleton" style="width: 24%; height: 22px" />
+          </div>
+          <span class="skeleton" style="width: 72%; height: 20px" />
+          <div class="flights-page__skel-chips">
+            <span class="skeleton" style="width: 28%; height: 26px" />
+            <span class="skeleton" style="width: 30%; height: 26px" />
+          </div>
+        </div>
+      </div>
+
+      <div v-else-if="showWindowEmpty" class="flights-page__empty">
+        <p class="flights-page__empty-text">{{ t('目前時段（前 2 至後 4 小時）暫無航班') }}</p>
+        <div class="flights-page__empty-actions">
+          <button type="button" class="chip chip--on" @click="windowMode = 'all'">
+            {{ t(`查看全日 ${filteredFlights.length} 筆`) }}
+          </button>
+        </div>
+      </div>
+
+      <div v-else-if="loaded && !isBusy && displayedFlights.length === 0" class="flights-page__empty">
+        <p class="flights-page__empty-text">{{ emptyMessage }}</p>
+        <p class="hint flights-page__empty-hint">{{ t('目前僅支援香港國際機場（HKG）起降航班，可試查其他方向或相鄰日子。') }}</p>
+        <div class="flights-page__empty-actions">
+          <button
+            v-if="filterText.trim() && mode !== 'all'"
+            type="button"
+            class="chip chip--on"
+            @click="selectDirection(oppositeDirection)"
+          >
+            {{ t(`改查${oppositeDirection === 'arrival' ? '抵港' : '離港'}`) }}
+          </button>
+          <button
+            v-if="filterText.trim() && mode !== 'all'"
+            type="button"
+            class="chip"
+            @click="searchBothDirections"
+          >
+            {{ t('抵港＋離港一起查') }}
+          </button>
+          <button
+            v-for="adj in adjacentDates"
+            :key="adj.date"
+            type="button"
+            class="chip"
+            @click="selectDay(adj.date)"
+          >
+            {{ t(adj.label) }}
+          </button>
+          <button
+            v-if="filterText.trim()"
+            type="button"
+            class="chip"
+            @click="clearSearch"
+          >
+            {{ t('清除搜尋') }}
+          </button>
+        </div>
+      </div>
+
+      <div v-else class="flights-page__rows" :class="{ 'flights-page__rows--dim': showDimmedRows }">
         <FlightResultRow
           v-for="(item, idx) in visibleFlights"
           :key="`${item.direction}-${item.date}-${item.flightNo}-${idx}`"
           :item="item"
           :query-date="date"
+          :show-direction="mode === 'all'"
         />
         <button
           v-if="remainingCount > 0"
@@ -244,7 +485,7 @@ onBeforeUnmount(() => {
         >
           {{ t(`顯示更多（尚餘 ${remainingCount} 筆）`) }}
         </button>
-      </template>
+      </div>
     </section>
 
     <p class="hint flights-page__footnote">{{ t('資料來源：香港國際機場實時航班資訊（HKG），僅供參考。') }}</p>
@@ -272,9 +513,9 @@ onBeforeUnmount(() => {
   cursor: pointer;
 }
 .flights-page__search {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: var(--space-sm);
 }
 .flights-page__input {
   flex: 1;
@@ -287,13 +528,34 @@ onBeforeUnmount(() => {
   color: var(--color-text);
   font: inherit;
   font-size: var(--font-body);
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+.flights-page__input:focus,
+.flights-page__input:focus-visible {
+  outline: none;
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 3px rgba(31, 95, 214, 0.14);
+}
+.flights-page__input--has-clear {
+  padding-right: 40px;
 }
 .flights-page__input::placeholder {
   color: var(--color-text-muted);
   font-size: var(--font-label);
 }
-.flights-page__both {
-  flex: none;
+.flights-page__clear {
+  position: absolute;
+  right: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--color-text-muted);
+  cursor: pointer;
 }
 .flights-page__list {
   padding-top: var(--space-sm);
@@ -310,12 +572,95 @@ onBeforeUnmount(() => {
   font-size: var(--font-caption);
   font-weight: 600;
 }
+.flights-page__meta-text {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px var(--space-sm);
+  min-width: 0;
+}
+.flights-page__meta-updated {
+  color: var(--color-text-muted);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.flights-page__stale {
+  margin: var(--space-sm) 0 0;
+  padding: 6px var(--space-md);
+  border-radius: 10px;
+  background: var(--color-gold-tint);
+  color: var(--color-gold-ink);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+.flights-page__window-toggle {
+  flex: none;
+  padding: 3px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-pill);
+  background: var(--color-surface);
+  color: var(--color-primary);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.flights-page__rows {
+  transition: opacity 0.14s ease;
+}
+.flights-page__rows--dim {
+  opacity: 0.55;
+}
+.flights-page__skeletons {
+  display: flex;
+  flex-direction: column;
+}
+.flights-page__skel-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+  padding: var(--space-md) 0;
+}
+.flights-page__skel-row + .flights-page__skel-row {
+  border-top: 1px solid var(--color-divider);
+}
+.flights-page__skel-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+}
+.flights-page__skel-chips {
+  display: flex;
+  gap: 6px;
+}
 .flights-page__empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-sm);
   margin: var(--space-lg) 0;
-  color: var(--color-text-secondary);
-  font-size: var(--font-label);
-  line-height: 1.6;
   text-align: center;
+}
+.flights-page__empty-text {
+  margin: 0;
+  color: var(--color-text);
+  font-size: var(--font-label);
+  font-weight: 600;
+  line-height: 1.5;
+}
+.flights-page__empty-hint {
+  margin: 0;
+  line-height: 1.5;
+}
+.flights-page__empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-xs);
+  margin-top: var(--space-xs);
 }
 .flights-page__more {
   margin: var(--space-md) 0 var(--space-xs);

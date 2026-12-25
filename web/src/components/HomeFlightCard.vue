@@ -1,8 +1,16 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { errorText } from '../api';
-import { formatFlightUpdated, hkDateOffset, queryHkgFlights, type FlightQueryResult } from '../flights';
+import {
+  adjacentFlightDates,
+  formatFlightDateLabel,
+  formatFlightUpdated,
+  hkDateOffset,
+  queryHkgFlights,
+  type FlightQueryResult,
+} from '../flights';
 import { t } from '../i18n';
+import { APP_RESUME_EVENT } from '../native';
 import AppIcon from './AppIcon.vue';
 import FlightResultRow from './FlightResultRow.vue';
 
@@ -14,20 +22,26 @@ export interface TripFlightShortcut {
 
 const props = defineProps<{ tripFlights: TripFlightShortcut[] }>();
 
-const today = hkDateOffset(0);
-const tomorrow = hkDateOffset(1);
-const minDate = hkDateOffset(-30);
-const maxDate = hkDateOffset(14);
+const nowMs = ref(Date.now());
+const today = computed(() => hkDateOffset(0, nowMs.value));
+const tomorrow = computed(() => hkDateOffset(1, nowMs.value));
+const minDate = computed(() => hkDateOffset(-30, nowMs.value));
+const maxDate = computed(() => hkDateOffset(14, nowMs.value));
 
 const query = ref('');
-const date = ref(today);
+const date = ref(today.value);
 const loading = ref(false);
 const error = ref('');
 const result = ref<FlightQueryResult | null>(null);
 const lastSearched = ref<{ q: string; date: string } | null>(null);
+let requestSeq = 0;
 
-const customDateSelected = computed(() => date.value !== today && date.value !== tomorrow);
+const customDateSelected = computed(() => date.value !== today.value && date.value !== tomorrow.value);
 const updatedText = computed(() => formatFlightUpdated(result.value?.lastUpdatedAt ?? null));
+const emptyAdjacentDates = computed(() =>
+  result.value ? adjacentFlightDates(result.value.date, today.value, minDate.value, maxDate.value) : [],
+);
+const emptyDateLabel = computed(() => (result.value ? formatFlightDateLabel(result.value.date, today.value) : ''));
 
 const fullBoardLink = computed(() => {
   const q = lastSearched.value?.q ?? query.value.trim();
@@ -41,6 +55,15 @@ const fullBoardLink = computed(() => {
   };
 });
 
+function refreshClock() {
+  const prevToday = today.value;
+  nowMs.value = Date.now();
+  // Follow the real Hong Kong day if the driver kept the app open past midnight.
+  if (date.value === prevToday && !lastSearched.value) {
+    date.value = today.value;
+  }
+}
+
 async function runQuery(override?: { q?: string; date?: string }) {
   const q = (override?.q ?? query.value).trim();
   const d = override?.date ?? date.value;
@@ -48,22 +71,29 @@ async function runQuery(override?: { q?: string; date?: string }) {
     error.value = t('請輸入航班號或出發地／目的地');
     return;
   }
+  const seq = ++requestSeq;
   query.value = q;
   date.value = d;
   loading.value = true;
   error.value = '';
   try {
-    result.value = await queryHkgFlights({ date: d, direction: 'all', q, limit: 5 });
+    const res = await queryHkgFlights({ date: d, direction: 'all', q, limit: 5 });
+    if (seq !== requestSeq) return;
+    result.value = res;
     lastSearched.value = { q, date: d };
   } catch (e) {
+    if (seq !== requestSeq) return;
     result.value = null;
     error.value = errorText(e);
   } finally {
-    loading.value = false;
+    if (seq === requestSeq) {
+      loading.value = false;
+    }
   }
 }
 
 function selectDay(day: string) {
+  if (!day) return;
   date.value = day;
   if (lastSearched.value && query.value.trim()) {
     void runQuery();
@@ -71,11 +101,30 @@ function selectDay(day: string) {
 }
 
 function clearResult() {
+  requestSeq += 1;
+  loading.value = false;
   query.value = '';
   error.value = '';
   result.value = null;
   lastSearched.value = null;
 }
+
+function clearInputOnly() {
+  query.value = '';
+}
+
+function onVisibilityChange() {
+  if (document.visibilityState === 'visible') refreshClock();
+}
+
+onMounted(() => {
+  window.addEventListener(APP_RESUME_EVENT, refreshClock);
+  document.addEventListener('visibilitychange', onVisibilityChange);
+});
+onBeforeUnmount(() => {
+  window.removeEventListener(APP_RESUME_EVENT, refreshClock);
+  document.removeEventListener('visibilitychange', onVisibilityChange);
+});
 </script>
 
 <template>
@@ -102,17 +151,29 @@ function clearResult() {
     </div>
 
     <form class="home-flight__form" @submit.prevent="runQuery()">
-      <input
-        v-model="query"
-        class="home-flight__input"
-        type="text"
-        maxlength="24"
-        autocapitalize="characters"
-        autocomplete="off"
-        enterkeyhint="search"
-        :placeholder="t('輸入航班號，例 CX123')"
-        :aria-label="t('航班號')"
-      />
+      <div class="home-flight__input-wrap">
+        <input
+          v-model="query"
+          class="home-flight__input"
+          :class="{ 'home-flight__input--has-clear': query.length > 0 }"
+          type="text"
+          maxlength="24"
+          autocapitalize="characters"
+          autocomplete="off"
+          enterkeyhint="search"
+          :placeholder="t('輸入航班號，例 CX123')"
+          :aria-label="t('航班號')"
+        />
+        <button
+          v-if="query.length > 0"
+          type="button"
+          class="home-flight__input-clear"
+          :aria-label="t('清除搜尋')"
+          @click="clearInputOnly"
+        >
+          <AppIcon name="close" :size="16" />
+        </button>
+      </div>
       <button class="button home-flight__submit" type="submit" :disabled="loading">
         {{ loading ? t('查詢中') : t('查詢') }}
       </button>
@@ -146,7 +207,24 @@ function clearResult() {
 
     <p v-if="error" class="notice error home-flight__notice">{{ error }}</p>
 
-    <div v-else-if="result" class="home-flight__results">
+    <div v-else-if="loading && !result" class="home-flight__results" role="status" :aria-label="t('查詢中')">
+      <div v-for="n in 2" :key="n" class="home-flight__skel-row">
+        <div class="home-flight__skel-top">
+          <span class="skeleton" style="width: 34%; height: 20px" />
+          <span class="skeleton" style="width: 24%; height: 20px" />
+        </div>
+        <span class="skeleton" style="width: 72%; height: 18px" />
+        <div class="home-flight__skel-chips">
+          <span class="skeleton" style="width: 28%; height: 24px" />
+          <span class="skeleton" style="width: 28%; height: 24px" />
+        </div>
+      </div>
+    </div>
+
+    <div v-else-if="result" class="home-flight__results" :class="{ 'home-flight__results--dim': loading }">
+      <p v-if="result.stale" class="home-flight__stale" role="status">
+        {{ updatedText ? t(`機場接口暫時繁忙，以下為 ${updatedText} 快取資料`) : t('機場接口暫時繁忙，以下為稍早快取資料') }}
+      </p>
       <template v-if="result.flights.length">
         <FlightResultRow
           v-for="(item, idx) in result.flights"
@@ -158,9 +236,22 @@ function clearResult() {
           {{ t(`查看全部 ${result.total} 筆結果`) }}
         </RouterLink>
       </template>
-      <p v-else class="home-flight__empty">
-        {{ t('找不到符合的航班。目前僅支援香港國際機場（HKG）起降航班，請確認日期與航班號。') }}
-      </p>
+      <div v-else class="home-flight__empty">
+        <p class="home-flight__empty-text">
+          {{ t(`${emptyDateLabel}找不到「${result.query}」的香港機場（HKG）航班，可試查相鄰日子。`) }}
+        </p>
+        <div v-if="emptyAdjacentDates.length" class="home-flight__empty-actions">
+          <button
+            v-for="adj in emptyAdjacentDates"
+            :key="adj.date"
+            type="button"
+            class="chip"
+            @click="runQuery({ q: result.query, date: adj.date })"
+          >
+            {{ t(adj.label) }}
+          </button>
+        </div>
+      </div>
 
       <div class="home-flight__meta">
         <span>
@@ -218,8 +309,15 @@ function clearResult() {
   align-items: center;
   gap: var(--space-sm);
 }
-.home-flight__input {
+.home-flight__input-wrap {
+  position: relative;
   flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+}
+.home-flight__input {
+  width: 100%;
   min-width: 0;
   min-height: 44px;
   padding: 0 var(--space-md);
@@ -229,10 +327,34 @@ function clearResult() {
   color: var(--color-text);
   font: inherit;
   font-size: var(--font-body);
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+.home-flight__input:focus,
+.home-flight__input:focus-visible {
+  outline: none;
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 3px rgba(31, 95, 214, 0.14);
+}
+.home-flight__input--has-clear {
+  padding-right: 40px;
 }
 .home-flight__input::placeholder {
   color: var(--color-text-muted);
   font-size: var(--font-label);
+}
+.home-flight__input-clear {
+  position: absolute;
+  right: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--color-text-muted);
+  cursor: pointer;
 }
 .home-flight__submit {
   flex: none;
@@ -262,12 +384,56 @@ function clearResult() {
 .home-flight__results {
   margin-top: var(--space-xs);
   border-top: 1px solid var(--color-divider);
+  transition: opacity 0.14s ease;
+}
+.home-flight__results--dim {
+  opacity: 0.55;
+}
+.home-flight__stale {
+  margin: var(--space-sm) 0 0;
+  padding: 6px var(--space-md);
+  border-radius: 10px;
+  background: var(--color-gold-tint);
+  color: var(--color-gold-ink);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+.home-flight__skel-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+  padding: var(--space-md) 0;
+}
+.home-flight__skel-row + .home-flight__skel-row {
+  border-top: 1px solid var(--color-divider);
+}
+.home-flight__skel-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+}
+.home-flight__skel-chips {
+  display: flex;
+  gap: 6px;
 }
 .home-flight__empty {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
   margin: var(--space-md) 0 var(--space-xs);
+}
+.home-flight__empty-text {
+  margin: 0;
   color: var(--color-text-secondary);
   font-size: var(--font-label);
   line-height: 1.5;
+}
+.home-flight__empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
 }
 .home-flight__more {
   display: block;
