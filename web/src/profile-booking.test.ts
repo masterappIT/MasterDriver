@@ -5,6 +5,7 @@ import {
   QUICK_PORTS,
   SAVED_CONTACT_KEY,
   clearSavedContact,
+  dealSavings,
   defaultPickupInput,
   exceedsVehicleSeats,
   hasNoteTag,
@@ -96,4 +97,19 @@ test('saved contact storage helpers read, validate, write, and clear safely', ()
   assert.equal(readSavedContact(storage), null);
   clearSavedContact(storage);
   assert.equal(map.has(SAVED_CONTACT_KEY), false);
+});
+
+test('dealSavings returns positive same-currency savings only', () => {
+  assert.deepEqual(dealSavings({ amount: 450, currency: 'HKD' }, { amount: 600, currency: 'HKD' }), {
+    amount: 150,
+    currency: 'HKD',
+  });
+  assert.deepEqual(dealSavings({ amount: 349.5, currency: 'CNY' }, { amount: 500.25, currency: 'CNY' }), {
+    amount: 150.75,
+    currency: 'CNY',
+  });
+  assert.equal(dealSavings({ amount: 600, currency: 'HKD' }, { amount: 600, currency: 'HKD' }), null);
+  assert.equal(dealSavings({ amount: 650, currency: 'HKD' }, { amount: 600, currency: 'HKD' }), null);
+  assert.equal(dealSavings({ amount: 450, currency: 'HKD' }, { amount: 600, currency: 'CNY' }), null);
+  assert.equal(dealSavings({ amount: 450, currency: 'HKD' }, null), null);
 });

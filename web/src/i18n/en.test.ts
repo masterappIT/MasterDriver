@@ -31,6 +31,21 @@ test('translateEn covers public page copy, api errors, charter rules and progres
   assert.equal(translateEn('致電司機'), 'Call driver');
   assert.equal(translateEn('這位司機目前暫停線上預約，請直接聯絡司機'), 'This driver has paused online bookings. Please contact them directly.');
   assert.equal(translateEn('請輸入有效的上車及目的地（至少兩個字元）'), 'Please enter valid pickup and destination locations (at least 2 characters).');
+  assert.equal(translateEn('分享'), 'Share');
+  assert.equal(translateEn('已複製名片頁連結'), 'Profile link copied');
+  assert.equal(translateEn('微信內複製'), 'Copy in WeChat');
+  assert.equal(translateEn('橫滑查看更多'), 'Swipe for more');
+  assert.equal(translateEn('送出即確認'), 'Instant confirm');
+  assert.equal(translateEn('待司機確認'), 'Driver confirms');
+  assert.equal(translateEn('新增微信號、兒童座椅或備註（選填）'), 'Add WeChat ID, child seat or notes (optional)');
+  assert.equal(translateEn('修改'), 'Edit');
+  assert.equal(translateEn('收起'), 'Done');
+  assert.equal(translateEn('已填寫'), 'Added');
+  assert.equal(translateEn('免註冊 · 不先付款'), 'No sign-up · No prepayment');
+  assert.equal(translateEn('預約報價'), 'Request Quote');
+  assert.equal(translateEn('司機目前以直接聯絡接單'), 'Direct contact only');
+  assert.equal(translateEn('省 HK$150'), 'Save HK$150');
+  assert.equal(translateEn('已自動帶入：王小姐 · +852 9123 4567'), 'Saved: 王小姐 · +852 9123 4567');
 });
 
 test('public language is isolated from the signed-in driver app language', () => {

@@ -2,10 +2,12 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { api, ensureSession, errorText, session } from '../api';
+import { APP_DOWNLOAD_URL } from '../app-download';
 import { reportFirstScreenData } from '../load-report';
 import AdBanner from '../components/AdBanner.vue';
 import AppIcon from '../components/AppIcon.vue';
 import BrandHeader from '../components/BrandHeader.vue';
+import BrandMark from '../components/BrandMark.vue';
 import ContactLines from '../components/ContactLines.vue';
 import InlineStatus from '../components/InlineStatus.vue';
 import JoinGroups, { type OfferedGroup } from '../components/JoinGroups.vue';
@@ -22,8 +24,18 @@ import { copyText } from '../device';
 import { loadLine, money, pickup, plateKind, shortTime } from '../format';
 import PageBack from '../components/PageBack.vue';
 import { t } from '../i18n';
-import { hapticSuccess } from '../native';
-import { journeyRoute, journeyTag, legLabel, legName, plateRequirement, roundTripTotal, type Journey, type PlateRegion } from '../journey';
+import { hapticSuccess, isNativeApp } from '../native';
+import {
+  PLATE_NAMES,
+  journeyRoute,
+  journeyTag,
+  legLabel,
+  legName,
+  plateRequirement,
+  roundTripTotal,
+  type Journey,
+  type PlateRegion,
+} from '../journey';
 import { charterHours } from '@masterdriver/shared/charter';
 import CharterRules from '../components/CharterRules.vue';
 import type { OrderCharter } from '../charter';
@@ -105,6 +117,19 @@ const offering = computed(() => Boolean(trip.value && order.value?.viewer === 'o
 const myLeg = computed(() => (offering.value ? (trip.value?.legs.find((leg) => leg.mine) ?? null) : null));
 /** A 直達 order is claimed with the bar at the bottom; a 接駁 order leg by leg. */
 const canClaim = computed(() => !trip.value && order.value?.status === 'OPEN' && order.value.viewer === 'other');
+/** The order (or whole journey) is no longer open for a visiting driver. */
+const isClosedForOther = computed(() =>
+  Boolean(order.value && order.value.viewer === 'other' && (trip.value?.status ?? order.value.status) !== 'OPEN'),
+);
+/** 先給常用司機 window still running while the order is open. */
+const favoritesWindowOpen = computed(() =>
+  Boolean(order.value?.favoritesOnlyUntil && order.value.viewer !== 'dispatcher' && (trip.value?.status ?? order.value.status) === 'OPEN'),
+);
+/** 即時單 still open for claiming by a visiting driver. */
+const isImmediateOpen = computed(() =>
+  Boolean(order.value?.immediate && (trip.value?.status ?? order.value.status) === 'OPEN' && order.value.viewer === 'other'),
+);
+const dispatcherAvatar = computed(() => order.value?.dispatcherName?.trim().slice(0, 1) || '師');
 /** The waiting leg after signing in, to claim it once the page knows who this is. */
 let pendingLeg: string | null = null;
 
@@ -214,98 +239,210 @@ onBeforeUnmount(() => {
 <template>
   <div class="page claim-page" :class="{ 'has-action-bar': canClaim }">
     <PageBack fallback="/app/pool" history only-in-app />
-    <BrandHeader />
+    <div v-if="order" class="claim-page__top">
+      <RouterLink to="/" class="claim-page__home">
+        <BrandMark :size="26" />
+      </RouterLink>
+      <span v-if="isImmediateOpen" class="now-tag claim-page__top-now">
+        <span class="pulse-dot" aria-hidden="true" />
+        {{ t('即時待搶') }}
+      </span>
+      <StatusBadge v-else :status="offering ? trip!.status : order.status" :confirmed="Boolean(order.passengerConfirmedAt)" />
+    </div>
+    <BrandHeader v-else />
 
     <LinkProblem v-if="error && !order" :message="error" :brand="false" next="回到群裡看看這張單還在不在，或請出單者重新分享連結。" />
     <InlineStatus v-else-if="error" icon="error" tone="error">{{ error }}</InlineStatus>
-    <div v-else-if="!order" class="claim-page__state claim-page__state--loading" role="status">{{ t('載入中…') }}</div>
+    <section v-else-if="!order" class="card claim-page__skel" role="status" :aria-label="t('載入中…')">
+      <div class="claim-page__skel-head">
+        <span class="skeleton" style="height: 28px; width: 46%" />
+        <span class="skeleton" style="height: 30px; width: 28%" />
+      </div>
+      <span class="skeleton" style="height: 22px; width: 40%" />
+      <div class="voucher-divider" aria-hidden="true" />
+      <span class="skeleton" style="height: 18px; width: 78%" />
+      <span class="skeleton" style="height: 18px; width: 68%" />
+      <span class="skeleton" style="height: 36px; width: 100%" />
+    </section>
 
     <template v-if="order">
       <InlineStatus v-if="lost" icon="cancel">{{ t('慢了一步，這張單已被其他司機接走。') }}</InlineStatus>
       <InlineStatus v-else-if="order.viewer === 'other' && (trip?.status ?? order.status) === 'CANCELLED'" icon="cancel">{{ t('這張單已被取消。') }}</InlineStatus>
-      <InlineStatus v-else-if="order.viewer === 'other' && (trip?.status ?? order.status) !== 'OPEN'" icon="info">
-        {{ roundTrip ? t('去程和回程都已有司機。') : trip ? t('兩段都已有司機。') : t('這張單已被接走。') }}
-      </InlineStatus>
 
       <!-- The winning driver: what the order is first, then the passenger and who put it out.
            Every group's link already shows the order as taken. -->
       <section v-if="order.viewer === 'driver'" class="card claim-page__won">
-        <template v-if="together && trip">
-          <strong>{{ t('你接到這張往返單了，去程和回程都是你開') }}</strong>
-          <span>{{ t(`${pickup(trip.legs[0].pickupAt)} · ${journeyRoute(trip)}`) }}</span>
-        </template>
-        <template v-else>
-          <strong>{{ t('你接到這張單了') }}</strong>
-          <span>
-            {{
-              order.charter
-                ? t(`${pickup(order.pickupAt)} 起包鐘 ${charterHours(order.charter.minutes)} · ${order.origin}上車`)
-                : t(`${pickup(order.pickupAt)} · ${order.origin} 至 ${order.destination}`)
-            }}
+        <div class="claim-page__band claim-page__band--won">
+          <span class="claim-page__band-left">
+            <AppIcon name="check" :size="15" />
+            <span>{{ t(together && trip ? '你接到這張往返單了，去程和回程都是你開' : '你接到這張單了') }}</span>
           </span>
-        </template>
-        <!-- 行程進度 is reported on the order's own page; say so while the driver is still here. -->
-        <RouterLink v-if="order.id && order.status === 'ASSIGNED'" class="claim-page__progress-hint" :to="`/app/orders/${order.id}`">
-          {{ t('出發、到了上車點、乘客上車時，打開這張單各按一下') }}
-        </RouterLink>
-        <RouterLink v-if="order.driver && !order.driver.photoIds?.length" class="claim-page__photo-hint" to="/app/profile-page">
-          {{ t('上傳車輛照片，乘客在確認頁比較容易認車') }}
-        </RouterLink>
+        </div>
+        <div class="claim-page__won-body">
+          <span class="claim-page__won-route">
+            <template v-if="together && trip">
+              {{ t(`${pickup(trip.legs[0].pickupAt)} · ${journeyRoute(trip)}`) }}
+            </template>
+            <template v-else>
+              {{
+                order.charter
+                  ? t(`${pickup(order.pickupAt)} 起包鐘 ${charterHours(order.charter.minutes)} · ${order.origin}上車`)
+                  : t(`${pickup(order.pickupAt)} · ${order.origin} 至 ${order.destination}`)
+              }}
+            </template>
+          </span>
+          <!-- 行程進度 is reported on the order's own page; say so prominently while the driver is still here. -->
+          <template v-if="order.id && order.status === 'ASSIGNED'">
+            <RouterLink class="button block" :to="`/app/orders/${order.id}`">
+              {{ t('打開訂單，回報出發與接客') }}
+            </RouterLink>
+            <span class="hint">{{ t('出發、到了上車點、乘客上車時，各按一下') }}</span>
+          </template>
+          <RouterLink v-if="order.driver && !order.driver.photoIds?.length" class="claim-page__photo-hint" to="/app/profile-page">
+            {{ t('上傳車輛照片，乘客在確認頁比較容易認車') }}
+          </RouterLink>
+        </div>
       </section>
       <InlineStatus v-if="order.viewer === 'dispatcher'" icon="info">{{ t('這是你出的單。') }}</InlineStatus>
 
-      <!-- The order, in the same order as the group text: time, route, load, price, notes. -->
-      <section class="card claim-page__order">
-        <div class="claim-page__tags">
-          <StatusBadge :status="offering ? trip!.status : order.status" :confirmed="Boolean(order.passengerConfirmedAt)" />
-          <span v-if="!offering && order.requiredPlates.length" class="gold-tag">{{ t(plateRequirement(order.requiredPlates)) }}</span>
-          <span v-if="offering" class="leg-tag">{{ t(journeyTag(trip!)) }}</span>
-          <span v-else-if="trip" class="leg-tag">{{ t(`${roundTrip ? '往返' : '接駁'} ${legLabel(trip)}`) }}</span>
-          <span v-if="order.charter" class="leg-tag">{{ t(`包鐘 ${charterHours(order.charter.minutes)}`) }}</span>
+      <!-- The order as a voucher ticket: time, price and plates at the top, route below, dispatcher in the footer. -->
+      <section class="card claim-page__order" :class="{ 'claim-page__order--muted': isClosedForOther }">
+        <div v-if="favoritesWindowOpen" class="claim-page__band claim-page__band--gold">
+          <span class="claim-page__band-left">
+            <AppIcon name="clock" :size="14" />
+            <span>{{ t('先給常用司機') }}</span>
+          </span>
+          <span>{{ t(`${shortTime(order.favoritesOnlyUntil).split(' ')[1]} 後所有人可搶`) }}</span>
+        </div>
+        <div v-else-if="isImmediateOpen" class="claim-page__band claim-page__band--urgent">
+          <span class="claim-page__band-left">
+            <span class="pulse-dot" aria-hidden="true" />
+            <span>{{ t('即時單 · 現在出發') }}</span>
+          </span>
+          <span>{{ t('先搶先得') }}</span>
         </div>
 
-        <div class="claim-page__when">
-          <template v-if="order.immediate && order.status === 'OPEN'">
-            <span class="claim-page__time">{{ t('現在出發') }}</span>
-            <span class="now-tag">{{ t('即時') }}</span>
-          </template>
-          <template v-else>
-            <span class="claim-page__time">{{ pickup(order.pickupAt) }}</span>
-            <span v-if="order.immediate" class="now-tag">{{ t('即時') }}</span>
-            <span v-if="untilPickup && order.status === 'OPEN'" class="claim-page__until">{{ t(untilPickup) }}</span>
-          </template>
+        <div class="claim-page__order-body">
+          <div v-if="isClosedForOther && !lost" class="claim-page__closed-head">
+            <span class="claim-page__closed-pill">
+              {{
+                (trip?.status ?? order.status) === 'CANCELLED'
+                  ? t('這張單已被取消')
+                  : roundTrip
+                    ? t('去程和回程都已有司機')
+                    : trip
+                      ? t('兩段都已有司機')
+                      : t('已被其他司機接走')
+              }}
+            </span>
+          </div>
+
+          <div class="claim-page__head-row">
+            <div class="claim-page__when">
+              <template v-if="order.immediate && order.status === 'OPEN'">
+                <span class="claim-page__time">{{ t('現在出發') }}</span>
+              </template>
+              <template v-else>
+                <span class="claim-page__time">{{ pickup(order.pickupAt) }}</span>
+                <span v-if="untilPickup && order.status === 'OPEN'" class="claim-page__until">{{ t(untilPickup) }}</span>
+              </template>
+              <div v-if="offering || trip || order.charter" class="claim-page__tags">
+                <span v-if="offering" class="leg-tag">{{ t(journeyTag(trip!)) }}</span>
+                <span v-else-if="trip" class="leg-tag">{{ t(`${roundTrip ? '往返' : '接駁'} ${legLabel(trip)}`) }}</span>
+                <span v-if="order.charter" class="leg-tag">{{ t(`包鐘 ${charterHours(order.charter.minutes)}`) }}</span>
+              </div>
+            </div>
+            <div v-if="order.driverPrice && !offering" class="claim-page__price-block">
+              <span class="claim-page__price-label">{{ order.charter ? t(`出單價（${charterHours(order.charter.minutes)}）`) : t('出單價') }}</span>
+              <strong class="claim-page__price" :class="{ 'claim-page__price--muted': isClosedForOther }">{{ money(order.driverPrice) }}</strong>
+            </div>
+          </div>
+
+          <div
+            v-if="!offering && order.requiredPlates.length"
+            class="claim-page__plates"
+            :aria-label="t(plateRequirement(order.requiredPlates))"
+          >
+            <span class="claim-page__plates-label">{{ t('需要車牌') }}</span>
+            <span
+              v-for="region in order.requiredPlates"
+              :key="region"
+              class="claim-page__plate"
+              :class="region === 'HK' ? 'claim-page__plate--hk' : 'claim-page__plate--black'"
+            >
+              {{ t(PLATE_NAMES[region]) }}
+            </span>
+          </div>
+
+          <div class="voucher-divider" aria-hidden="true" />
+
+          <div v-if="order.flightNo && !(offering && roundTrip)" class="claim-page__flight">
+            <AppIcon name="flight" :size="14" />
+            <span>{{ t('航班') }} {{ order.flightNo }}</span>
+          </div>
+
+          <RoutePoints
+            :origin="offering ? trip!.origin : order.origin"
+            :destination="offering ? trip!.destination : order.destination"
+            :waypoints="order.waypoints"
+            :charter="Boolean(order.charter)"
+          />
+          <p v-if="trip && !roundTrip" class="claim-page__transfer">{{ t(`在 ${trip.transferPlaces.join('、')} 換車`) }}</p>
+
+          <div class="claim-page__load-row">
+            <span class="claim-page__load">{{ t(loadText) }}</span>
+          </div>
+          <CharterRules
+            v-if="order.charter"
+            :minutes="order.charter.minutes"
+            :start="order.immediate ? null : order.pickupAt"
+            :hourly="order.charter.driverHourly"
+            :total="order.driverPrice"
+            :overtime-hourly="order.charter.overtimeDriverHourly"
+            :overtime-unit-minutes="order.charter.overtimeUnitMinutes"
+            :overtime-grace-minutes="order.charter.overtimeGraceMinutes"
+            :extras="order.charter.extras"
+          />
+
+          <p v-if="order.notes" class="claim-page__notes"><strong>{{ t('備註') }}</strong>{{ t(order.notes) }}</p>
+
+          <!-- Who put the order out, tucked inside the ticket footer. -->
+          <div v-if="order.viewer !== 'driver'" class="claim-page__dispatcher">
+            <div class="claim-page__dispatcher-info">
+              <span class="claim-page__avatar" aria-hidden="true">{{ dispatcherAvatar }}</span>
+              <div class="claim-page__dispatcher-text">
+                <strong>{{ order.dispatcherName ? t(`${order.dispatcherName} 出的單`) : t('出單者沒有留名') }}</strong>
+                <span v-if="order.dispatcherCompletedTrips" class="claim-page__dispatcher-trips">
+                  {{ t(`已完成 ${order.dispatcherCompletedTrips} 張單`) }}
+                </span>
+              </div>
+            </div>
+            <RouterLink v-if="order.dispatcherPageCode && order.viewer === 'other'" class="chip claim-page__card-link" :to="`/p/${order.dispatcherPageCode}`">
+              {{ t('看名片') }}
+            </RouterLink>
+          </div>
         </div>
+      </section>
 
-        <RoutePoints
-          :origin="offering ? trip!.origin : order.origin"
-          :destination="offering ? trip!.destination : order.destination"
-          :waypoints="order.waypoints"
-          :charter="Boolean(order.charter)"
-        />
-        <p v-if="trip && !roundTrip" class="claim-page__transfer">{{ t(`在 ${trip.transferPlaces.join('、')} 換車`) }}</p>
-
-        <div class="claim-page__load-row">
-          <span class="claim-page__load">{{ t(loadText) }}</span>
-          <span v-if="order.driverPrice && !canClaim && !offering" class="claim-page__price">{{ money(order.driverPrice) }}</span>
-        </div>
-        <CharterRules
-          v-if="order.charter"
-          :minutes="order.charter.minutes"
-          :start="order.immediate ? null : order.pickupAt"
-          :hourly="order.charter.driverHourly"
-          :total="order.driverPrice"
-          :overtime-hourly="order.charter.overtimeDriverHourly"
-          :overtime-unit-minutes="order.charter.overtimeUnitMinutes"
-          :overtime-grace-minutes="order.charter.overtimeGraceMinutes"
-          :extras="order.charter.extras"
-        />
-
-        <!-- 往返 from the group: each leg below shows its own flight. -->
-        <p v-if="order.flightNo && !(offering && roundTrip)" class="claim-page__notes"><strong>{{ t('航班') }}</strong>{{ order.flightNo }}</p>
-        <p v-if="order.notes" class="claim-page__notes"><strong>{{ t('備註') }}</strong>{{ t(order.notes) }}</p>
-        <p v-if="order.favoritesOnlyUntil && order.viewer !== 'dispatcher'" class="claim-page__notes">
-          <strong>{{ t('先給常用司機') }}</strong>{{ t(`出單者的常用司機先搶，${shortTime(order.favoritesOnlyUntil).split(' ')[1]} 後所有人都可以搶`) }}
-        </p>
+      <!-- Recovery CTA when another driver took the order or it was cancelled. -->
+      <section v-if="isClosedForOther || lost" class="card claim-page__recover">
+        <strong class="claim-page__recover-title">{{ t('下一單不錯過') }}</strong>
+        <p class="hint claim-page__recover-desc">{{ t('接單池還有其他待搶單，也可以開 App 通知搶先收到新單。') }}</p>
+        <RouterLink class="button block" to="/app/pool">{{ t('去接單池看其他待搶單') }}</RouterLink>
+        <a
+          v-if="!isNativeApp"
+          class="claim-page__download pressable"
+          :href="APP_DOWNLOAD_URL"
+          target="_blank"
+          rel="noopener"
+        >
+          <span class="claim-page__download-icon"><AppIcon name="bell" :size="18" /></span>
+          <span class="claim-page__download-text">
+            <strong>{{ t('下載 MasterDriver App') }}</strong>
+            <small>{{ t('新單鎖屏推播，快群組一步') }}</small>
+          </span>
+          <AppIcon name="chevron" :size="16" class="claim-page__download-arrow" />
+        </a>
       </section>
 
       <template v-if="order.viewer === 'driver'">
@@ -346,13 +483,6 @@ onBeforeUnmount(() => {
         </section>
       </template>
 
-
-      <!-- Who put the order out, as one line: "陳師傅出的單 · 已在師傅幫完成 128 張單". -->
-      <p v-if="order.viewer !== 'driver'" class="claim-page__dispatcher">
-        <strong>{{ order.dispatcherName ? t(`${order.dispatcherName} 出的單`) : t('出單者沒有留名') }}</strong>
-        <RouterLink v-if="order.dispatcherPageCode && order.viewer === 'other'" class="claim-page__card-link" :to="`/p/${order.dispatcherPageCode}`">{{ t('看名片') }}</RouterLink>
-        <span v-if="order.dispatcherCompletedTrips">{{ t(`已在 MasterDriver 完成 ${order.dispatcherCompletedTrips} 張單`) }}</span>
-      </p>
 
       <!-- 拼車: the stops a driver makes, before they claim. -->
       <section v-if="order.carpool" class="card">
@@ -438,9 +568,12 @@ onBeforeUnmount(() => {
 
       <!-- Price on the left and the button on the right, within reach of one thumb. -->
       <div v-if="canClaim" class="action-bar claim-page__bar">
-        <div v-if="order.driverPrice" class="claim-page__bar-price">
-          <span>{{ order.charter ? t(`出單價（${charterHours(order.charter.minutes)}）`) : t('出單價') }}</span>
-          <strong>{{ money(order.driverPrice) }}</strong>
+        <div v-if="order.driverPrice || !session.user" class="claim-page__bar-price">
+          <template v-if="order.driverPrice">
+            <strong>{{ money(order.driverPrice) }}</strong>
+            <span>{{ !session.user ? t('首次需驗證，約 5 秒') : order.charter ? t(`出單價（${charterHours(order.charter.minutes)}）`) : t('出單價') }}</span>
+          </template>
+          <span v-else>{{ t('首次需驗證，約 5 秒') }}</span>
         </div>
         <button class="button large claim-page__claim" type="button" :disabled="busy" @click="claim()">
           {{ busy ? t('搶單中…') : t('立即搶單') }}
@@ -458,6 +591,199 @@ onBeforeUnmount(() => {
 .claim-page {
   display: flex;
   flex-direction: column;
+}
+.claim-page__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  min-height: 36px;
+  margin-bottom: var(--space-md);
+}
+.claim-page__home {
+  display: inline-flex;
+  align-items: center;
+  color: var(--color-text);
+}
+.claim-page__top-now {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px var(--space-sm);
+}
+.claim-page__skel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+}
+.claim-page__skel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-md);
+}
+.claim-page__order {
+  padding: 0;
+  overflow: hidden;
+}
+.claim-page__order--muted {
+  background: rgba(255, 255, 255, 0.62);
+  border-color: var(--color-border);
+  box-shadow: none;
+  color: var(--color-text-secondary);
+}
+.claim-page__order-body {
+  padding: var(--space-lg);
+}
+.claim-page__band {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  padding: var(--space-sm) var(--space-lg);
+  font-size: var(--font-caption);
+  font-weight: 700;
+}
+.claim-page__band-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.claim-page__band--urgent {
+  background: var(--color-error-tint);
+  color: var(--color-error);
+}
+.claim-page__band--gold {
+  background: var(--color-gold-tint);
+  color: var(--color-gold-ink);
+}
+.claim-page__band--won {
+  background: var(--status-confirmed-tint);
+  color: var(--status-confirmed);
+}
+.claim-page__closed-head {
+  margin-bottom: var(--space-sm);
+}
+.claim-page__closed-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px var(--space-sm);
+  border-radius: var(--radius-pill);
+  background: var(--color-divider);
+  color: var(--color-text-secondary);
+  font-size: var(--font-caption);
+  font-weight: 700;
+}
+.claim-page__head-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-md);
+}
+.claim-page__price-block {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  flex-shrink: 0;
+  text-align: right;
+}
+.claim-page__price-label {
+  color: var(--color-text-secondary);
+  font-size: var(--font-caption);
+  font-weight: 600;
+  line-height: 1.25;
+}
+.claim-page__plates {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: var(--space-md);
+}
+.claim-page__plates-label {
+  color: var(--color-text-secondary);
+  font-size: var(--font-caption);
+  font-weight: 600;
+}
+.claim-page__plate {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 5px;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+.claim-page__plate--hk {
+  background: var(--plate-gold);
+  color: #171717;
+  box-shadow: inset 0 0 0 1px rgba(23, 23, 23, 0.34);
+}
+.claim-page__plate--black {
+  background: var(--plate-black);
+  color: var(--color-on-primary);
+}
+.claim-page__flight {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-bottom: var(--space-sm);
+  padding: 2px var(--space-sm);
+  border-radius: var(--radius-pill);
+  background: var(--color-teal-tint);
+  color: var(--color-teal-ink);
+  font-size: var(--font-caption);
+  font-weight: 700;
+}
+.claim-page__recover {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+  border-color: rgba(31, 95, 214, 0.22);
+}
+.claim-page__recover-title {
+  font-size: var(--font-body-large);
+  font-weight: 800;
+}
+.claim-page__recover-desc {
+  margin: 0;
+  line-height: 1.45;
+}
+.claim-page__download {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  padding: var(--space-sm) var(--space-md);
+  border-radius: var(--radius-input);
+  background: var(--color-tint);
+  color: var(--color-primary-dark);
+}
+.claim-page__download-icon {
+  display: inline-flex;
+  flex-shrink: 0;
+  color: var(--color-primary);
+}
+.claim-page__download-text {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+.claim-page__download-text strong {
+  font-size: var(--font-label);
+  line-height: 1.3;
+}
+.claim-page__download-text small {
+  color: var(--color-text-secondary);
+  font-size: var(--font-caption);
+  line-height: 1.35;
+}
+.claim-page__download-arrow {
+  flex-shrink: 0;
+  color: var(--color-text-muted);
 }
 .claim-page__leg {
   display: flex;
@@ -535,20 +861,20 @@ onBeforeUnmount(() => {
 }
 .claim-page__when {
   display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--space-sm) var(--space-md);
-  margin: var(--space-md) 0 var(--space-lg);
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-xs);
+  min-width: 0;
 }
 .claim-page__time {
-  font-size: 24px;
-  font-weight: 700;
-  line-height: 1.25;
+  font-size: 22px;
+  font-weight: 800;
+  line-height: 1.2;
   font-variant-numeric: tabular-nums;
 }
 .claim-page__until {
-  color: var(--color-teal);
-  font-size: var(--font-label);
+  color: var(--color-teal-ink);
+  font-size: var(--font-caption);
   font-weight: 700;
 }
 .claim-page__transfer {
@@ -558,22 +884,36 @@ onBeforeUnmount(() => {
 }
 .claim-page__load-row {
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--space-md);
-  margin-top: var(--space-lg);
-  padding-top: var(--space-md);
-  border-top: 1px solid var(--color-divider);
+  align-items: center;
+  margin-top: var(--space-md);
+  padding: var(--space-sm) var(--space-md);
+  border-radius: var(--radius-input);
+  background: rgba(237, 242, 247, 0.72);
 }
 .claim-page__load {
   color: var(--color-label);
+  font-size: var(--font-label);
   font-weight: 600;
 }
-.claim-page__price,
+.claim-page__price {
+  color: var(--color-gold-ink);
+  font-size: 24px;
+  font-weight: 800;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.claim-page__price--muted {
+  color: var(--color-text-muted);
+  font-size: 20px;
+  text-decoration: line-through;
+}
 .claim-page__bar-price strong {
   color: var(--color-gold-ink);
-  font-size: 20px;
-  font-weight: 700;
+  font-size: 22px;
+  font-weight: 800;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 .claim-page__notes {
@@ -591,22 +931,55 @@ onBeforeUnmount(() => {
 }
 .claim-page__dispatcher {
   display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--space-xs) var(--space-sm);
-  margin: 0 var(--space-xs) var(--space-lg);
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  margin-top: var(--space-md);
+  padding-top: var(--space-md);
+  border-top: 1px solid var(--color-divider);
 }
-.claim-page__card-link {
+.claim-page__dispatcher-info {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  min-width: 0;
+}
+.claim-page__avatar {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(135deg, var(--color-primary) 0%, var(--color-teal) 100%);
+  color: var(--color-on-primary);
+  font-size: var(--font-caption);
+  font-weight: 800;
+}
+.claim-page__dispatcher-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.claim-page__dispatcher-text strong {
   font-size: var(--font-label);
-  font-weight: 600;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
 }
-.claim-page__dispatcher span {
-  padding: 1px var(--space-sm);
-  border-radius: var(--radius-pill);
-  background: var(--color-gold-tint);
+.claim-page__dispatcher-trips {
   color: var(--color-gold-ink);
   font-size: var(--font-caption);
   font-weight: 600;
+  line-height: 1.3;
+}
+.claim-page__card-link {
+  flex-shrink: 0;
+  min-height: 32px;
+  display: inline-flex;
+  align-items: center;
+  font-size: var(--font-caption);
+  font-weight: 700;
 }
 .claim-page__contact {
   display: flex;
@@ -632,25 +1005,25 @@ onBeforeUnmount(() => {
   font-size: var(--font-caption);
 }
 .claim-page__won {
+  padding: 0;
+  overflow: hidden;
+  border-color: rgba(26, 158, 110, 0.28);
+}
+.claim-page__won-body {
   display: flex;
   flex-direction: column;
-  align-items: center;
-  gap: var(--space-xs);
+  gap: var(--space-sm);
+  padding: var(--space-lg);
   text-align: center;
-  background: var(--color-tint);
 }
-.claim-page__progress-hint,
+.claim-page__won-route {
+  color: var(--color-text);
+  font-size: var(--font-label);
+  font-weight: 700;
+}
 .claim-page__photo-hint {
-  margin-top: var(--space-xs);
-  font-size: var(--font-label);
+  font-size: var(--font-caption);
   font-weight: 600;
-}
-.claim-page__won strong {
-  font-size: 20px;
-}
-.claim-page__won span {
-  color: var(--color-text-secondary);
-  font-size: var(--font-label);
 }
 .claim-page__person {
   display: flex;

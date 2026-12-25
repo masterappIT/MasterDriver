@@ -200,3 +200,13 @@ export function hkDayChipFor(localInput: string, now = new Date()): 0 | 1 | 2 | 
   const diffDays = Math.round((targetStart - nowStart) / DAY_MS);
   return diffDays === 0 || diffDays === 1 || diffDays === 2 ? diffDays : null;
 }
+
+/** Savings between a special deal's original price and discounted price (same currency only). */
+export function dealSavings(
+  price: { amount: number; currency: string },
+  originalPrice: { amount: number; currency: string } | null | undefined,
+): { amount: number; currency: string } | null {
+  if (!originalPrice || originalPrice.currency !== price.currency) return null;
+  const diff = Math.round((originalPrice.amount - price.amount) * 100) / 100;
+  return diff > 0 ? { amount: diff, currency: price.currency } : null;
+}

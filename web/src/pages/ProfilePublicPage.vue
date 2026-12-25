@@ -25,11 +25,12 @@ import { dealLimits, dealTime } from '../deal';
 import { copyText, inWeChat, whatsappChat } from '../device';
 import { fromLocalInput, money, phonePlace, plateKind, toLocalInput, type Money } from '../format';
 import { activeLocale, isEnglish, t } from '../i18n';
-import { mediaUrl } from '../native';
+import { canShareUrl, mediaUrl, publicUrl, shareUrl } from '../native';
 import {
   QUICK_NEEDS,
   QUICK_PORTS,
   clearSavedContact,
+  dealSavings,
   defaultPickupInput,
   exceedsVehicleSeats,
   hasNoteTag,
@@ -94,6 +95,8 @@ const lightboxOpen = ref(false);
 const introExpanded = ref(false);
 const phoneDrawerOpen = ref(false);
 const prefilledFromDevice = ref(false);
+const contactEditing = ref(true);
+const optionalOpen = ref(false);
 const openedAt = performance.now();
 const companyRef = ref('');
 /** The booking form, and whether it is on screen (the bottom button hides while it is). */
@@ -140,11 +143,26 @@ const introText = computed(() => {
 });
 const introNeedsToggle = computed(() => {
   const raw = introText.value;
-  return raw.length > 90 || (raw.match(/\n/g)?.length ?? 0) >= 2;
+  return raw.length > 68 || (raw.match(/\n/g)?.length ?? 0) >= 2;
 });
 const hasContactRow = computed(() => Boolean(page.value && (page.value.phones.length || page.value.wechatId || page.value.whatsapp)));
 const singlePhone = computed(() => (page.value?.phones.length === 1 ? page.value.phones[0] : null));
 const whatsappNumber = computed(() => page.value?.whatsapp || null);
+const hasCompactSavedContact = computed(() =>
+  Boolean(prefilledFromDevice.value && form.passengerName.trim() && form.passengerPhone.trim()),
+);
+const hasOptionalContent = computed(() => Boolean(form.passengerWechat.trim() || form.notes.trim()));
+const noPhotoBadge = computed(() => {
+  const shown = page.value;
+  if (!shown) return '';
+  if (locale.value === 'en') {
+    const seats = formatSeatsForLocale(shown.seats, 'en');
+    const kind = formatPlateKindForLocale(shown.plateType, 'en');
+    return [kind, seats].filter(Boolean).join(' · ');
+  }
+  const seats = shown.seats ? `${shown.seats}座` : '';
+  return t([plateKind(shown), seats].filter(Boolean).join(' · '));
+});
 
 /** 直達, 往返 or 接駁; 往返 suggests coming back 4 hours later. */
 function setMode(mode: 'direct' | 'roundTrip' | 'transfer') {
@@ -206,6 +224,17 @@ function clearPrefill() {
   form.passengerPhone = '';
   form.passengerWechat = '';
   prefilledFromDevice.value = false;
+  contactEditing.value = true;
+}
+
+async function shareProfile() {
+  if (!page.value) return;
+  const url = `${publicUrl(`/p/${page.value.code}`)}?lang=${locale.value}`;
+  if (!inWeChat && canShareUrl()) {
+    const result = await shareUrl(url, displayName(page.value));
+    if (result !== 'failed') return;
+  }
+  await copy(url, '已複製名片頁連結');
 }
 
 async function copy(text: string, done: string) {
@@ -260,6 +289,8 @@ async function submit() {
   }
   if (!isValidPassengerPhone(form.passengerCountry, form.passengerPhone)) {
     formError.value = t(passengerPhoneErrorText(form.passengerCountry));
+    contactEditing.value = true;
+    await nextTick();
     document.getElementById('booking-phone')?.focus();
     return;
   }
@@ -322,6 +353,7 @@ onMounted(async () => {
     form.passengerPhone = saved.passengerPhone;
     form.passengerWechat = saved.passengerWechat;
     prefilledFromDevice.value = true;
+    if (saved.passengerName && saved.passengerPhone) contactEditing.value = false;
   }
   try {
     page.value = await api<Page>('GET', `/public/profiles/${code}`);
@@ -344,6 +376,10 @@ onBeforeUnmount(() => watcher?.disconnect());
     <div class="profile__top">
       <PageBack fallback="/app/profile-page" history only-in-app />
       <PublicLanguage class="profile__lang" />
+      <button v-if="page" type="button" class="profile__share-btn pressable" @click="shareProfile">
+        <AppIcon name="share" :size="14" />
+        <span>{{ t('分享') }}</span>
+      </button>
     </div>
     <LinkProblem v-if="error && !page" :message="error" next="請向介紹你來的司機要一條新的連結。" />
     <div v-else-if="error" class="notice error">{{ error }}</div>
@@ -378,6 +414,16 @@ onBeforeUnmount(() => watcher?.disconnect());
           <button v-if="page.photos.length > 1" type="button" class="profile__carousel-nav profile__carousel-nav--next pressable" :aria-label="t('下一張')" @click="movePhoto(1)">
             <AppIcon name="chevron" :size="18" />
           </button>
+          <div v-if="page.plateRegions?.length" class="profile__photo-plates">
+            <span
+              v-for="region in page.plateRegions"
+              :key="region"
+              class="profile__plate-region"
+              :class="region === '香港' ? 'profile__plate-region--hk' : 'profile__plate-region--black'"
+            >
+              {{ formatPlateRegionForLocale(region, locale) }}
+            </span>
+          </div>
           <button type="button" class="profile__carousel-count pressable" :aria-label="t('點圖看大圖')" @click="lightboxOpen = true">
             <AppIcon name="zoom" :size="14" />
             <span v-if="page.photos.length > 1">{{ photoIndex + 1 }} / {{ page.photos.length }}</span>
@@ -394,17 +440,15 @@ onBeforeUnmount(() => watcher?.disconnect());
             />
           </div>
         </div>
-
-        <div class="profile__hero-body">
-          <div class="profile__identity">
-            <div class="profile__avatar" aria-hidden="true">{{ avatarChar(page) }}</div>
-            <div class="profile__identity-text">
-              <h1 class="profile__name">{{ displayName(page) }}</h1>
-              <p class="profile__car">{{ vehicleLine(page) }}</p>
+        <div v-else class="profile__hero-band">
+          <div class="profile__hero-band-left">
+            <div class="profile__band-avatar" aria-hidden="true">{{ avatarChar(page) }}</div>
+            <div class="profile__band-text">
+              <h1 class="profile__band-name">{{ displayName(page) }}</h1>
+              <span v-if="noPhotoBadge" class="profile__band-sub">{{ noPhotoBadge }}</span>
             </div>
           </div>
-
-          <div v-if="page.plateRegions?.length" class="profile__regions">
+          <div v-if="page.plateRegions?.length" class="profile__band-plates">
             <span
               v-for="region in page.plateRegions"
               :key="region"
@@ -414,10 +458,20 @@ onBeforeUnmount(() => watcher?.disconnect());
               {{ formatPlateRegionForLocale(region, locale) }}
             </span>
           </div>
+        </div>
+
+        <div class="profile__hero-body">
+          <div v-if="page.photos.length" class="profile__identity">
+            <div class="profile__identity-text">
+              <h1 class="profile__name">{{ displayName(page) }}</h1>
+              <p class="profile__car">{{ vehicleLine(page) }}</p>
+            </div>
+          </div>
+          <p v-else class="profile__car profile__car--standalone">{{ vehicleLine(page) }}</p>
 
           <div v-if="page.completedTrips > 0 || page.languages.length" class="profile__badges">
             <span v-if="page.completedTrips > 0" class="profile__trips">{{ t(`已在 MasterDriver 完成 ${page.completedTrips} 張單`) }}</span>
-            <span v-if="page.languages.length" class="profile__lang-pill">
+            <span v-if="page.languages.length" class="profile__lang-text">
               {{ isEnglish() ? formatSpokenLanguagesLine(page.languages, 'en') : t(formatSpokenLanguagesLine(page.languages, locale)) }}
             </span>
           </div>
@@ -455,12 +509,15 @@ onBeforeUnmount(() => watcher?.disconnect());
               <button
                 v-if="inWeChat"
                 type="button"
-                class="profile__contact-pill pressable"
+                class="profile__contact-pill profile__contact-pill--stack pressable"
                 :aria-label="t('複製 WhatsApp 號碼')"
                 @click="copy(whatsappNumber, '已複製號碼，到 WhatsApp 找這個號碼')"
               >
-                <BrandLogo name="whatsapp" :size="17" />
-                <span>WhatsApp</span>
+                <span class="profile__contact-inline">
+                  <BrandLogo name="whatsapp" :size="16" />
+                  <span>WhatsApp</span>
+                </span>
+                <small class="profile__contact-sub">{{ t('微信內複製') }}</small>
               </button>
               <a
                 v-else
@@ -498,26 +555,40 @@ onBeforeUnmount(() => watcher?.disconnect());
         </div>
       </section>
 
-      <div v-if="page.openDeals?.length" class="profile__deals">
-        <RouterLink
-          v-for="deal in page.openDeals"
-          :key="deal.code"
-          class="card profile__deal pressable"
-          :to="`/d/${deal.code}?lang=${locale}`"
-        >
-          <div class="profile__deal-main">
-            <span class="gold-tag">{{ t('限時特價車') }}</span>
-            <strong class="profile__deal-route">{{ isEnglish() ? `${deal.origin} → ${deal.destination}` : t(`${deal.origin} 至 ${deal.destination}`) }}</strong>
+      <section v-if="page.openDeals?.length" class="profile__deals-section">
+        <div class="profile__deals-head">
+          <span class="section-label profile__deals-label">{{ t('限時特價車') }}</span>
+          <span v-if="page.openDeals.length > 1" class="hint">{{ t('橫滑查看更多') }}</span>
+        </div>
+        <div class="profile__deals-rail">
+          <RouterLink
+            v-for="deal in page.openDeals"
+            :key="deal.code"
+            class="card profile__deal pressable"
+            :class="{ 'profile__deal--single': page.openDeals.length === 1 }"
+            :to="`/d/${deal.code}?lang=${locale}`"
+          >
+            <div class="profile__deal-badges">
+              <span v-if="dealSavings(deal.price, deal.originalPrice)" class="profile__deal-save">
+                {{ t(`省 ${money(dealSavings(deal.price, deal.originalPrice)!)}`) }}
+              </span>
+              <span class="profile__deal-confirm" :class="deal.autoAccept ? 'is-instant' : 'is-manual'">
+                {{ deal.autoAccept ? t('送出即確認') : t('待司機確認') }}
+              </span>
+            </div>
+            <strong class="profile__deal-route">{{ isEnglish() ? `${deal.origin} to ${deal.destination}` : t(`${deal.origin} 至 ${deal.destination}`) }}</strong>
             <span class="profile__deal-meta">{{ isEnglish() ? dealTime(deal) : t(dealTime(deal)) }}</span>
             <span v-if="dealLimits(deal)" class="profile__deal-meta">{{ isEnglish() ? dealLimits(deal) : t(dealLimits(deal)) }}</span>
-          </div>
-          <div class="profile__deal-side">
-            <strong class="profile__deal-price">{{ money(deal.price) }}</strong>
-            <s v-if="deal.originalPrice" class="profile__deal-orig">{{ money(deal.originalPrice) }}</s>
-            <AppIcon name="chevron" :size="16" class="profile__deal-arrow" />
-          </div>
-        </RouterLink>
-      </div>
+            <div class="profile__deal-foot">
+              <div class="profile__deal-prices">
+                <strong class="profile__deal-price">{{ t(`包車 ${money(deal.price)}`) }}</strong>
+                <s v-if="deal.originalPrice" class="profile__deal-orig">{{ money(deal.originalPrice) }}</s>
+              </div>
+              <AppIcon name="chevron" :size="16" class="profile__deal-arrow" />
+            </div>
+          </RouterLink>
+        </div>
+      </section>
 
       <form v-if="page.published && page.acceptingBookings !== false" ref="formEl" class="card profile__form" @submit.prevent="submit">
         <div class="hp-field" aria-hidden="true">
@@ -527,11 +598,6 @@ onBeforeUnmount(() => watcher?.disconnect());
         <span class="section-label">{{ t('預約行程') }}</span>
         <p class="hint profile__form-hint">{{ t('送出後司機會回覆報價。不用註冊，也不用先付款。') }}</p>
         <div v-if="formError" class="notice error">{{ formError }}</div>
-
-        <div class="profile__step profile__step--first">
-          <span class="profile__step-num">1</span>
-          <span>{{ t('行程資料') }}</span>
-        </div>
 
         <div class="segment segment--block profile__mode" role="group" :aria-label="t('直達、往返或接駁')">
           <button type="button" :aria-pressed="!form.transfer && !form.roundTrip" @click="setMode('direct')">{{ t('直達') }}</button>
@@ -630,54 +696,73 @@ onBeforeUnmount(() => watcher?.disconnect());
           {{ t(`超出此車座位數（${page.seats}座車建議最多 ${seatCheck.recommendedMax} 位乘客），送出後司機可協助安排大車或多車報價。`) }}
         </p>
 
-        <div class="profile__form-divider" />
-        <div class="profile__step">
-          <span class="profile__step-num">2</span>
-          <span>{{ t('聯絡方式') }}</span>
-        </div>
-
-        <div v-if="prefilledFromDevice" class="profile__prefill">
-          <span>{{ t('已自動帶入上次聯絡資料，可隨時修改') }}</span>
-          <button type="button" class="profile__prefill-clear" @click="clearPrefill">{{ t('清除') }}</button>
-        </div>
-
-        <label class="line-field">
-          <span>{{ t('稱呼') }}</span>
-          <input v-model.trim="form.passengerName" class="line-input" maxlength="40" autocomplete="name" :placeholder="t('怎樣稱呼你，例如：王小姐')" required />
-        </label>
-
-        <div class="line-field">
-          <label for="booking-phone">{{ t('你的電話，只有這位司機看得到') }}</label>
-          <PhoneField id="booking-phone" v-model:country="form.passengerCountry" v-model:phone="form.passengerPhone" autocomplete="tel-national" />
-        </div>
-
-        <label class="line-field">
-          <span>{{ t('微信號（選填）') }}</span>
-          <input v-model="form.passengerWechat" class="line-input" maxlength="60" />
-        </label>
-
-        <div class="line-field">
-          <label for="booking-notes">{{ t('備註（選填）') }}</label>
-          <div class="profile__quick-row profile__quick-row--needs">
-            <button
-              v-for="need in quickNeeds"
-              :key="need"
-              type="button"
-              class="chip"
-              :class="{ 'profile__chip--active': hasNoteTag(form.notes, need) }"
-              :aria-pressed="hasNoteTag(form.notes, need)"
-              @click="toggleNeed(need)"
-            >
-              {{ need }}
+        <div v-if="hasCompactSavedContact" class="profile__prefill">
+          <span class="profile__prefill-text">
+            {{ t(`已自動帶入：${form.passengerName} · ${form.passengerCountry} ${form.passengerPhone}`) }}
+          </span>
+          <div class="profile__prefill-actions">
+            <button type="button" class="profile__prefill-btn" @click="contactEditing = !contactEditing">
+              {{ contactEditing ? t('收起') : t('修改') }}
             </button>
+            <button type="button" class="profile__prefill-btn" @click="clearPrefill">{{ t('清除') }}</button>
           </div>
-          <textarea id="booking-notes" v-model="form.notes" class="line-input" maxlength="500" :placeholder="t('例如：航班號碼、需要兒童座椅')" />
+        </div>
+
+        <div v-show="contactEditing || !hasCompactSavedContact">
+          <label class="line-field">
+            <span>{{ t('稱呼') }}</span>
+            <input v-model.trim="form.passengerName" class="line-input" maxlength="40" autocomplete="name" :placeholder="t('怎樣稱呼你，例如：王小姐')" required />
+          </label>
+
+          <div class="line-field">
+            <label for="booking-phone">{{ t('你的電話，只有這位司機看得到') }}</label>
+            <PhoneField id="booking-phone" v-model:country="form.passengerCountry" v-model:phone="form.passengerPhone" autocomplete="tel-national" />
+          </div>
+        </div>
+
+        <div class="profile__optional">
+          <button
+            type="button"
+            class="profile__optional-toggle"
+            :aria-expanded="optionalOpen"
+            @click="optionalOpen = !optionalOpen"
+          >
+            <span class="profile__optional-label">
+              <span>{{ t('新增微信號、兒童座椅或備註（選填）') }}</span>
+              <span v-if="!optionalOpen && hasOptionalContent" class="profile__optional-dot">{{ t('已填寫') }}</span>
+            </span>
+            <AppIcon name="chevron" :size="16" class="profile__optional-arrow" :class="{ 'is-open': optionalOpen }" />
+          </button>
+          <div v-show="optionalOpen" class="profile__optional-body">
+            <label class="line-field">
+              <span>{{ t('微信號（選填）') }}</span>
+              <input v-model="form.passengerWechat" class="line-input" maxlength="60" />
+            </label>
+
+            <div class="line-field profile__optional-last">
+              <label for="booking-notes">{{ t('備註（選填）') }}</label>
+              <div class="profile__quick-row profile__quick-row--needs">
+                <button
+                  v-for="need in quickNeeds"
+                  :key="need"
+                  type="button"
+                  class="chip"
+                  :class="{ 'profile__chip--active': hasNoteTag(form.notes, need) }"
+                  :aria-pressed="hasNoteTag(form.notes, need)"
+                  @click="toggleNeed(need)"
+                >
+                  {{ need }}
+                </button>
+              </div>
+              <textarea id="booking-notes" v-model="form.notes" class="line-input" maxlength="500" :placeholder="t('例如：航班號碼、需要兒童座椅')" />
+            </div>
+          </div>
         </div>
 
         <button class="button block large" type="submit" :disabled="busy">{{ busy ? t('送出中…') : t('送出預約') }}</button>
       </form>
       <section v-else-if="page.published && page.acceptingBookings === false" class="card profile__paused">
-        <strong>{{ t('目前暫停線上預約') }}</strong>
+        <strong>{{ t('司機目前以直接聯絡接單') }}</strong>
         <p class="hint">{{ t('司機暫時關閉了網頁表單，如需預約請直接致電、WhatsApp 或加微信聯絡。') }}</p>
         <div class="profile__paused-actions">
           <a v-if="page.phones.length" class="button" :href="`tel:${page.phones[0].replace(/\s/g, '')}`">{{ t('致電司機') }}</a>
@@ -709,8 +794,9 @@ onBeforeUnmount(() => watcher?.disconnect());
         <RouterLink to="/" class="profile__brand"><BrandMark :name="false" :size="24" /><span>{{ t('由 MasterDriver 司機幫提供') }}</span></RouterLink>
       </footer>
 
-      <div v-if="page.published && page.acceptingBookings !== false && !formInView" class="action-bar">
-        <button class="button block large" type="button" @click="goToForm">{{ t('預約這位師傅') }}</button>
+      <div v-if="page.published && page.acceptingBookings !== false && !formInView" class="action-bar profile__action-bar">
+        <span class="profile__action-hint">{{ t('免註冊 · 不先付款') }}</span>
+        <button class="button profile__action-btn" type="button" @click="goToForm">{{ t('預約報價') }}</button>
       </div>
       <PhotoLightbox
         :photos="page.photos.map((p) => p.url)"
@@ -734,13 +820,29 @@ onBeforeUnmount(() => watcher?.disconnect());
 .profile__lang {
   margin-left: auto;
 }
+.profile__share-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 36px;
+  padding: 0 var(--space-md);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-pill);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+  font-size: var(--font-caption);
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+}
 .profile__skel-hero-card {
   padding: 0;
   overflow: hidden;
 }
 .profile__skel-media {
   width: 100%;
-  aspect-ratio: 4 / 3;
+  aspect-ratio: 16 / 9;
   border-radius: 0;
 }
 .profile__skel-body {
@@ -770,8 +872,17 @@ onBeforeUnmount(() => watcher?.disconnect());
 .profile__photo {
   display: block;
   width: 100%;
-  aspect-ratio: 4 / 3;
+  aspect-ratio: 16 / 9;
   object-fit: cover;
+}
+.profile__photo-plates {
+  position: absolute;
+  left: 10px;
+  bottom: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  pointer-events: none;
 }
 .profile__carousel-nav {
   position: absolute;
@@ -797,14 +908,14 @@ onBeforeUnmount(() => watcher?.disconnect());
 .profile__carousel-count {
   position: absolute;
   right: 10px;
-  top: 10px;
+  bottom: 10px;
   display: inline-flex;
   align-items: center;
   gap: 4px;
   padding: 4px 10px;
   border: none;
   border-radius: var(--radius-pill);
-  background: rgba(15, 23, 42, 0.58);
+  background: rgba(15, 23, 42, 0.6);
   color: #ffffff;
   font: inherit;
   font-size: 12px;
@@ -815,7 +926,7 @@ onBeforeUnmount(() => watcher?.disconnect());
 .profile__carousel-dots {
   position: absolute;
   left: 50%;
-  bottom: 10px;
+  top: 10px;
   transform: translateX(-50%);
   display: flex;
   gap: 5px;
@@ -834,26 +945,65 @@ onBeforeUnmount(() => watcher?.disconnect());
   width: 16px;
   background: #ffffff;
 }
-.profile__hero-body {
+.profile__hero-band {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-md);
+  min-height: 112px;
   padding: var(--space-lg);
+  background: linear-gradient(135deg, var(--color-primary) 0%, var(--color-primary-dark) 52%, var(--color-teal) 100%);
+  color: var(--color-on-primary);
+}
+.profile__hero-band-left {
+  display: flex;
+  align-items: center;
+  gap: var(--space-md);
+  min-width: 0;
+}
+.profile__band-avatar {
+  width: 54px;
+  height: 54px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255, 255, 255, 0.22);
+  border: 1.5px solid rgba(255, 255, 255, 0.55);
+  font-size: 24px;
+  font-weight: 800;
+}
+.profile__band-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.profile__band-name {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 800;
+  line-height: 1.2;
+}
+.profile__band-sub {
+  margin-top: 3px;
+  font-size: var(--font-caption);
+  opacity: 0.9;
+}
+.profile__band-plates {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 5px;
+  flex-shrink: 0;
+}
+.profile__hero-body {
+  padding: var(--space-md) var(--space-lg) var(--space-lg);
 }
 .profile__identity {
   display: flex;
   align-items: center;
   gap: var(--space-md);
-}
-.profile__avatar {
-  width: 50px;
-  height: 50px;
-  border-radius: 50%;
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: linear-gradient(135deg, var(--color-primary) 0%, var(--color-teal) 100%);
-  color: var(--color-on-primary);
-  font-size: 21px;
-  font-weight: 800;
 }
 .profile__identity-text {
   min-width: 0;
@@ -869,11 +1019,8 @@ onBeforeUnmount(() => watcher?.disconnect());
   font-size: var(--font-label);
   font-weight: 600;
 }
-.profile__regions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: var(--space-md);
+.profile__car--standalone {
+  margin-top: 0;
 }
 .profile__plate-region {
   display: inline-flex;
@@ -897,16 +1044,12 @@ onBeforeUnmount(() => watcher?.disconnect());
 .profile__badges {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-xs);
+  align-items: center;
+  gap: var(--space-xs) var(--space-sm);
   margin-top: var(--space-sm);
 }
-.profile__lang-pill {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px var(--space-md);
-  border-radius: var(--radius-pill);
-  background: var(--color-tint);
-  color: var(--color-primary-dark);
+.profile__lang-text {
+  color: var(--color-text-secondary);
   font-size: var(--font-caption);
   font-weight: 600;
 }
@@ -921,14 +1064,14 @@ onBeforeUnmount(() => watcher?.disconnect());
   font-weight: 700;
 }
 .profile__intro {
-  margin: var(--space-md) 0 0;
+  margin: var(--space-sm) 0 0;
   color: var(--color-text-secondary);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 .profile__intro.is-clamped {
   display: -webkit-box;
-  -webkit-line-clamp: 3;
+  -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
@@ -957,8 +1100,8 @@ onBeforeUnmount(() => watcher?.disconnect());
   align-items: center;
   justify-content: center;
   gap: 5px;
-  min-height: 38px;
-  padding: 0 var(--space-sm);
+  min-height: 44px;
+  padding: 4px var(--space-sm);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-pill);
   background: var(--color-surface);
@@ -968,6 +1111,24 @@ onBeforeUnmount(() => watcher?.disconnect());
   font-weight: 600;
   white-space: nowrap;
   cursor: pointer;
+}
+.profile__contact-pill--stack {
+  flex: 1.25;
+  flex-direction: column;
+  gap: 1px;
+  padding: 4px var(--space-xs);
+}
+.profile__contact-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  line-height: 1.15;
+}
+.profile__contact-sub {
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.15;
 }
 .profile__contact-pill.is-active {
   border-color: var(--color-primary);
@@ -1003,32 +1164,81 @@ onBeforeUnmount(() => watcher?.disconnect());
   line-height: 1.25;
 }
 
-/* Open deals (Batch 2) */
-.profile__deals {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-sm);
+/* Open deals horizontal rail */
+.profile__deals-section {
   margin-bottom: var(--space-lg);
 }
-.profile__deal {
+.profile__deals-head {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   justify-content: space-between;
-  gap: var(--space-md);
+  gap: var(--space-sm);
+  margin: 0 var(--space-xs) var(--space-xs);
+}
+.profile__deals-label {
   margin-bottom: 0;
-  padding: var(--space-md) var(--space-lg);
+}
+.profile__deals-rail {
+  display: flex;
+  gap: var(--space-sm);
+  overflow-x: auto;
+  padding: 2px 2px 6px;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+}
+.profile__deals-rail::-webkit-scrollbar {
+  display: none;
+}
+.profile__deal {
+  flex: 0 0 264px;
+  scroll-snap-align: start;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 0;
+  padding: var(--space-md);
   border-color: rgba(230, 162, 6, 0.36);
   color: inherit;
 }
-.profile__deal-main {
+.profile__deal--single {
+  flex: 1 0 100%;
+}
+.profile__deal-badges {
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 2px;
-  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin-bottom: 2px;
+}
+.profile__deal-save {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px var(--space-sm);
+  border-radius: var(--radius-pill);
+  background: var(--color-error-tint);
+  color: var(--color-error);
+  font-size: var(--font-caption);
+  font-weight: 700;
+  white-space: nowrap;
+}
+.profile__deal-confirm {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px var(--space-sm);
+  border-radius: var(--radius-pill);
+  font-size: var(--font-caption);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.profile__deal-confirm.is-instant {
+  background: var(--status-confirmed-tint);
+  color: var(--status-confirmed);
+}
+.profile__deal-confirm.is-manual {
+  background: var(--color-tint);
+  color: var(--color-primary-dark);
 }
 .profile__deal-route {
-  margin-top: 2px;
   font-size: var(--font-label);
   line-height: 1.35;
   overflow-wrap: anywhere;
@@ -1038,17 +1248,27 @@ onBeforeUnmount(() => watcher?.disconnect());
   font-size: var(--font-caption);
   font-variant-numeric: tabular-nums;
 }
-.profile__deal-side {
+.profile__deal-foot {
   display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  flex-shrink: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  margin-top: auto;
+  padding-top: var(--space-sm);
+  border-top: 1px solid var(--color-divider);
+}
+.profile__deal-prices {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px var(--space-sm);
 }
 .profile__deal-price {
   color: var(--color-gold-ink);
   font-size: 18px;
   font-weight: 800;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 .profile__deal-orig {
   color: var(--color-text-muted);
@@ -1056,7 +1276,7 @@ onBeforeUnmount(() => watcher?.disconnect());
   font-variant-numeric: tabular-nums;
 }
 .profile__deal-arrow {
-  margin-top: 2px;
+  flex-shrink: 0;
   color: var(--color-text-muted);
 }
 
@@ -1066,35 +1286,6 @@ onBeforeUnmount(() => watcher?.disconnect());
 }
 .profile__form-hint {
   margin: 0 0 var(--space-md);
-}
-.profile__step {
-  display: flex;
-  align-items: center;
-  gap: var(--space-sm);
-  margin: var(--space-md) 0 var(--space-md);
-  font-size: var(--font-label);
-  font-weight: 700;
-  color: var(--color-text);
-}
-.profile__step--first {
-  margin-top: 0;
-}
-.profile__step-num {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
-  background: var(--color-tint);
-  color: var(--color-primary-dark);
-  font-size: 12px;
-  font-weight: 800;
-}
-.profile__form-divider {
-  height: 1px;
-  margin: var(--space-lg) 0 var(--space-sm);
-  background: var(--color-divider);
 }
 .profile__mode {
   margin-bottom: var(--space-md);
@@ -1254,17 +1445,96 @@ onBeforeUnmount(() => watcher?.disconnect());
   font-size: var(--font-caption);
   font-weight: 600;
 }
-.profile__prefill-clear {
+.profile__prefill-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.profile__prefill-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   flex-shrink: 0;
-  padding: 2px 8px;
+}
+.profile__prefill-btn {
+  flex-shrink: 0;
+  padding: 4px 10px;
   border: none;
   border-radius: var(--radius-pill);
-  background: rgba(255, 255, 255, 0.72);
+  background: rgba(255, 255, 255, 0.8);
   color: var(--color-primary-dark);
   font: inherit;
   font-size: var(--font-caption);
   font-weight: 700;
   cursor: pointer;
+}
+.profile__optional {
+  margin-bottom: var(--space-lg);
+  padding: var(--space-sm) var(--space-md);
+  border: 1px solid var(--color-divider);
+  border-radius: var(--radius-input);
+}
+.profile__optional-toggle {
+  width: 100%;
+  min-height: 36px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--color-text-secondary);
+  font: inherit;
+  font-size: var(--font-label);
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  text-align: left;
+  cursor: pointer;
+}
+.profile__optional-label {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.profile__optional-dot {
+  padding: 1px var(--space-sm);
+  border-radius: var(--radius-pill);
+  background: var(--color-tint);
+  color: var(--color-primary-dark);
+  font-size: var(--font-caption);
+  font-weight: 700;
+}
+.profile__optional-arrow {
+  flex-shrink: 0;
+  color: var(--color-text-muted);
+  transition: transform 0.15s ease;
+}
+.profile__optional-arrow.is-open {
+  transform: rotate(90deg);
+}
+.profile__optional-body {
+  margin-top: var(--space-md);
+  padding-top: var(--space-md);
+  border-top: 1px solid var(--color-divider);
+}
+.profile__optional-last {
+  margin-bottom: 0;
+}
+.profile__action-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-md);
+}
+.profile__action-hint {
+  color: var(--color-text-secondary);
+  font-size: var(--font-caption);
+  font-weight: 600;
+}
+.profile__action-btn {
+  flex-shrink: 0;
+  min-width: 132px;
 }
 .profile__footer {
   margin-top: var(--space-lg);

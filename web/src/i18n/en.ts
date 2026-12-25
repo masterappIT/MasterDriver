@@ -115,6 +115,19 @@ const EXACT: Record<string, string> = {
   請選擇未來的上車時間: 'Please choose a pickup time in the future.',
   減少: 'Decrease',
   增加: 'Increase',
+  分享: 'Share',
+  已複製名片頁連結: 'Profile link copied',
+  微信內複製: 'Copy in WeChat',
+  橫滑查看更多: 'Swipe for more',
+  送出即確認: 'Instant confirm',
+  待司機確認: 'Driver confirms',
+  '新增微信號、兒童座椅或備註（選填）': 'Add WeChat ID, child seat or notes (optional)',
+  修改: 'Edit',
+  收起: 'Done',
+  已填寫: 'Added',
+  '免註冊 · 不先付款': 'No sign-up · No prepayment',
+  預約報價: 'Request Quote',
+  司機目前以直接聯絡接單: 'Direct contact only',
 
   // Plate kinds & vehicle regions
   單牌: 'Single-Plate',
@@ -340,6 +353,8 @@ const PATTERNS: readonly [RegExp, (...groups: string[]) => string][] = [
   [/^(\d+)人｜(\d+)件行李(?:｜(.+))?$/, (p, l, v) => [`${p} pax`, `${l} ${l === '1' ? 'bag' : 'bags'}`, v].filter(Boolean).join(' · ')],
   [/^包車 (.+)$/, (price) => `Private Car ${price}`],
   [/^原價 (.+)$/, (price) => `Reg. ${price}`],
+  [/^省 (.+)$/, (amt) => `Save ${amt}`],
+  [/^已自動帶入：(.+)$/, (info) => `Saved: ${info}`],
   [/^預約，包車 (.+)$/, (price) => `Book Private Car · ${price}`],
   [/^不填就是 (.+)$/, (place) => `Leave blank for ${place}`],
   [
